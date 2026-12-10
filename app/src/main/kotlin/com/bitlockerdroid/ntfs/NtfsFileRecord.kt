@@ -139,8 +139,20 @@ class ResidentDataAttribute(
 class NonResidentDataAttribute(
     type: Int,
     val size: Long,
-    val runs: List<DataRun>
+    val runs: List<DataRun>,
+    val lowestVcn: Long = 0L,
+    val highestVcn: Long = runs.sumOf { it.clusterCount } - 1L,
+    val instance: Int = 0,
+    val name: String = ""
 ) : NtfsAttribute(type)
+
+/** A non-resident $ATTRIBUTE_LIST stream, loaded by the volume reader. */
+class NonResidentAttributeListAttribute(
+    val size: Long,
+    val runs: List<DataRun>,
+    val lowestVcn: Long,
+    val highestVcn: Long
+) : NtfsAttribute(NtfsFileRecord.TYPE_ATTRIBUTE_LIST)
 
 /** Index root (directory marker) attribute. */
 class IndexRootAttribute(
@@ -268,8 +280,9 @@ object NtfsFileRecordParser {
                         }
                     }
                     NtfsFileRecord.TYPE_ATTRIBUTE_LIST -> {
-                        val entries = parseAttributeList(rec, valuePos, valueLen)
-                        attrs.add(AttributeListAttribute(type.toInt(), entries))
+                        parseAttributeList(rec, valuePos, valueLen)?.let { entries ->
+                            attrs.add(AttributeListAttribute(type.toInt(), entries))
+                        }
                     }
                     NtfsFileRecord.TYPE_FILE_NAME -> {
                         if (valueLen >= 66) {
@@ -295,6 +308,11 @@ object NtfsFileRecordParser {
                             attrs.add(it)
                         }
                     }
+                    NtfsFileRecord.TYPE_ATTRIBUTE_LIST -> {
+                        parseNonResident(rec, attrStart, length)?.let {
+                            attrs.add(NonResidentAttributeListAttribute(it.size, it.runs, it.lowestVcn, it.highestVcn))
+                        }
+                    }
                     NtfsFileRecord.TYPE_INDEX_ALLOCATION -> {
                         if (length >= 34) {
                             val mappingPairsOff = le16(rec, attrStart + 32)
@@ -314,20 +332,22 @@ object NtfsFileRecordParser {
         return NtfsFileRecord(recordNumber, attrs)
     }
 
-    private fun parseAttributeList(rec: ByteArray, start: Int, length: Int): List<AttributeListEntry> {
+    fun parseAttributeList(rec: ByteArray, start: Int, length: Int): List<AttributeListEntry>? {
+        if (start < 0 || length < 0 || start > rec.size - length) return null
         val entries = ArrayList<AttributeListEntry>()
         var pos = start
         val end = start + length
         while (pos + 26 <= end) {
             val entryType = le32(rec, pos).toInt()
             val entryLen = le16(rec, pos + 4)
-            if (entryLen < 26 || pos + entryLen > end) break
+            if (entryLen < 26 || entryLen > end - pos) return null
             val nameLen = rec[pos + 6].toInt() and 0xff
             val nameOff = rec[pos + 7].toInt() and 0xff
             val lowestVcn = le64(rec, pos + 8)
             val mftRef = le64(rec, pos + 16)
             val instance = le16(rec, pos + 24)
-            val name = if (nameLen > 0 && pos + nameOff + nameLen * 2 <= pos + entryLen) {
+            if (nameLen > 0 && (nameOff < 26 || nameOff + nameLen * 2 > entryLen)) return null
+            val name = if (nameLen > 0) {
                 String(rec, pos + nameOff, nameLen * 2, Charsets.UTF_16LE)
             } else ""
 
@@ -343,7 +363,7 @@ object NtfsFileRecordParser {
             )
             pos += entryLen
         }
-        return entries
+        return if (pos == end) entries else null
     }
 
     private fun parseFileName(rec: ByteArray, valuePos: Int, valueLen: Int): String? {
@@ -361,20 +381,26 @@ object NtfsFileRecordParser {
 
     private fun parseNonResident(rec: ByteArray, attrPos: Int, length: Int): NonResidentDataAttribute? {
         if (length < 64) return null
-        // non-resident header: offset 24 = lowest VCN, 32 = highest VCN, 40 = mapping pairs offset
+        // Non-resident header: lowest VCN @16, highest VCN @24, mapping pairs offset @32.
         val lowestVcn = le64(rec, attrPos + 16)
         val highestVcn = le64(rec, attrPos + 24)
         val mappingPairsOff = le16(rec, attrPos + 32)
-        val allocatedSize = le64(rec, attrPos + 40)
         val realSize = le64(rec, attrPos + 48)
 
-        if (mappingPairsOff <= 0 || mappingPairsOff >= length) return null
+        if (mappingPairsOff < 64 || mappingPairsOff >= length) return null
 
         val runs = parseDataRuns(rec, attrPos + mappingPairsOff, attrPos + length)
         return NonResidentDataAttribute(
             type = NtfsFileRecord.TYPE_DATA,
             size = realSize,
-            runs = runs
+            runs = runs,
+            lowestVcn = lowestVcn,
+            highestVcn = highestVcn,
+            instance = le16(rec, attrPos + 14),
+            name = if ((rec[attrPos + 9].toInt() and 0xff) == 0) "" else {
+                val nameLen = rec[attrPos + 9].toInt() and 0xff
+                String(rec, attrPos + le16(rec, attrPos + 10), nameLen * 2, Charsets.UTF_16LE)
+            }
         )
     }
 
@@ -385,34 +411,35 @@ object NtfsFileRecordParser {
      * relative to the previous run's starting cluster.
      */
     fun parseDataRuns(rec: ByteArray, start: Int, end: Int): List<DataRun> {
+        if (start < 0 || end < start || end > rec.size) return emptyList()
         val runs = ArrayList<DataRun>()
         var pos = start
         var lastCluster = 0L
-        var totalClusters = 0L
 
         while (pos < end) {
             val header = rec[pos].toInt() and 0xff
-            if (header == 0) break // terminator
+            if (header == 0) return runs // terminator
             // NTFS: high nibble = offset field size, low nibble = length field size
             val offSize = (header shr 4) and 0x0f
             val lenSize = header and 0x0f
+            if (lenSize !in 1..8 || offSize !in 0..8) return emptyList()
 
             pos++
-            if (pos + lenSize > end) break
+            if (pos + lenSize > end) return emptyList()
             var clusterCount = 0L
             for (i in 0 until lenSize) {
                 clusterCount = clusterCount or ((rec[pos + i].toLong() and 0xff) shl (8 * i))
             }
             pos += lenSize
+            if (clusterCount <= 0L) return emptyList()
 
             if (offSize == 0) {
                 // sparse run: offset 0 means clusters are not allocated (zeros)
                 runs.add(DataRun(0, clusterCount))
-                totalClusters += clusterCount
                 continue
             }
 
-            if (pos + offSize > end) break
+            if (pos + offSize > end) return emptyList()
             // signed little-endian offset
             var raw = 0L
             val signByte = rec[pos + offSize - 1].toLong()
@@ -425,10 +452,10 @@ object NtfsFileRecordParser {
             }
             pos += offSize
 
-            lastCluster += raw
+            lastCluster = try { Math.addExact(lastCluster, raw) } catch (_: ArithmeticException) { return emptyList() }
+            if (lastCluster < 0L) return emptyList()
             runs.add(DataRun(lastCluster, clusterCount))
-            totalClusters += clusterCount
         }
-        return runs
+        return emptyList() // a truncated mapping-pairs array is not a complete extent
     }
 }

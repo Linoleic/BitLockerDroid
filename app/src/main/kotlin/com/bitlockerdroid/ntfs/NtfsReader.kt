@@ -37,9 +37,8 @@ class NtfsReader(
 
     private fun readVolumeInformation(): Pair<String?, Boolean> {
         cachedVolumeInfo?.let { return it }
-        val bytePos = boot.mftStartByte + 3L * MFT_RECORD_SIZE
-        val rec = ByteArray(MFT_RECORD_SIZE)
-        if (source.read(bytePos, rec, 0, MFT_RECORD_SIZE) < 56) {
+        val rec = readMftRecordBytes(3L)
+        if (rec == null) {
             val res = Pair<String?, Boolean>(null, false)
             cachedVolumeInfo = res
             return res
@@ -100,39 +99,45 @@ class NtfsReader(
         )
     }
 
-    /** Resolves all data runs for a file record, following $ATTRIBUTE_LIST if present. */
+    /** Resolve unnamed $DATA extents by VCN and attribute id, including non-resident lists. */
     private fun resolveDataRuns(record: NtfsFileRecord): List<DataRun>? {
-        val directRuns = record.dataRuns()
-        val attrList = record.attributeList
-        if (attrList.isNullOrEmpty()) {
-            return directRuns
+        val extents = java.util.TreeMap<Long, NonResidentDataAttribute>()
+        fun add(attr: NonResidentDataAttribute): Boolean {
+            if (!validExtent(attr.runs, attr.lowestVcn, attr.highestVcn, allowSparse = true)) return false
+            extents[attr.lowestVcn]?.let { return it.highestVcn == attr.highestVcn && it.runs == attr.runs }
+            val previous = extents.floorEntry(attr.lowestVcn)?.value
+            val next = extents.ceilingEntry(attr.lowestVcn)?.value
+            if ((previous != null && previous.highestVcn >= attr.lowestVcn) ||
+                (next != null && attr.highestVcn >= next.lowestVcn)) return false
+            extents[attr.lowestVcn] = attr
+            return true
         }
-
-        val allRuns = ArrayList<DataRun>()
-        if (directRuns != null) {
-            allRuns.addAll(directRuns)
+        for (attr in record.attributes.filterIsInstance<NonResidentDataAttribute>().filter { it.name.isEmpty() }) {
+            if (!add(attr)) return null
         }
-
-        for (entry in attrList) {
-            if (entry.type == NtfsFileRecord.TYPE_DATA && entry.name.isEmpty()) {
-                val childRecNum = entry.mftReference and 0x0000FFFFFFFFFFFFL
-                if (childRecNum != record.recordNumber) {
-                    val childRec = readRecord(childRecNum)
-                    childRec?.dataRuns()?.let { childRuns ->
-                        allRuns.addAll(childRuns)
-                    }
-                }
-            }
+        for (entry in loadAttributeList(record).orEmpty().filter { it.type == NtfsFileRecord.TYPE_DATA && it.name.isEmpty() }) {
+            val number = entry.mftReference and 0x0000FFFFFFFFFFFFL
+            val child = if (number == record.recordNumber) record else readRecord(number) ?: continue
+            val attr = child.attributes.filterIsInstance<NonResidentDataAttribute>().firstOrNull {
+                it.name.isEmpty() && it.lowestVcn == entry.lowestVcn && it.instance == entry.instance
+            } ?: return null
+            if (!add(attr)) return null
         }
-
-        return if (allRuns.isNotEmpty()) allRuns else directRuns
+        val runs = ArrayList<DataRun>()
+        var nextVcn = 0L
+        for (extent in extents.values) {
+            if (extent.lowestVcn != nextVcn) break
+            runs.addAll(extent.runs)
+            nextVcn = extent.highestVcn + 1L
+        }
+        return runs.takeIf { it.isNotEmpty() }
     }
 
     /** Resolves the effective file size, following $ATTRIBUTE_LIST if primary size is 0. */
     private fun resolveFileSize(record: NtfsFileRecord): Long {
         val directSize = record.fileSize
         if (directSize > 0L) return directSize
-        val attrList = record.attributeList ?: return directSize
+        val attrList = loadAttributeList(record) ?: return directSize
         var maxSize = directSize
         for (entry in attrList) {
             if (entry.type == NtfsFileRecord.TYPE_DATA && entry.name.isEmpty()) {
@@ -150,11 +155,13 @@ class NtfsReader(
 
     private val cache = HashMap<Long, NtfsFileRecord?>()
     @Volatile
-    private var cachedMftRuns: List<DataRun>? = null
+    private var cachedMftMapping: MftMapping? = null
+
+    private data class MftMapping(val runs: List<DataRun>, val size: Long)
 
     override fun invalidateCache() {
         cachedVolumeInfo = null
-        cachedMftRuns = null
+        cachedMftMapping = null
         synchronized(cache) {
             cache.clear()
         }
@@ -187,10 +194,8 @@ class NtfsReader(
         var mftFixupOk = true
         var mftFixupMsg = "关键系统记录校验序列号 (Fixup) 全部通过"
         for ((recNum, desc) in sysRecords) {
-            val bytePos = boot.mftStartByte + recNum * MFT_RECORD_SIZE
-            val buf = ByteArray(MFT_RECORD_SIZE)
-            val n = source.read(bytePos, buf, 0, MFT_RECORD_SIZE)
-            if (n < 56 || le32(buf, 0) != NtfsFileRecord.FILE_RECORD_MAGIC) {
+            val buf = readMftRecordBytes(recNum)
+            if (buf == null || le32(buf, 0) != NtfsFileRecord.FILE_RECORD_MAGIC) {
                 mftFixupOk = false
                 mftFixupMsg = "系统记录 $desc 读取失败或 Magic 无效"
                 break
@@ -254,40 +259,160 @@ class NtfsReader(
         )
     }
 
-    private fun getMftDataRuns(): List<DataRun>? {
-        cachedMftRuns?.let { return it }
-        val rec0 = readRecordAtPhysical(0L, boot.mftStartByte) ?: return null
-        val directRuns = rec0.dataRuns()
-        val attrList = rec0.attributeList
-        val runs = if (attrList.isNullOrEmpty()) {
-            directRuns
-        } else {
-            val allRuns = ArrayList<DataRun>()
-            if (directRuns != null) allRuns.addAll(directRuns)
-            for (entry in attrList) {
-                if (entry.type == NtfsFileRecord.TYPE_DATA && entry.name.isEmpty()) {
-                    val childRecNum = entry.mftReference and 0x0000FFFFFFFFFFFFL
-                    if (childRecNum != 0L && !directRuns.isNullOrEmpty()) {
-                        val childByte = resolveStreamOffset(directRuns, childRecNum * MFT_RECORD_SIZE, boot.clusterSize)
-                        if (childByte != null) {
-                            readRecordAtPhysical(childRecNum, childByte)?.dataRuns()?.let { allRuns.addAll(it) }
-                        }
-                    }
-                }
-            }
-            if (allRuns.isNotEmpty()) allRuns else directRuns
+    /** Validate one complete, allocated extent without overflowing physical or logical offsets. */
+    private fun validExtent(runs: List<DataRun>, lowestVcn: Long, highestVcn: Long, allowSparse: Boolean = false): Boolean {
+        val clusterSize = boot.clusterSize
+        if (clusterSize <= 0L || lowestVcn < 0L || highestVcn < lowestVcn ||
+            highestVcn >= Long.MAX_VALUE / clusterSize || runs.isEmpty()) return false
+        var clusters = 0L
+        for (run in runs) {
+            if (run.clusterCount <= 0L || run.clusterCount > Long.MAX_VALUE - clusters) return false
+            if (!(allowSparse && run.clusterOffset == 0L) &&
+                (run.clusterOffset <= 0L || run.clusterOffset >= boot.totalClusters ||
+                    run.clusterCount > boot.totalClusters - run.clusterOffset ||
+                    run.clusterOffset > source.size / clusterSize ||
+                    run.clusterCount > source.size / clusterSize - run.clusterOffset)) return false
+            clusters += run.clusterCount
         }
-        if (runs != null) cachedMftRuns = runs
-        return runs
+        return clusters == highestVcn - lowestVcn + 1L
+    }
+
+    /** Read a stream across run boundaries; an unmapped or short read is a failure. */
+    private fun readMappedBytes(runs: List<DataRun>, offset: Long, dst: ByteArray): Boolean {
+        if (boot.clusterSize <= 0L || offset < 0L || dst.size.toLong() > Long.MAX_VALUE - offset) return false
+        var streamStart = 0L
+        var position = offset
+        var written = 0
+        for (run in runs) {
+            if (run.clusterCount <= 0L || run.clusterCount > Long.MAX_VALUE / boot.clusterSize) return false
+            val bytes = run.clusterCount * boot.clusterSize
+            if (bytes > Long.MAX_VALUE - streamStart) return false
+            val streamEnd = streamStart + bytes
+            if (position < streamEnd) {
+                if (run.clusterOffset <= 0L || run.clusterOffset > Long.MAX_VALUE / boot.clusterSize) return false
+                val within = position - streamStart
+                val count = minOf((dst.size - written).toLong(), bytes - within).toInt()
+                val physical = run.clusterOffset * boot.clusterSize
+                if (within < 0L || within > source.size - physical || count > source.size - physical - within) return false
+                if (source.read(physical + within, dst, written, count) != count) return false
+                position += count
+                written += count
+                if (written == dst.size) return true
+            }
+            streamStart = streamEnd
+        }
+        return written == dst.size
+    }
+
+    /** Non-resident lists are streams too; read individual entries rather than allocating their declared size. */
+    private fun loadAttributeList(record: NtfsFileRecord): List<AttributeListEntry>? {
+        record.attributeList?.let { return it }
+        val attr = record.attributes.filterIsInstance<NonResidentAttributeListAttribute>().firstOrNull() ?: return null
+        if (attr.lowestVcn != 0L || attr.size < 0L || attr.size > source.size ||
+            !validExtent(attr.runs, attr.lowestVcn, attr.highestVcn)) return null
+        val allocatedBytes = (attr.highestVcn + 1L) * boot.clusterSize
+        if (attr.size > allocatedBytes) return null
+        val entries = ArrayList<AttributeListEntry>()
+        val header = ByteArray(26)
+        var offset = 0L
+        while (offset < attr.size) {
+            if (attr.size - offset < header.size || !readMappedBytes(attr.runs, offset, header)) return null
+            val length = le16(header, 4)
+            if (length < header.size || length > attr.size - offset) return null
+            val entry = ByteArray(length)
+            if (!readMappedBytes(attr.runs, offset, entry)) return null
+            val parsed = NtfsFileRecordParser.parseAttributeList(entry, 0, length) ?: return null
+            entries.addAll(parsed)
+            offset += length
+        }
+        return entries
+    }
+
+    private fun getMftMapping(): MftMapping? {
+        cachedMftMapping?.let { return it }
+        val rec0 = readRecordAtPhysical(0L, boot.mftStartByte) ?: return null
+        val extents = java.util.TreeMap<Long, NonResidentDataAttribute>()
+        fun addExtent(attr: NonResidentDataAttribute): Boolean {
+            if (attr.name.isNotEmpty() || !validExtent(attr.runs, attr.lowestVcn, attr.highestVcn)) return false
+            extents[attr.lowestVcn]?.let { return it.highestVcn == attr.highestVcn && it.runs == attr.runs }
+            val previous = extents.floorEntry(attr.lowestVcn)?.value
+            val next = extents.ceilingEntry(attr.lowestVcn)?.value
+            if ((previous != null && previous.highestVcn >= attr.lowestVcn) ||
+                (next != null && attr.highestVcn >= next.lowestVcn)) return false
+            extents[attr.lowestVcn] = attr
+            return true
+        }
+        for (attr in rec0.attributes.filterIsInstance<NonResidentDataAttribute>().filter { it.name.isEmpty() }) {
+            if (!addExtent(attr)) return null
+        }
+        val base = extents[0L] ?: return null
+        if (base.size < MFT_RECORD_SIZE || base.size > source.size || base.runs.first().clusterOffset != boot.mftLcn) return null
+        fun prefixRuns(): List<DataRun> {
+            val runs = ArrayList<DataRun>()
+            var nextVcn = 0L
+            for (extent in extents.values) {
+                if (extent.lowestVcn != nextVcn) break
+                runs.addAll(extent.runs)
+                nextVcn = extent.highestVcn + 1L
+            }
+            return runs
+        }
+        val pending = loadAttributeList(rec0).orEmpty()
+            .filter { it.type == NtfsFileRecord.TYPE_DATA && it.name.isEmpty() }
+            .distinctBy { Triple(it.lowestVcn, it.mftReference, it.instance) }
+            .sortedBy { it.lowestVcn }.toMutableList()
+        var progressed: Boolean
+        do {
+            progressed = false
+            val iterator = pending.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                val childNumber = entry.mftReference and 0x0000FFFFFFFFFFFFL
+                val child = if (childNumber == 0L) rec0 else {
+                    readRecordFromRuns(childNumber, prefixRuns(), base.size) ?: continue
+                }
+                val attr = child.attributes.filterIsInstance<NonResidentDataAttribute>().firstOrNull {
+                    it.name.isEmpty() && it.lowestVcn == entry.lowestVcn && it.instance == entry.instance
+                } ?: return null
+                if (!addExtent(attr)) return null
+                iterator.remove()
+                progressed = true
+            }
+        } while (progressed && pending.isNotEmpty())
+        // A partial, validated prefix is safe to read. Never invent addresses for an unresolved VCN.
+        return MftMapping(prefixRuns(), base.size).also { cachedMftMapping = it }
+    }
+
+    private fun parseRecord(recordNumber: Long, rec: ByteArray): NtfsFileRecord? {
+        if (!NtfsFileRecordParser.applyUpdateSequenceArray(rec, 0x04, boot.bytesPerSector)) return null
+        return NtfsFileRecordParser.parse(recordNumber, rec)
     }
 
     private fun readRecordAtPhysical(recordNumber: Long, bytePos: Long): NtfsFileRecord? {
-        if (bytePos < 0L) return null
+        if (bytePos < 0L || bytePos > source.size - MFT_RECORD_SIZE) return null
         val rec = ByteArray(MFT_RECORD_SIZE)
-        val n = source.read(bytePos, rec, 0, MFT_RECORD_SIZE)
-        if (n < 56) return null
-        if (!NtfsFileRecordParser.applyUpdateSequenceArray(rec, 0x04, boot.bytesPerSector)) return null
-        return NtfsFileRecordParser.parse(recordNumber, rec)
+        if (source.read(bytePos, rec, 0, rec.size) != rec.size) return null
+        return parseRecord(recordNumber, rec)
+    }
+
+    private fun readRecordFromRuns(recordNumber: Long, runs: List<DataRun>, size: Long): NtfsFileRecord? {
+        if (recordNumber < 0L || size < MFT_RECORD_SIZE || recordNumber > (size - MFT_RECORD_SIZE) / MFT_RECORD_SIZE) return null
+        val rec = ByteArray(MFT_RECORD_SIZE)
+        if (!readMappedBytes(runs, recordNumber * MFT_RECORD_SIZE, rec)) return null
+        return parseRecord(recordNumber, rec)
+    }
+
+    private fun readMftRecordBytes(recordNumber: Long): ByteArray? {
+        val rec = ByteArray(MFT_RECORD_SIZE)
+        if (recordNumber == 0L) {
+            if (boot.mftStartByte < 0L || boot.mftStartByte > source.size - rec.size ||
+                source.read(boot.mftStartByte, rec, 0, rec.size) != rec.size) return null
+        } else {
+            val mapping = getMftMapping() ?: return null
+            if (recordNumber < 0L || recordNumber > (mapping.size - rec.size) / rec.size ||
+                !readMappedBytes(mapping.runs, recordNumber * rec.size, rec)) return null
+        }
+        return rec
     }
 
     private fun readRecord(recordNumber: Long): NtfsFileRecord? {
@@ -295,23 +420,11 @@ class NtfsReader(
         synchronized(cache) {
             if (cache.containsKey(recordNumber)) return cache[recordNumber]
         }
-
-        val bytePos = if (recordNumber == 0L) {
-            boot.mftStartByte
+        val record = if (recordNumber == 0L) {
+            readRecordAtPhysical(0L, boot.mftStartByte)
         } else {
-            val mftRuns = getMftDataRuns()
-            if (!mftRuns.isNullOrEmpty()) {
-                resolveStreamOffset(mftRuns, recordNumber * MFT_RECORD_SIZE, boot.clusterSize)
-            } else {
-                boot.mftStartByte + recordNumber * MFT_RECORD_SIZE
-            }
+            getMftMapping()?.let { readRecordFromRuns(recordNumber, it.runs, it.size) }
         }
-        if (bytePos == null) {
-            synchronized(cache) { cache[recordNumber] = null }
-            return null
-        }
-
-        val record = readRecordAtPhysical(recordNumber, bytePos)
         synchronized(cache) { cache[recordNumber] = record }
         return record
     }
