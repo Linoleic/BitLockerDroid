@@ -177,6 +177,7 @@ static void rename_ino(const char *old_path, const char *new_path) {
 
 typedef struct {
     uint64_t size;
+    uint64_t ntfs_record;
     int is_dir;
     uint32_t mode;
     uint64_t mtime;
@@ -216,9 +217,10 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
 
     if (g_fs_type == FS_TYPE_NTFS) {
         ntfs_inode *ni = ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
-        if (!ni) return -ENOENT;
+        if (!ni) return errno ? -errno : -EIO;
 
         meta->is_dir = (ni->mrec && (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY)) ? 1 : 0;
+        meta->ntfs_record = ni->mft_no;
         meta->size = (uint64_t)ni->data_size;
         meta->mode = meta->is_dir ? (S_IFDIR | 0777) : (S_IFREG | 0666);
         meta->mtime = (uint64_t)(ni->last_data_change_time / 10000000 - 11644473600ULL);
@@ -230,7 +232,7 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
         dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
         FILINFO fno;
         FRESULT fr = f_stat(ff_path, &fno);
-        if (fr != FR_OK) return -ENOENT;
+        if (fr != FR_OK) return fr == FR_NO_FILE || fr == FR_NO_PATH ? -ENOENT : -EIO;
 
         meta->is_dir = (fno.fattrib & AM_DIR) ? 1 : 0;
         meta->size = (uint64_t)fno.fsize;
@@ -858,9 +860,83 @@ static void handle_fuse_unlink(int fd, struct fuse_in_header *in, void *data, in
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE (1 << 0)
 #endif
-#ifndef RENAME_EXCHANGE
-#define RENAME_EXCHANGE (1 << 1)
-#endif
+static int rename_path(const char *old_path, const char *new_path) {
+    if (g_fs_type == FS_TYPE_NTFS) {
+        return dis_ntfs_rename((dis_ntfs_handle_t)g_ntfs_vol, old_path, new_path);
+    }
+    if (g_fs_type == FS_TYPE_FATFS) {
+        return dis_fatfs_rename(g_fatfs_vol, old_path, new_path);
+    }
+    return -ENOSYS;
+}
+
+static int check_empty_rename_target(const char *path) {
+    if (g_fs_type == FS_TYPE_NTFS) {
+        ntfs_inode *inode = ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
+        if (!inode) return errno ? -errno : -EIO;
+        int result = ntfs_check_empty_dir(inode) ? (errno ? -errno : -EIO) : 0;
+        ntfs_inode_close(inode);
+        return result;
+    }
+    char ff_path[1024];
+    dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+    DIR dir;
+    if (f_opendir(&dir, ff_path) != FR_OK) return -EIO;
+    FILINFO entry;
+    FRESULT result = f_readdir(&dir, &entry);
+    if (f_closedir(&dir) != FR_OK || result != FR_OK) return -EIO;
+    return entry.fname[0] ? -ENOTEMPTY : 0;
+}
+
+static int remove_rename_backup(const char *path) {
+    if (g_fs_type == FS_TYPE_NTFS) {
+        return dis_ntfs_delete((dis_ntfs_handle_t)g_ntfs_vol, path);
+    }
+    char ff_path[1024];
+    dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+    /* A directory may only be removed if it is still empty. */
+    return f_unlink(ff_path) == FR_OK ? 0 : -EIO;
+}
+
+static int replace_rename_target(const char *old_path, const char *new_path,
+                                 const char *new_parent, uint64_t request_id) {
+    char backup[1024];
+    for (unsigned i = 0; i < 32; i++) {
+        int length = snprintf(backup, sizeof(backup), "%s%s.bitlocker-rename-%llx-%u.bak",
+                              new_parent, strcmp(new_parent, "/") == 0 ? "" : "/",
+                              (unsigned long long)request_id, i);
+        if (length < 0 || (size_t)length >= sizeof(backup)) return -ENAMETOOLONG;
+        int result = rename_path(new_path, backup);
+        if (result == -EEXIST) continue;
+        if (result != 0) return result;
+        g_write_dirty = 1;
+
+        result = flush_fuse_writes(1);
+        if (result == 0) result = rename_path(old_path, new_path);
+        if (result != 0) {
+            /* The lower layer can fail after creating the new name. Never unlink
+             * that entry to make room for rollback: keep the backup if occupied. */
+            if (rename_path(backup, new_path) != 0) {
+                LOGE("Rename rollback failed; original target retained at %s", backup);
+            }
+            g_write_dirty = 1;
+            return result;
+        }
+
+        rename_ino(old_path, new_path);
+        g_write_dirty = 1;
+        if (flush_fuse_writes(1) != 0) {
+            LOGE("Rename sync failed; original target retained at %s", backup);
+            return -EIO;
+        }
+        if (remove_rename_backup(backup) != 0) {
+            LOGW("Rename completed; could not remove backup %s", backup);
+        }
+        g_write_dirty = 1;
+        return 0;
+    }
+    return -EEXIST;
+}
 
 static void handle_fuse_rename(int fd, struct fuse_in_header *in, void *data, int is_rename2) {
     if (g_read_only) {
@@ -896,42 +972,43 @@ static void handle_fuse_rename(int fd, struct fuse_in_header *in, void *data, in
     }
 
     char old_path[1024], new_path[1024];
-    if (strcmp(old_parent, "/") == 0) snprintf(old_path, sizeof(old_path), "/%s", oldname);
-    else snprintf(old_path, sizeof(old_path), "%s/%s", old_parent, oldname);
-
-    if (strcmp(new_parent, "/") == 0) snprintf(new_path, sizeof(new_path), "/%s", newname);
-    else snprintf(new_path, sizeof(new_path), "%s/%s", new_parent, newname);
-
-    flush_fuse_writes(0);
-
-    file_meta_t dst_meta;
-    if (query_file_meta(new_path, &dst_meta) == 0) {
-        if (rflags & RENAME_NOREPLACE) {
-            send_fuse_reply(fd, in->unique, -EEXIST, NULL, 0);
-            return;
-        }
-        if (strcasecmp(old_path, new_path) != 0) {
-            int del_ret = 0;
-            if (g_fs_type == FS_TYPE_NTFS) {
-                del_ret = dis_ntfs_delete((dis_ntfs_handle_t)g_ntfs_vol, new_path);
-            } else if (g_fs_type == FS_TYPE_FATFS) {
-                del_ret = dis_fatfs_delete(g_fatfs_vol, new_path);
-            }
-            if (del_ret != 0) {
-                send_fuse_reply(fd, in->unique, del_ret, NULL, 0);
-                return;
-            }
-            remove_ino(new_path);
-        }
+    int old_length = snprintf(old_path, sizeof(old_path), "%s%s%s", old_parent,
+                              strcmp(old_parent, "/") == 0 ? "" : "/", oldname);
+    int new_length = snprintf(new_path, sizeof(new_path), "%s%s%s", new_parent,
+                              strcmp(new_parent, "/") == 0 ? "" : "/", newname);
+    if (old_length < 0 || (size_t)old_length >= sizeof(old_path) ||
+        new_length < 0 || (size_t)new_length >= sizeof(new_path)) {
+        send_fuse_reply(fd, in->unique, -ENAMETOOLONG, NULL, 0);
+        return;
     }
 
-    int ret = 0;
-    if (g_fs_type == FS_TYPE_NTFS) {
-        ret = dis_ntfs_rename((dis_ntfs_handle_t)g_ntfs_vol, old_path, new_path);
-    } else if (g_fs_type == FS_TYPE_FATFS) {
-        ret = dis_fatfs_rename(g_fatfs_vol, old_path, new_path);
-    } else {
-        ret = -ENOSYS;
+    int ret = flush_fuse_writes(0);
+    file_meta_t src_meta, dst_meta;
+    if (ret == 0) ret = query_file_meta(old_path, &src_meta);
+    if (ret == 0) {
+        ret = query_file_meta(new_path, &dst_meta);
+        if (ret == -ENOENT) {
+            ret = rename_path(old_path, new_path);
+        } else if (ret == 0) {
+            if (rflags & RENAME_NOREPLACE) {
+                ret = -EEXIST;
+            } else if (strcmp(old_path, new_path) == 0 ||
+                       (g_fs_type == FS_TYPE_NTFS && src_meta.ntfs_record == dst_meta.ntfs_record)) {
+                send_fuse_reply(fd, in->unique, 0, NULL, 0);
+                return;
+            } else if (g_fs_type == FS_TYPE_FATFS && strcasecmp(old_path, new_path) == 0) {
+                ret = rename_path(old_path, new_path);
+            } else if (src_meta.is_dir != dst_meta.is_dir) {
+                ret = dst_meta.is_dir ? -EISDIR : -ENOTDIR;
+            } else {
+                if (dst_meta.is_dir) ret = check_empty_rename_target(new_path);
+                if (ret == 0) {
+                    ret = replace_rename_target(old_path, new_path, new_parent, in->unique);
+                    send_fuse_reply(fd, in->unique, ret, NULL, 0);
+                    return;
+                }
+            }
+        }
     }
 
     if (ret != 0) {

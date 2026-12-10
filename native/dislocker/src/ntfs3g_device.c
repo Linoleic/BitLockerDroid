@@ -499,15 +499,16 @@ int dis_ntfs_rename(dis_ntfs_handle_t vol_handle, const char *old_path, const ch
 	}
 
 	int ret = ntfs_link(ni, new_dir_ni, uname, (u8)uname_len);
+	int error = ret < 0 ? (errno ? errno : EIO) : 0;
 	free(uname);
-	ntfs_inode_sync(ni);
-	ntfs_inode_close(ni);
-	ntfs_inode_sync(new_dir_ni);
-	ntfs_inode_close(new_dir_ni);
+	if (ntfs_inode_sync(ni) < 0 && !error) error = errno ? errno : EIO;
+	if (ntfs_inode_close(ni) < 0 && !error) error = errno ? errno : EIO;
+	if (ntfs_inode_sync(new_dir_ni) < 0 && !error) error = errno ? errno : EIO;
+	if (ntfs_inode_close(new_dir_ni) < 0 && !error) error = errno ? errno : EIO;
 
-	if (ret < 0) {
-		DLOG("ntfs_rename: failed to link %s -> %s (errno=%d)", old_path, new_path, errno);
-		return -errno;
+	if (error) {
+		DLOG("ntfs_rename: failed to link or sync %s -> %s (errno=%d)", old_path, new_path, error);
+		return -error;
 	}
 
 	/* Unlink old name */
