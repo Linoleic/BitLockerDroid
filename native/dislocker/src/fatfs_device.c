@@ -227,6 +227,16 @@ static int fresult_to_errno(FRESULT res) {
     }
 }
 
+/* f_close performs f_sync and leaves the FIL open on failure. Keep the
+ * cached object reachable so a later sync can retry its dirty data. */
+static int close_cached_write_file(fatfs_slot_t *slot) {
+    if (!slot->write_fil_open) return 0;
+    if (f_close(&slot->write_fil) != FR_OK) return -EIO;
+    slot->write_fil_open = 0;
+    slot->write_path[0] = '\0';
+    return 0;
+}
+
 dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int read_only) {
     if (!ctx) return NULL;
 
@@ -393,11 +403,7 @@ int dis_fatfs_delete(dis_fatfs_handle_t vol_handle, const char *path) {
     fatfs_slot_t *slot = (fatfs_slot_t *)vol_handle;
     if (slot->read_only) return -EROFS;
 
-    if (slot->write_fil_open) {
-        f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
-    }
+    if (close_cached_write_file(slot) != 0) return -EIO;
 
     char full_path[1024];
     make_ff_path(slot, path, full_path, sizeof(full_path));
@@ -420,11 +426,7 @@ int dis_fatfs_rename(dis_fatfs_handle_t vol_handle, const char *old_path, const 
     fatfs_slot_t *slot = (fatfs_slot_t *)vol_handle;
     if (slot->read_only) return -EROFS;
 
-    if (slot->write_fil_open) {
-        f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
-    }
+    if (close_cached_write_file(slot) != 0) return -EIO;
 
     char full_old[1024];
     char full_new[1024];
@@ -449,11 +451,7 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     make_ff_path(slot, path, full_path, sizeof(full_path));
 
     if (!slot->write_fil_open || strcmp(slot->write_path, full_path) != 0) {
-        if (slot->write_fil_open) {
-            f_close(&slot->write_fil);
-            slot->write_fil_open = 0;
-            slot->write_path[0] = '\0';
-        }
+        if (close_cached_write_file(slot) != 0) return -EIO;
         FRESULT res = f_open(&slot->write_fil, full_path, FA_WRITE | FA_OPEN_ALWAYS);
         if (res != FR_OK) {
             DLOG("f_open write failed for '%s' (res=%d)", full_path, (int)res);
@@ -467,9 +465,7 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     FRESULT res = f_lseek(&slot->write_fil, (FSIZE_t)offset);
     if (res != FR_OK) {
         DLOG("f_lseek failed for '%s' at %lld (res=%d)", full_path, (long long)offset, (int)res);
-        f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
+        close_cached_write_file(slot);
         return fresult_to_errno(res);
     }
 
@@ -477,17 +473,12 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     res = f_write(&slot->write_fil, buf, (UINT)count, &bw);
     if (res != FR_OK) {
         DLOG("f_write failed for '%s' (res=%d)", full_path, (int)res);
-        f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
+        close_cached_write_file(slot);
         return fresult_to_errno(res);
     }
     if (bw < (UINT)count) {
         DLOG("f_write short write (disk full) for '%s': wrote=%u expected=%lld", full_path, bw, (long long)count);
-        f_sync(&slot->write_fil);
-        f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
+        if (close_cached_write_file(slot) != 0) return -EIO;
         return -ENOSPC;
     }
     return (int64_t)bw;
@@ -501,11 +492,7 @@ int64_t dis_fatfs_truncate(dis_fatfs_handle_t vol_handle, const char *path, int6
     char full_path[1024];
     make_ff_path(slot, path, full_path, sizeof(full_path));
 
-    if (slot->write_fil_open) {
-        if (f_close(&slot->write_fil) != FR_OK) return -EIO;
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
-    }
+    if (close_cached_write_file(slot) != 0) return -EIO;
 
     if (new_size == 0) {
         FIL fil;
@@ -565,16 +552,7 @@ int dis_fatfs_get_space(dis_fatfs_handle_t vol_handle, int64_t *total_bytes, int
 int dis_fatfs_sync(dis_fatfs_handle_t vol_handle) {
     if (!vol_handle) return -EINVAL;
     fatfs_slot_t *slot = (fatfs_slot_t *)vol_handle;
-    int err = 0;
-    if (slot->write_fil_open) {
-        FRESULT sync_res = f_sync(&slot->write_fil);
-        FRESULT close_res = f_close(&slot->write_fil);
-        slot->write_fil_open = 0;
-        slot->write_path[0] = '\0';
-        if (sync_res != FR_OK || close_res != FR_OK) {
-            err = -EIO;
-        }
-    }
+    int err = close_cached_write_file(slot);
     if (slot->ctx) {
         if (dis_blk_sync(slot->ctx) != 0 && err == 0) {
             err = -EIO;
