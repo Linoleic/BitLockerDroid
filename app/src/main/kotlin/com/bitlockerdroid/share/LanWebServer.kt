@@ -48,6 +48,16 @@ class LanWebServer(
         private const val MAX_REQUEST_LINE_BYTES = 8 * 1024
         private const val MAX_HEADER_BLOCK_BYTES = 16 * 1024
 
+        internal fun newWorkerExecutor(): ThreadPoolExecutor = ThreadPoolExecutor(
+            // A ThreadPoolExecutor queues work once its core workers are busy.
+            // Use the full worker limit here so long transfers do not queue
+            // ordinary requests while additional worker slots are available.
+            32, 32, 30L, TimeUnit.SECONDS,
+            LinkedBlockingQueue(64)
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+
         @Volatile
         private var cachedLocalIps: Set<String>? = null
 
@@ -228,10 +238,7 @@ class LanWebServer(
 
         serverSocket = boundSocket
         isRunning = true
-        workerExecutor = ThreadPoolExecutor(
-            4, 32, 30L, TimeUnit.SECONDS,
-            LinkedBlockingQueue(64)
-        )
+        workerExecutor = newWorkerExecutor()
         acceptExecutor = Executors.newSingleThreadExecutor()
 
         acceptExecutor?.submit {

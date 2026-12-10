@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### 中文
+
+#### 修复
+
+- 保留覆盖重命名失败时的原文件，修复 FAT32/exFAT 同步失败后重试遗漏待写数据的问题。
+- 修复 NTFS 读取非驻留属性列表和多段文件记录表时遗漏文件的问题。
+- 修复四个长传输占用线程后，局域网共享的其他请求长时间排队的问题。
+
+### English
+
+#### Fixed
+
+- Preserve the original target if an overwrite rename fails, and retain pending FAT32/exFAT writes for sync retries.
+- Read NTFS file records across multiple extents, including those described by a non-resident attribute list.
+- Let LAN sharing serve additional requests while four long transfers are active.
+
 ## [v1.2.3] - 2026-11-28
 
 ### 中文
