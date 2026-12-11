@@ -1206,7 +1206,14 @@ object UnlockManager {
     @Volatile
     private var lastReadyVibrateTime = 0L
 
-    fun onDeviceDetected(context: Context, devicePath: String, offset: Long, guid: String? = null, recoveryKeyId: String? = null) {
+    fun onDeviceDetected(
+        context: Context,
+        devicePath: String,
+        offset: Long,
+        guid: String? = null,
+        recoveryKeyId: String? = null,
+        allowAutomaticUnlock: Boolean = true
+    ) {
         val volumeId = guid ?: BitLockerDetector.getVolumeGuid(devicePath)
         val rkId = recoveryKeyId ?: BitLockerDetector.getRecoveryKeyId(devicePath)
 
@@ -1229,6 +1236,7 @@ object UnlockManager {
 
         // Record the volume so it stays reachable from the management UI.
         registerDetected(devicePath, volumeId, rkId)
+        if (!allowAutomaticUnlock) return
 
         val alreadyUnlocked = synchronized(lock) {
             sessions.containsKey(devicePath) ||

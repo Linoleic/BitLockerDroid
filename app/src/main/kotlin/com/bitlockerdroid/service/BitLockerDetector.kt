@@ -39,16 +39,16 @@ object BitLockerDetector {
      * Returns the number of BitLocker volumes found.
      */
     @Synchronized
-    fun scanAndDetect(context: Context): Int {
+    fun scanAndDetect(context: Context, allowAutomaticUnlock: Boolean = true): Int {
         return when (val admission = ProcessSessionTransition.gate.admit {
-            scanAndDetectAdmitted(context)
+            scanAndDetectAdmitted(context, allowAutomaticUnlock)
         }) {
             is SessionTransitionGate.Admission.Accepted -> admission.value
             SessionTransitionGate.Admission.Rejected -> 0
         }
     }
 
-    private fun scanAndDetectAdmitted(context: Context): Int {
+    private fun scanAndDetectAdmitted(context: Context, allowAutomaticUnlock: Boolean): Int {
         var found = 0
         val presentBlockNodes = mutableListOf<String>()
         val useRoot = com.bitlockerdroid.util.PreferenceHelper.useRootAccess && RootAccess.hasSu()
@@ -74,7 +74,7 @@ object BitLockerDetector {
                     LogFile.write("app", "  >>> BitLocker DETECTED (Root): $node (guid=$guid, rkId=$recoveryKeyId)")
                     found++
                     StorageNotificationSuppressor.suppressForVolume(context, node)
-                    UnlockManager.onDeviceDetected(context, node, 0, guid, recoveryKeyId)
+                    UnlockManager.onDeviceDetected(context, node, 0, guid, recoveryKeyId, allowAutomaticUnlock)
                 } else {
                     UnlockManager.forgetDetected(node)
                     UnlockManager.closeSessionIfPresent(node)
@@ -88,7 +88,9 @@ object BitLockerDetector {
         val presentUsbNodes = mutableListOf<String>()
         if (!useRoot) {
             try {
-                val usbParts = com.bitlockerdroid.usb.UsbStorageManager.scanUsbDevices(context)
+                val usbParts = com.bitlockerdroid.usb.UsbStorageManager.scanUsbDevices(
+                    context, requestPermissions = allowAutomaticUnlock
+                )
                 for (p in usbParts) {
                     presentUsbNodes.add(p.devicePath)
                     if (!p.guid.isNullOrBlank() && !detectedGuids.add(p.guid.lowercase())) {
@@ -97,7 +99,7 @@ object BitLockerDetector {
                     }
                     LogFile.write("app", "  >>> BitLocker DETECTED (USB Host): ${p.devicePath} (guid=${p.guid}, rkId=${p.recoveryKeyId})")
                     found++
-                    UnlockManager.onDeviceDetected(context, p.devicePath, 0, p.guid, p.recoveryKeyId)
+                    UnlockManager.onDeviceDetected(context, p.devicePath, 0, p.guid, p.recoveryKeyId, allowAutomaticUnlock)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error in scanUsbDevices", e)

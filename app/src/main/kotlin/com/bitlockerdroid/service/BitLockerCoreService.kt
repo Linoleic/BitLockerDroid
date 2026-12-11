@@ -34,6 +34,10 @@ class BitLockerCoreService : Service() {
     private val usbReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             val action = intent?.action ?: return
+            if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED ||
+                action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                context?.let(AdbCommandAccess::onUsbTopologyChanged)
+            }
             LogFile.write("app", "usbReceiver triggered: action=$action")
             if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED ||
                 action == Intent.ACTION_MEDIA_BAD_REMOVAL ||

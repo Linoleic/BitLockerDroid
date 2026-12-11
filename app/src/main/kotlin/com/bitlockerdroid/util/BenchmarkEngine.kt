@@ -7,6 +7,7 @@ import com.bitlockerdroid.service.DislockerCore
 import com.bitlockerdroid.service.VolumeWriteState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -67,6 +68,7 @@ data class BenchmarkResult(
 }
 
 object BenchmarkEngine {
+    private val benchmarkLock = Mutex()
 
     fun detectUsbSpeed(devicePath: String): Int? {
         return DeviceIdentity.detectUsbSpeed(devicePath)
@@ -324,6 +326,20 @@ object BenchmarkEngine {
         core: DislockerCore,
         selectedTests: Set<BenchmarkTestType> = BenchmarkTestType.ALL,
         context: Context? = null,
+        onProgress: (phase: String, progress: Float) -> Unit
+    ): BenchmarkResult {
+        check(benchmarkLock.tryLock()) { "A benchmark is already running" }
+        try {
+            return measureBenchmark(core, selectedTests, context, onProgress)
+        } finally {
+            benchmarkLock.unlock()
+        }
+    }
+
+    private suspend fun measureBenchmark(
+        core: DislockerCore,
+        selectedTests: Set<BenchmarkTestType>,
+        context: Context?,
         onProgress: (phase: String, progress: Float) -> Unit
     ): BenchmarkResult = withContext(Dispatchers.IO) {
         val testsToRun = if (selectedTests.isEmpty()) BenchmarkTestType.ALL else selectedTests

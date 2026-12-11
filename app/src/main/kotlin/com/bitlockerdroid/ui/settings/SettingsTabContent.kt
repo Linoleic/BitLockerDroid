@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import android.widget.Toast
 import com.bitlockerdroid.R
 import com.bitlockerdroid.service.BitLockerCoreService
@@ -27,6 +29,7 @@ import com.bitlockerdroid.ui.theme.ThemeMode
 import com.bitlockerdroid.util.BiometricAuthHelper
 import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.findFragmentActivity
+import com.bitlockerdroid.service.AdbCommandAccess
 
 /** Content for Tab 1: Comprehensive standardized settings */
 @Composable
@@ -260,6 +263,14 @@ fun SettingsTabContent(
                     badgeColor = if (selinuxStatus == "Enforcing") SuccessGreen else MaterialTheme.colorScheme.tertiary,
                     onClick = onOpenSystemDiagnostics
                 )
+
+                if (!com.bitlockerdroid.BuildConfig.DEBUG) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    )
+                    AdbCommandAccessSettings()
+                }
             }
 
             // Group 5: About Footer
@@ -271,4 +282,94 @@ fun SettingsTabContent(
         }
     }
 }
+}
+
+@Composable
+private fun AdbCommandAccessSettings() {
+    val context = LocalContext.current
+    val authorization by AdbCommandAccess.authorization.collectAsState()
+    var showSetup by remember { mutableStateOf(false) }
+    var targets by remember { mutableStateOf(emptyList<AdbCommandAccess.DeviceTarget>()) }
+    var selectedDeviceId by remember { mutableStateOf("") }
+    var unlock by remember { mutableStateOf(false) }
+    var close by remember { mutableStateOf(false) }
+    var eject by remember { mutableStateOf(false) }
+    var writeBenchmark by remember { mutableStateOf(false) }
+
+    SettingsClickableItem(
+        title = stringResource(R.string.adb_access_title),
+        description = if (authorization == null) stringResource(R.string.adb_access_disabled_desc)
+            else stringResource(R.string.adb_access_enabled_desc, authorization?.deviceLabel.orEmpty()),
+        badgeText = stringResource(if (authorization == null) R.string.adb_access_disabled else R.string.adb_access_enabled),
+        badgeColor = if (authorization == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+        onClick = {
+            if (authorization != null) {
+                AdbCommandAccess.disable()
+            } else {
+                targets = AdbCommandAccess.targets(context)
+                selectedDeviceId = targets.firstOrNull()?.id.orEmpty()
+                unlock = false
+                close = false
+                eject = false
+                writeBenchmark = false
+                showSetup = true
+            }
+        }
+    )
+
+    if (showSetup) {
+        AlertDialog(
+            onDismissRequest = { showSetup = false },
+            title = { Text(stringResource(R.string.adb_access_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.adb_access_warning))
+                    if (targets.isEmpty()) {
+                        Text(stringResource(R.string.adb_access_no_devices))
+                    } else {
+                        Text(stringResource(R.string.adb_access_choose_device), fontWeight = FontWeight.SemiBold)
+                        targets.forEach { target ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = selectedDeviceId == target.id, onClick = { selectedDeviceId = target.id })
+                                Text(target.label, modifier = Modifier.padding(start = 4.dp))
+                            }
+                        }
+                        Text(stringResource(R.string.adb_access_permissions), fontWeight = FontWeight.SemiBold)
+                        AdbPermissionToggle(stringResource(R.string.adb_access_unlock), unlock) { unlock = it }
+                        AdbPermissionToggle(stringResource(R.string.adb_access_close), close) { close = it }
+                        AdbPermissionToggle(stringResource(R.string.adb_access_eject), eject) { eject = it }
+                        AdbPermissionToggle(stringResource(R.string.adb_access_write_benchmark), writeBenchmark) { writeBenchmark = it }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = selectedDeviceId.isNotBlank(),
+                    onClick = {
+                        val selectedTarget = targets.singleOrNull { it.id == selectedDeviceId } ?: return@TextButton
+                        val requestedCapabilities = buildSet {
+                            if (unlock) add(AdbCommandAccess.Capability.UNLOCK)
+                            if (close) add(AdbCommandAccess.Capability.CLOSE)
+                            if (eject) add(AdbCommandAccess.Capability.EJECT)
+                            if (writeBenchmark) add(AdbCommandAccess.Capability.WRITE_BENCHMARK)
+                        }
+                        if (AdbCommandAccess.enable(context, selectedTarget, requestedCapabilities)) {
+                            showSetup = false
+                        } else {
+                            Toast.makeText(context, R.string.adb_access_enable_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text(stringResource(R.string.adb_access_enable)) }
+            },
+            dismissButton = { TextButton(onClick = { showSetup = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+}
+
+@Composable
+private fun AdbPermissionToggle(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label)
+    }
 }

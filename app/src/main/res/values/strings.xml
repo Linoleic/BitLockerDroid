@@ -619,4 +619,23 @@
     <string name="connection_mode_usb_desc">Access disks through USB Host authorization, without root.</string>
     <string name="connection_permission_label">Authorization status</string>
     <string name="connection_root_warning_filter">Automatically hide repair prompts for verified BitLocker volumes. Other notifications remain available.</string>
+    <string name="adb_access_title">ADB command access</string>
+    <string name="adb_access_disabled_desc">Disabled. Tap to review the warning and select a device.</string>
+    <string name="adb_access_enabled_desc">Enabled for %1$s. Grant access again after a USB storage connection change, access mode switch, or app process restart. Tap to disable now.</string>
+    <string name="adb_access_disabled">Disabled</string>
+    <string name="adb_access_enabled">Enabled</string>
+    <string name="adb_access_warning">Computers already authorized by Android for ADB can inspect the selected device, run read-only benchmarks, and perform the actions selected below. Unlock requests require confirmation in this app. Closing or ejecting interrupts access to the target, and write benchmarks create temporary files. Access remains active for the current connection and can be disabled at any time.</string>
+    <string name="adb_access_no_devices">No eligible connected storage device was found. Connect and scan a device first.</string>
+    <string name="adb_access_choose_device">Choose one device</string>
+    <string name="adb_access_permissions">Allow these actions</string>
+    <string name="adb_access_unlock">Request unlock</string>
+    <string name="adb_access_close">Close volumes</string>
+    <string name="adb_access_eject">Eject device</string>
+    <string name="adb_access_write_benchmark">Run write benchmark</string>
+    <string name="adb_access_enable_failed">Could not enable access. The selected device may have disconnected.</string>
+    <string name="adb_access_enable">Enable access</string>
+    <string name="adb_unlock_request_title">ADB unlock request</string>
+    <string name="adb_unlock_request_message">An ADB client asks to unlock %1$s. Confirm to continue; the app will handle any saved credential locally.</string>
+    <string name="adb_unlock_request_confirm">Confirm unlock</string>
+    <string name="adb_unlock_request_dismiss">Dismiss</string>
 </resources>

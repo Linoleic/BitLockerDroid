@@ -107,6 +107,14 @@
             </intent-filter>
         </provider>
 
+        <!-- The command dispatcher internally checks caller UID and session authorization. -->
+        <provider
+            android:name=".provider.AdbCommandProvider"
+            android:authorities="com.bitlockerdroid.commands"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            tools:ignore="ExportedContentProvider" />
+
         <!-- Native library auto-loads via System.loadLibrary("dislocker") -->
     </application>
 </manifest>

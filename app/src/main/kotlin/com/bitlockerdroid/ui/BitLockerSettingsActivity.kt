@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import com.bitlockerdroid.R
 import com.bitlockerdroid.provider.BitLockerDocumentsProvider
 import com.bitlockerdroid.service.BitLockerDetector
+import com.bitlockerdroid.service.AdbCommandAccess
 import com.bitlockerdroid.service.DetectedVolume
 import com.bitlockerdroid.service.SavedCredentialAccess
 import com.bitlockerdroid.service.EjectStatus
@@ -244,6 +245,7 @@ class BitLockerSettingsActivity : FragmentActivity() {
         syncPreferences()
 
         setContent {
+            val pendingAdbUnlock by AdbCommandAccess.pendingUnlock.collectAsState()
             val currentTheme by themeModeState
             val currentLang by currentLanguageState
             val unlockedVolumes by unlockedVolumesState
@@ -309,6 +311,25 @@ class BitLockerSettingsActivity : FragmentActivity() {
                     onSmartCloseVolumes = onSmartCloseVolumesAction,
                     ejectingPaths = ejectingPaths
                 )
+
+                pendingAdbUnlock?.let { request ->
+                    AlertDialog(
+                        onDismissRequest = { AdbCommandAccess.dismissUnlock(request.id) },
+                        title = { Text(getString(R.string.adb_unlock_request_title)) },
+                        text = { Text(getString(R.string.adb_unlock_request_message, request.label)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val path = AdbCommandAccess.takeUnlock(this@BitLockerSettingsActivity, request.id)
+                                if (path != null) biometricUnlock(path)
+                            }) { Text(getString(R.string.adb_unlock_request_confirm)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { AdbCommandAccess.dismissUnlock(request.id) }) {
+                                Text(getString(R.string.adb_unlock_request_dismiss))
+                            }
+                        }
+                    )
+                }
             }
         }
     }

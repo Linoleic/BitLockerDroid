@@ -8,9 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ### 中文
+
+#### 新增
+
+- Debug 与 Release 共用 ADB 命令工具，支持查询、解锁请求、关闭、安全弹出和测速。Release 在应用内显示警告，并允许按设备和操作授权。
 
 #### 修复
 
@@ -18,6 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 写入测速结束或取消时会同步删除临时文件，清理失败会报告错误。
 
 ### English
+
+#### Added
+
+- Share one ADB command tool across Debug and Release for device and volume queries, unlock requests, closing, safe eject, and benchmarks. Release shows a warning and lets users authorize a device and its allowed operations.
 
 #### Fixed
 

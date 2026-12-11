@@ -1,5 +1,25 @@
 # BitLockerDroid ADB 调试与自动化测试接口指南
 
+## Debug 和 Release 共用的命令工具
+
+使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Release 默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，阅读警告，选择设备与允许的操作，再点击「启用访问」。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
+
+```bash
+python tools/bitlockerdroid.py status
+python tools/bitlockerdroid.py device list
+python tools/bitlockerdroid.py device scan
+python tools/bitlockerdroid.py volume list
+python tools/bitlockerdroid.py volume unlock '<VOLUME_ID>'
+python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --samples 3
+python tools/bitlockerdroid.py bench status
+python tools/bitlockerdroid.py bench cancel '<JOB_ID>'
+python tools/bitlockerdroid.py bench export '<JOB_ID>' --output benchmark.json
+python tools/bitlockerdroid.py volume close '<VOLUME_ID>'
+python tools/bitlockerdroid.py device eject '<DEVICE_ID>'
+```
+
+ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平板上打开应用确认。测速默认只读并保留页缓存，写入测速需要在平板授权后加 `--write`。测速启动超时后可用 `bench status` 查询当前会话最近的任务。取消测速后，用 `bench status '<JOB_ID>'` 等待任务结束，再关闭卷或弹出设备。整盘弹出应以 `safe_to_remove: true` 为准。
+
 > **Provider Authority**: `com.bitlockerdroid.provider`  
 > **适用版本**: v1.0+ (`main`)  
 > **适用场景**: 自动化 CI/CD 测试、无头解锁、文件系统读写验证、硬件加速基准测速与调试定位。

@@ -316,7 +316,7 @@ object UsbStorageManager {
      * Scans all connected USB devices for BitLocker partitions.
      * Returns list of discovered BitLocker partition descriptors.
      */
-    fun scanUsbDevices(context: Context): List<UsbPartitionInfo> {
+    fun scanUsbDevices(context: Context, requestPermissions: Boolean = true): List<UsbPartitionInfo> {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return emptyList()
         val deviceList = try { usbManager.deviceList } catch (e: Exception) {
             Log.e(TAG, "Failed to get USB device list", e)
@@ -377,8 +377,10 @@ object UsbStorageManager {
             }
 
             if (!usbManager.hasPermission(device)) {
-                LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) has no permission, requesting...")
-                requestPermission(context, device)
+                if (requestPermissions) {
+                    LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) has no permission, requesting...")
+                    requestPermission(context, device)
+                }
                 continue
             }
 

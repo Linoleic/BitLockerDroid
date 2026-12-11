@@ -1,0 +1,192 @@
+package com.bitlockerdroid.service
+
+import android.content.Context
+import android.os.Bundle
+import android.os.Process
+import android.util.Base64
+import android.util.Log
+import com.bitlockerdroid.BuildConfig
+import com.bitlockerdroid.service.AdbCommandAccess.Capability
+import com.bitlockerdroid.service.AdbCommandAccess.VolumeTarget
+import com.bitlockerdroid.util.PreferenceHelper
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Explicit common command API. Legacy Debug-only Provider methods use a separate authorization check. */
+internal object AdbCommands {
+    const val METHOD = "adb_command"
+    private const val TAG = "AdbCommands"
+    private const val API_VERSION = 1
+    private val operationLock = Any()
+    private val commands = listOf(
+        "status", "device.list", "device.scan", "volume.list", "volume.unlock", "volume.close", "device.eject",
+        "bench.run", "bench.status", "bench.cancel", "bench.export"
+    )
+
+    private class CommandFailure(val code: String, message: String, val data: JSONObject? = null) : Exception(message)
+
+    fun call(context: Context, callingUid: Int, command: String?, args: Bundle?): Bundle {
+        val response = try {
+            requireCommand(isAdbCaller(callingUid),
+                "CALLER_NOT_ALLOWED", "This command interface is available to ADB shell callers")
+            val operation = command?.takeIf { it in commands }
+                ?: throw CommandFailure("UNKNOWN_COMMAND", "Unknown command. Use status for the API version and available commands.")
+            val identity = android.os.Binder.clearCallingIdentity()
+            try {
+                val data = when (operation) {
+                    "status" -> status(context)
+                    "device.scan", "volume.close", "device.eject", "bench.run" -> synchronized(operationLock) {
+                        execute(context, operation, args ?: Bundle.EMPTY)
+                    }
+                    else -> execute(context, operation, args ?: Bundle.EMPTY)
+                }
+                JSONObject().put("ok", true).put("data", data)
+            } finally {
+                android.os.Binder.restoreCallingIdentity(identity)
+            }
+        } catch (error: CommandFailure) {
+            failure(error.code, error.message.orEmpty()).also { result ->
+                error.data?.let { result.put("data", it) }
+            }
+        } catch (error: IllegalArgumentException) {
+            failure("INVALID_ARGUMENT", "Invalid command arguments or unknown benchmark job")
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Command rejected: $command", error)
+            failure("OPERATION_UNAVAILABLE", "The operation could not complete in its current state. Check the app and command status.")
+        } catch (error: Exception) {
+            Log.w(TAG, "Command failed: $command", error)
+            failure("OPERATION_FAILED", "The operation failed. Check the app diagnostics.")
+        }
+        return Bundle().apply {
+            putString("json_base64", Base64.encodeToString(response.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP))
+        }
+    }
+
+    private fun status(context: Context): JSONObject {
+        val grant = if (BuildConfig.DEBUG) null else AdbCommandAccess.current(context)
+        val active = BuildConfig.DEBUG || grant != null
+        return JSONObject()
+            .put("api_version", API_VERSION)
+            .put("version", BuildConfig.VERSION_NAME)
+            .put("version_code", BuildConfig.VERSION_CODE)
+            .put("build_type", BuildConfig.BUILD_TYPE)
+            .put("authorized", active)
+            .put("commands", JSONArray(if (active) commands else listOf("status")))
+            .apply {
+                if (active) put("mode", if (PreferenceHelper.useRootAccess) "root" else "non-root")
+                grant?.let {
+                    put("device_id", it.deviceId)
+                    put("capabilities", JSONArray(it.capabilities.map(Capability::name)))
+                }
+            }
+    }
+
+    private fun execute(context: Context, operation: String, args: Bundle): JSONObject {
+        val grant = if (BuildConfig.DEBUG) null else AdbCommandAccess.current(context)
+        requireCommand(BuildConfig.DEBUG || grant != null, "AUTHORIZATION_REQUIRED",
+            "Review the warning and enable ADB command access for the device in app settings")
+        val owner = grant?.id ?: AdbCommandAccess.DEBUG_OWNER
+
+        fun checkCapability(capability: Capability) {
+            requireCommand(grant == null || capability in grant.capabilities, "CAPABILITY_REQUIRED",
+                "This operation was not included in the authorization on the device")
+        }
+
+        fun allowedVolumes(): List<VolumeTarget> = AdbCommandAccess.volumes(context)
+            .filter { grant == null || it.deviceId == grant.deviceId }
+
+        fun volume(): VolumeTarget {
+            val id = requiredTarget(args)
+            return allowedVolumes().singleOrNull { it.id == id }
+                ?: throw CommandFailure("VOLUME_NOT_FOUND", "The target volume is unavailable. Refresh volume list and check the device authorization.")
+        }
+
+        return when (operation) {
+            "device.list" -> JSONObject().put("devices", JSONArray(AdbCommandAccess.devices(allowedVolumes()).map {
+                JSONObject().put("id", it.id).put("label", it.label)
+            }))
+            "volume.list" -> JSONObject().put("volumes", JSONArray(allowedVolumes().map {
+                JSONObject().put("id", it.id).put("device_id", it.deviceId).put("label", it.label)
+                    .put("guid", it.guid ?: JSONObject.NULL).put("unlocked", it.unlocked)
+                    .put("read_only", PreferenceHelper.isVolumeReadOnly(context, it.guid, it.path))
+            }))
+            "device.scan" -> {
+                checkIdle()
+                BitLockerDetector.scanAndDetect(context, allowAutomaticUnlock = false)
+                JSONObject().put("volume_count", allowedVolumes().size)
+            }
+            "volume.unlock" -> {
+                checkCapability(Capability.UNLOCK)
+                val target = volume()
+                if (target.unlocked) JSONObject().put("state", "unlocked")
+                else {
+                    val request = AdbCommandAccess.requestUnlock(context, owner, target)
+                    JSONObject().put("state", "waiting_for_user").put("request_id", request.id)
+                        .put("message", "Open BitLockerDroid on the device and confirm the unlock request")
+                }
+            }
+            "volume.close" -> {
+                checkCapability(Capability.CLOSE)
+                checkIdle()
+                val target = volume()
+                requireCommand(target.unlocked, "VOLUME_NOT_OPEN", "The target volume is already closed")
+                UnlockManager.closeUnlockedVolume(target.path).getOrThrow()
+                JSONObject().put("volume_id", target.id).put("closed", true).put("safe_to_remove", false)
+            }
+            "device.eject" -> {
+                checkCapability(Capability.EJECT)
+                checkIdle()
+                val id = requiredTarget(args)
+                val device = AdbCommandAccess.devices(allowedVolumes()).singleOrNull { it.id == id }
+                    ?: throw CommandFailure("DEVICE_NOT_FOUND", "The target device is unavailable. Refresh device list and check the device authorization.")
+                val result = UnlockManager.safeEjectDevice(device.id).getOrThrow()
+                val safe = result.status == EjectStatus.DISK_SPUN_DOWN
+                val data = JSONObject().put("device_id", device.id).put("status", result.status.name)
+                    .put("safe_to_remove", safe)
+                if (!safe) throw CommandFailure(result.status.name, "Disk stop was not confirmed. Keep the device connected.", data)
+                data
+            }
+            "bench.run" -> {
+                val write = args.getBoolean("write", false)
+                if (write) checkCapability(Capability.WRITE_BENCHMARK)
+                val target = volume()
+                if (write) requireCommand(!PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path),
+                    "VOLUME_READ_ONLY", "The selected volume is protected as read-only")
+                val core = UnlockManager.get(target.path)
+                    ?: throw CommandFailure("VOLUME_NOT_OPEN", "Unlock the selected volume before benchmarking")
+                AdbBenchmarkJobs.start(context, owner, core, write, args.getInt("samples", 3)) {
+                    (grant == null || AdbCommandAccess.current(context)?.id == owner) &&
+                        UnlockManager.get(target.path) === core &&
+                        (!write || !PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path))
+                }
+            }
+            "bench.status" -> AdbBenchmarkJobs.status(owner, args.getString("job_id"))
+            "bench.cancel" -> AdbBenchmarkJobs.cancel(owner, required(args, "job_id"))
+            "bench.export" -> AdbBenchmarkJobs.export(owner, required(args, "job_id"))
+            else -> error("Unrecognized command")
+        }
+    }
+
+    private fun checkIdle() = requireCommand(!AdbBenchmarkJobs.isRunning(), "BENCHMARK_RUNNING",
+        "Wait for the benchmark or cancel it before changing device state")
+
+    internal fun isAdbCaller(uid: Int): Boolean = uid == Process.SHELL_UID || uid == 0
+
+    private fun requiredTarget(args: Bundle): String {
+        val encoded = args.getString("target_base64") ?: return required(args, "target")
+        val target = java.util.Base64.getUrlDecoder().decode(encoded).toString(Charsets.UTF_8)
+        if (target.isBlank()) throw CommandFailure("INVALID_ARGUMENT", "Missing target")
+        return target
+    }
+
+    private fun required(args: Bundle, name: String): String = args.getString(name)?.takeIf { it.isNotBlank() }
+        ?: throw CommandFailure("INVALID_ARGUMENT", "Missing $name")
+
+    private fun requireCommand(condition: Boolean, code: String, message: String) {
+        if (!condition) throw CommandFailure(code, message)
+    }
+
+    private fun failure(code: String, message: String): JSONObject = JSONObject().put("ok", false)
+        .put("error", JSONObject().put("code", code).put("message", message))
+}

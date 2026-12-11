@@ -6,6 +6,7 @@ backup.txt
 local.properties
 /tools/*
 !/tools/perf_eval.py
+!/tools/bitlockerdroid.py
 /docs/
 
 # ============================================================
