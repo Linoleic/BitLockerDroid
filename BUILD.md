@@ -147,13 +147,15 @@ Native libraries (`libdislocker.so`, etc.) are compiled for:
 
 ### 4.1 Run native regression tests
 
-Run this command from the repository root on Linux or WSL with GCC installed:
+Run this command from the repository root on Linux or WSL with GCC and Python 3 installed:
 
 ```bash
 bash native/tests/run_host_tests.sh
 ```
 
-The tests use built-in cases and simulated I/O. They need no disk image, Android device, or elevated permissions. Build and release CI both run the same command.
+The tests use built-in cases, synthetic volume headers and simulated I/O. They need no existing disk image, Android device, or elevated permissions. Build and release CI both run the same command.
+
+The [volume-header cases](native/tests/volume_header_cases.py) generate input bytes and compare results against fixed expectations. To test another implementation, pass its probe executable to `python3 native/tests/volume_header_cases.py <probe>`. Passing covers header validation and metadata offsets. A complete volume unlock also depends on the metadata blocks and keys.
 
 ### 4.2 Build the image verification tools
 

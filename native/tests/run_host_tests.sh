@@ -17,14 +17,19 @@ dislocker=dislocker
 mbedtls=third_party/mbedtls
 core_headers=(-I"$dislocker/include" -I"$mbedtls/include")
 
-run_test() {
+build_test() {
     local name=$1
     shift
     local binary="$build_dir/$name"
     binaries+=("$binary")
     printf '\n=== %s ===\n' "$name"
     "$compiler" -std=c11 -O2 -o "$binary" "$@"
-    "$binary"
+}
+
+run_test() {
+    local name=$1
+    build_test "$@"
+    "$build_dir/$name"
 }
 
 run_test host_test "${core_headers[@]}" tests/host_test.c \
@@ -42,5 +47,11 @@ run_test spindown_test tests/spindown_test.c
 
 run_test smart_reader_test -Idaemon -DSMART_READER_TEST=1 -D_XOPEN_SOURCE=700 \
     tests/smart_reader_test.c daemon/smart_reader.c
+
+# Link only the header parser and its I/O dependencies from metadata.c.
+build_test volume_header_probe "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/volume_header_probe.c tests/host_read.c "$dislocker/src/metadata/metadata.c"
+python3 -B tests/volume_header_cases.py "$build_dir/volume_header_probe"
 
 printf '\nAll host native tests passed.\n'

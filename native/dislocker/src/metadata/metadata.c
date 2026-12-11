@@ -173,7 +173,7 @@ static int get_dataset(uint8_t *metadata, bitlocker_dataset_t **dataset)
 	return TRUE;
 }
 
-int dis_metadata_parse(dis_ctx_t *ctx)
+int dis_metadata_read_header(dis_ctx_t *ctx)
 {
 	/* 1. volume header */
 	if (!get_volume_header(ctx, &ctx->volume_header)) {
@@ -198,6 +198,15 @@ int dis_metadata_parse(dis_ctx_t *ctx)
 		dis_set_error("Cannot compute metadata regions");
 		return DIS_RET_ERROR_METADATA_OFFSET;
 	}
+
+	return DIS_RET_SUCCESS;
+}
+
+int dis_metadata_parse(dis_ctx_t *ctx)
+{
+	int result = dis_metadata_read_header(ctx);
+	if (result != DIS_RET_SUCCESS)
+		return result;
 
 	/* 3. read + validate metadata */
 	uint8_t *metadata = NULL;

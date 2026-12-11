@@ -147,13 +147,15 @@ ALLOW_DEBUG_RELEASE_SIGNING=true ./gradlew :app:assembleRelease
 
 ### 4.1 运行原生回归测试
 
-在安装了 GCC 的 Linux 或 WSL 中，从仓库根目录运行以下命令。
+在安装了 GCC 和 Python 3 的 Linux 或 WSL 中，从仓库根目录运行以下命令。
 
 ```bash
 bash native/tests/run_host_tests.sh
 ```
 
-测试使用内置样本和模拟 I/O，无需镜像、安卓设备或管理员权限。普通构建和发布 CI 都运行同一条命令。
+测试使用内置样本、合成卷头和模拟 I/O，无需预先准备镜像、连接安卓设备或取得管理员权限。普通构建和发布 CI 都运行同一条命令。
+
+[卷头用例](native/tests/volume_header_cases.py) 生成输入字节，并用固定的期望值检查解析结果。可将其他实现的探针传给 `python3 native/tests/volume_header_cases.py <probe>` 运行同一组用例。通过表示卷头检查和元数据位置符合预期。完整解锁还取决于元数据块与密钥。
 
 ### 4.2 编译镜像验证工具
 

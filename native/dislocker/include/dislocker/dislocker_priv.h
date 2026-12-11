@@ -81,6 +81,7 @@ int dis_ntfs_umount(void *vol_handle);
 int dis_fatfs_umount(void *vol_handle);
 
 /* metadata.c */
+int  dis_metadata_read_header(dis_ctx_t *ctx);
 int  dis_metadata_parse(dis_ctx_t *ctx);
 void dis_metadata_free(dis_ctx_t *ctx);
 
