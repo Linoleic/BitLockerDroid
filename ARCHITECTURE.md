@@ -134,7 +134,7 @@ On `arm64-v8a`, `aes_xts_armv8ce.c` and `sha256_armv8ce.c` utilize ARMv8-A Crypt
 
 - Hardware support is queried at runtime via `getauxval(AT_HWCAP)` (`HWCAP_AES` and `HWCAP_SHA2`).
 - **Mandatory Round-Trip Self-Test (`armv8ce_self_test`)**: Before enabling hardware acceleration, the engine executes a known-answer round-trip encryption/decryption check for AES-XTS/CBC and a NIST vector check for SHA-256. If any check fails, the engine falls back to the software `mbedtls` implementation.
-- Hardware acceleration can be toggled at runtime via Settings or ADB (`set_hardware_accel`) for A/B benchmarking.
+- Hardware acceleration can be toggled at runtime via Settings or authorized ADB (`set_hardware_accel`) for A/B benchmarking in both Debug and Release.
 
 ---
 

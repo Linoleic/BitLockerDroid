@@ -134,7 +134,7 @@ BitLockerDocumentsProvider  LanWebServer / WebDAV    bitlocker_fuse_daemon (Root
 
 - 引擎在首次调用时通过 `getauxval(AT_HWCAP)` 检查 `HWCAP_AES` 与 `HWCAP_SHA2` 标志位。
 - **强制回环自检 (`armv8ce_self_test`)**：即使 CPU 报告支持硬件指令，引擎仍会使用内置标准测试向量执行一次完整的 AES-XTS / AES-CBC 加密-解密回环对比与 NIST SHA-256 摘要校验。仅当自检 100% 匹配时才启用硬件路径，否则自动降级至 `mbedtls` / 纯 C 实现。
-- 支持在应用设置或通过 ADB 接口热切换硬件加速与软件实现，便于进行单变量 A/B 性能对照。
+- 两种构建均可在应用设置或通过授权后的 ADB 热切换硬件加速与软件实现，便于进行单变量 A/B 性能对照。
 
 ---
 

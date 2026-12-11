@@ -2,7 +2,7 @@
 
 ## Debug 和 Release 共用的命令工具
 
-使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Release 默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，阅读警告，选择设备与允许的操作，再点击「启用访问」。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
+使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Debug 与 Release 都默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，选择设备与允许的操作后点击「启用访问」。Release 在同一界面显示警告。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
 
 ```bash
 python tools/bitlockerdroid.py status
@@ -20,9 +20,7 @@ python tools/bitlockerdroid.py device eject '<DEVICE_ID>'
 
 ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平板上打开应用确认。测速默认只读并保留页缓存，写入测速需要在平板授权后加 `--write`。测速启动超时后可用 `bench status` 查询当前会话最近的任务。取消测速后，用 `bench status '<JOB_ID>'` 等待任务结束，再关闭卷或弹出设备。整盘弹出应以 `safe_to_remove: true` 为准。
 
-> **Provider Authority**: `com.bitlockerdroid.provider`  
-> **适用版本**: v1.0+ (`main`)  
-> **适用场景**: 自动化 CI/CD 测试、无头解锁、文件系统读写验证、硬件加速基准测速与调试定位。
+既有脚本也可以继续调用 `com.bitlockerdroid.provider` 的旧方法。两种构建对旧方法使用相同的设备范围和操作授权，保留原来的 Bundle 结果格式。选择设备后，可查询卷、扫描和只读测速。直接使用调用方提供的凭据解锁、关闭卷、写入测速、修改文件和修改应用配置分别需要勾选相应操作。
 
 ---
 
@@ -39,7 +37,7 @@ ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平
 
 ## 一、基础命令语法
 
-BitLockerDroid 将所有控制能力通过 Android 原生 `DocumentsProvider` (ContentProvider) 导出，直接使用 `adb shell content` 操作，无需模拟 UI 点击。
+旧的自定义方法继续通过 Android `DocumentsProvider` 调用。标准 SAF 查询和文件流操作沿用 Android 对文档 URI 的访问检查。
 
 ### 1.1 常用子命令格式
 - **控制调用 (`call`)**:
@@ -67,6 +65,8 @@ BitLockerDroid 将所有控制能力通过 Android 原生 `DocumentsProvider` (C
 | `i` | `Int` | `--extra rounds:i:1048576` |
 | `l` | `Long` | `--extra offset:l:0` |
 
+含冒号的设备路径或文档 ID 可以通过 `--arg` 传入。Android 的 `content` 命令按冒号拆分 `--extra` 参数。
+
 ---
 
 ## 二、硬件加速与基准测试（统一接口）
@@ -86,7 +86,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method get_
   - `aes_supported` / `sha2_supported` (bool): 细分算法硬件支持状态
 
 ### 2.2 动态热切换硬件加速 (`set_hardware_accel`)
-在运行时即时切换底层硬件加密通道与纯软件降级通道（用于性能对照或容错测试），立即对后续所有扇区读写与密钥推导生效。
+勾选「修改应用设置或切换访问模式」后，可以在运行时切换硬件加速和软件实现。设置会影响后续扇区读写与密钥推导。AES 和 SHA-256 也可分别用 `get_hardware_aes`、`set_hardware_aes`、`get_hardware_sha2`、`set_hardware_sha2` 查询或设置。
 
 ```bash
 # 启用 ARMv8 硬件加速
@@ -107,7 +107,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method benc
   - `hw_enabled`: 当前是否运行于硬件加速模式 (`true` / `false`)
 
 ### 2.4 存储性能基准测速 (`run_benchmark`)
-对已解锁的卷执行连续读写、4K 随机延时与 IOPS 测速，以及探测物理 USB 协议协商速率。
+对授权设备上已解锁的卷执行连续读写、4 KiB 随机延迟和 IOPS 测速，同时返回 USB 协商速率。默认执行只读测试。写入测速需勾选「运行写入基准测试」。
 
 ```bash
 # 全量测试 (连续读写 + 4K 随机读写 + 延时 + USB 协商速度)
@@ -131,7 +131,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method run_
 ## 三、卷管理与无头解锁
 
 ### 3.1 查询卷状态 (`get_volumes_info`)
-列出当前所有已检测到的待解锁卷和已挂载的解锁卷。
+列出授权设备上的待解锁卷和已解锁卷。
 
 ```bash
 adb shell content call --uri content://com.bitlockerdroid.provider --method get_volumes_info
@@ -143,7 +143,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method get_
   - `unlocked_paths` / `unlocked_labels` / `unlocked_guids`: 已解锁卷的路径、卷标与 GUID
 
 ### 3.2 命令行无头解锁 (`unlock_volume`)
-无需拉起任何 UI 界面，直接通过密码或 48 位恢复密钥解锁卷并挂载至 SAF 文件系统。
+勾选「使用传入的凭据直接解锁」后，可以传入密码或 48 位恢复密钥，直接解锁授权设备上的卷。交互操作可以使用前面的 `volume unlock`，由设备上的应用确认。命令参数会携带明文凭据，示例中的占位符仅供替换。ADB 调用使用扫描结果给出的分区路径，`offset` 为零。
 
 ```bash
 # 方式 A：使用用户密码解锁
@@ -158,7 +158,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider \
 adb shell content call --uri content://com.bitlockerdroid.provider \
   --method unlock_volume \
   --arg "<设备路径>" \
-  --extra recovery_key:s:"139293-168685-596629-613910-116622-511181-044550-287243"
+  --extra recovery_key:s:"<48 位恢复密钥>"
 ```
 - **返回 Bundle**:
   - 成功：`{success=true, guid=<GUID>}`
@@ -167,14 +167,14 @@ adb shell content call --uri content://com.bitlockerdroid.provider \
 - **凭据保存**：不传 `remember` 时保持该卷已有凭据和设置；显式传 `true` 才保存，显式传 `false` 则在解锁成功后忘记该卷凭据。失败的解锁不会修改保存项。
 
 ### 3.3 锁定与卸载卷 (`lock_volume`)
-安全刷盘并关闭加密驱动会话，注销 SAF 根目录。
+勾选「关闭卷」后，可同步写入并关闭指定卷。物理设备保持在线。
 
 ```bash
 adb shell content call --uri content://com.bitlockerdroid.provider --method lock_volume --arg "<设备路径>"
 ```
 
 ### 3.4 重新扫描硬件总线 (`refresh_scan`)
-重置手动锁定标记，重新探测所有块设备与 USB Host 节点，并自动装载已记住凭据的卷。
+重新探测存储设备。扫描保持现有卷的解锁状态。
 
 ```bash
 adb shell content call --uri content://com.bitlockerdroid.provider --method refresh_scan
@@ -184,7 +184,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method refr
 
 ## 四、SAF 文件系统操作 (VFS)
 
-已解锁的 BitLocker 卷均作为虚拟文件系统挂载至 Android SAF 框架，可通过以下接口读写。
+已解锁的 BitLocker 卷作为根目录供 Android SAF 访问。以下自定义创建、删除、重命名、复制和移动方法需要勾选「修改文件」。每个源和目标文档都必须位于选定设备上。
 
 | 操作 | 对应命令 | 说明 |
 | :--- | :--- | :--- |
@@ -195,24 +195,30 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method refr
 | **创建新文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method create_document --arg "<PARENT_ID>" --extra display_name:s:"test.bin" --extra mime_type:s:"application/octet-stream"` | 返回新文件的 `document_id` |
 | **删除文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method delete_document --arg "<DOC_ID>"` | 返回 `{success=true}` |
 | **重命名文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method rename_document --arg "<DOC_ID>" --extra display_name:s:"new_name.bin"` | 返回新 `document_id` |
-| **复制文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method copy_document --extra source_document_id:s:"<SRC_ID>" --extra target_parent_document_id:s:"<TARGET_PARENT_ID>"` | 返回新 `document_id` |
-| **移动文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method move_document --extra source_document_id:s:"<SRC_ID>" --extra source_parent_document_id:s:"<SRC_P_ID>" --extra target_parent_document_id:s:"<TGT_P_ID>"` | 返回新 `document_id` |
-| **搜索文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method search_documents --arg "<关键字>" [--extra root_id:s:"<ROOT_ID>"]` | 递归模糊搜索匹配文件 |
+| **复制文件** | `adb shell 'content call --uri content://com.bitlockerdroid.provider --method copy_document --arg "<SRC_ID>\|<TARGET_PARENT_ID>"'` | 返回新 `document_id` |
+| **移动文件** | `adb shell 'content call --uri content://com.bitlockerdroid.provider --method move_document --arg "<SRC_ID>\|<SRC_P_ID>\|<TGT_P_ID>"'` | 返回新 `document_id` |
+| **搜索文件** | `adb shell content call --uri content://com.bitlockerdroid.provider --method search_documents --arg "<关键字>"` | 在授权设备上已解锁的卷中选取第一个作为搜索根。客户端直接调用 Provider 时可用 `root_id` 指定根。 |
 
 ---
 
 ## 五、系统模式与高级配置
 
 ### 5.1 设置只读挂载模式 (`set_mount_read_only`)
+
+需要勾选「修改应用设置或切换访问模式」。卷级设置适用于授权设备上的卷。全局默认设置适用于整个应用。
+
 ```bash
 # 对指定卷设置为只读保护
-adb shell content call --uri content://com.bitlockerdroid.provider --method set_mount_read_only --extra device_path:s:"<设备路径>" --extra read_only:b:true
+adb shell content call --uri content://com.bitlockerdroid.provider --method set_mount_read_only --arg "<设备路径>" --extra read_only:b:true
 
 # 全局默认只读挂载
-adb shell content call --uri content://com.bitlockerdroid.provider --method set_mount_read_only --arg true
+adb shell content call --uri content://com.bitlockerdroid.provider --method set_mount_read_only --extra read_only:b:true
 ```
 
 ### 5.2 切换 Root / 非 Root 模式并热重启 (`switch_mode_and_restart`)
+
+需要勾选「修改应用设置或切换访问模式」。模式切换涉及所有卷。应用重启后，需要重新选择设备并授权。
+
 ```bash
 # 切换至纯非 Root 模式 (USB Host 模式) 并重启应用
 adb shell content call --uri content://com.bitlockerdroid.provider --method switch_mode_and_restart --extra target_root:b:false
@@ -262,12 +268,12 @@ adb shell "cat /data/data/com.bitlockerdroid/shared_prefs/com.bitlockerdroid_pre
 set -e
 URI="content://com.bitlockerdroid.provider"
 
-# 1. 查找第一个已挂载根节点
-ROOT_DOC=$(adb shell content query --uri $URI/root | grep "document_id=" | head -n 1 | sed -n 's/.*document_id=\([^,]*\).*/\1/p')
-[ -z "$ROOT_DOC" ] && echo "错误: 未找到已解锁卷" && exit 1
+# 1. 传入已授权测试卷的根 document_id
+ROOT_DOC=${1:?请传入已授权测试卷的根 document_id}
+FILE_NAME="autotest-$(date +%s)-$$.bin"
 
 # 2. 创建 10MB 测试文件节点
-DOC_RES=$(adb shell content call --uri $URI --method create_document --arg "$ROOT_DOC" --extra display_name:s:autotest.bin --extra mime_type:s:application/octet-stream)
+DOC_RES=$(adb shell content call --uri $URI --method create_document --arg "$ROOT_DOC" --extra display_name:s:"$FILE_NAME" --extra mime_type:s:application/octet-stream)
 TARGET_DOC=$(echo "$DOC_RES" | sed -n 's/.*document_id=\([^, }]*\).*/\1/p')
 
 # 3. 本地生成随机数据并写入卷
@@ -291,20 +297,9 @@ adb shell "rm -f /data/local/tmp/src.bin /data/local/tmp/dst.bin"
 ```
 
 ### 脚本 2：硬件加速 vs 软件模式性能对照测试
+
+勾选「修改应用设置或切换访问模式」后运行下列命令。脚本会在测试结束后恢复原来的加速设置。
+
 ```bash
-#!/bin/bash
-URI="content://com.bitlockerdroid.provider"
-
-echo "=== 1. 密钥拉伸基准测试 (1,048,576 轮) ==="
-adb shell content call --uri $URI --method set_hardware_accel --arg true > /dev/null
-HW_MS=$(adb shell content call --uri $URI --method benchmark_key_stretching --arg 1048576 | grep -o 'ms=[0-9.]*')
-echo "  [ARMv8 硬件加速]: $HW_MS ms"
-
-adb shell content call --uri $URI --method set_hardware_accel --arg false > /dev/null
-SW_MS=$(adb shell content call --uri $URI --method benchmark_key_stretching --arg 1048576 | grep -o 'ms=[0-9.]*')
-echo "  [纯软件模式]    : $SW_MS ms"
-
-# 恢复硬件加速
-adb shell content call --uri $URI --method set_hardware_accel --arg true > /dev/null
-echo "硬件加速已重置为开启状态。"
+python tools/perf_eval.py --crypto-only
 ```

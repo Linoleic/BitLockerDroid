@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** App-process authorization granted by explicit confirmation in Settings. */
 internal object AdbCommandAccess {
-    enum class Capability { UNLOCK, CLOSE, EJECT, WRITE_BENCHMARK }
+    enum class Capability { UNLOCK, CLOSE, EJECT, WRITE_BENCHMARK, UNLOCK_WITH_CREDENTIAL, FILE_WRITE, CONFIGURE_APP }
 
     data class DeviceTarget(
         val id: String,
@@ -51,7 +51,6 @@ internal object AdbCommandAccess {
         val id: String get() = if (guid.isNullOrEmpty()) path else "$path#$guid"
     }
 
-    internal const val DEBUG_OWNER = "debug"
     private val lock = Any()
     private val mutableAuthorization = MutableStateFlow<Authorization?>(null)
     private val mutablePendingUnlock = MutableStateFlow<UnlockRequest?>(null)
@@ -148,7 +147,7 @@ internal object AdbCommandAccess {
     internal fun requestUnlock(context: Context, owner: String, volume: VolumeTarget): UnlockRequest {
         val capture = connection(context)
         return synchronized(lock) {
-            check(owner == DEBUG_OWNER || mutableAuthorization.value?.id == owner) { "ADB command authorization is no longer active" }
+            check(mutableAuthorization.value?.id == owner) { "ADB command authorization is no longer active" }
             val previous = mutablePendingUnlock.value?.takeIf { it.connection == capture }
             if (previous != null) {
                 check(previous.owner == owner && previous.volume.id == volume.id) { "An unlock request is already pending" }
@@ -167,7 +166,7 @@ internal object AdbCommandAccess {
             pending
         }
         if (request.connection != connection(context)) return null
-        if (request.owner != DEBUG_OWNER && current(context)?.id != request.owner) return null
+        if (current(context)?.id != request.owner) return null
         return volumes(context).singleOrNull { it.id == request.volume.id && !it.unlocked }?.path
     }
 

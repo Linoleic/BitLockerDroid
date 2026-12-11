@@ -20,7 +20,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import android.widget.Toast
+import com.bitlockerdroid.BuildConfig
 import com.bitlockerdroid.R
+import com.bitlockerdroid.service.AdbCommandAccess
+import com.bitlockerdroid.service.AdbCommandAccess.Capability
 import com.bitlockerdroid.service.BitLockerCoreService
 import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.ui.dialogs.SingleChoiceDialog
@@ -29,7 +32,6 @@ import com.bitlockerdroid.ui.theme.ThemeMode
 import com.bitlockerdroid.util.BiometricAuthHelper
 import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.findFragmentActivity
-import com.bitlockerdroid.service.AdbCommandAccess
 
 /** Content for Tab 1: Comprehensive standardized settings */
 @Composable
@@ -264,13 +266,11 @@ fun SettingsTabContent(
                     onClick = onOpenSystemDiagnostics
                 )
 
-                if (!com.bitlockerdroid.BuildConfig.DEBUG) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    )
-                    AdbCommandAccessSettings()
-                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
+                AdbCommandAccessSettings()
             }
 
             // Group 5: About Footer
@@ -284,6 +284,16 @@ fun SettingsTabContent(
 }
 }
 
+private val adbPermissionLabels = listOf(
+    Capability.UNLOCK to R.string.adb_access_unlock,
+    Capability.CLOSE to R.string.adb_access_close,
+    Capability.EJECT to R.string.adb_access_eject,
+    Capability.WRITE_BENCHMARK to R.string.adb_access_write_benchmark,
+    Capability.UNLOCK_WITH_CREDENTIAL to R.string.adb_access_unlock_with_credential,
+    Capability.FILE_WRITE to R.string.adb_access_file_write,
+    Capability.CONFIGURE_APP to R.string.adb_access_configure_app
+)
+
 @Composable
 private fun AdbCommandAccessSettings() {
     val context = LocalContext.current
@@ -291,10 +301,7 @@ private fun AdbCommandAccessSettings() {
     var showSetup by remember { mutableStateOf(false) }
     var targets by remember { mutableStateOf(emptyList<AdbCommandAccess.DeviceTarget>()) }
     var selectedDeviceId by remember { mutableStateOf("") }
-    var unlock by remember { mutableStateOf(false) }
-    var close by remember { mutableStateOf(false) }
-    var eject by remember { mutableStateOf(false) }
-    var writeBenchmark by remember { mutableStateOf(false) }
+    var requestedCapabilities by remember { mutableStateOf(emptySet<Capability>()) }
 
     SettingsClickableItem(
         title = stringResource(R.string.adb_access_title),
@@ -308,10 +315,7 @@ private fun AdbCommandAccessSettings() {
             } else {
                 targets = AdbCommandAccess.targets(context)
                 selectedDeviceId = targets.firstOrNull()?.id.orEmpty()
-                unlock = false
-                close = false
-                eject = false
-                writeBenchmark = false
+                requestedCapabilities = emptySet()
                 showSetup = true
             }
         }
@@ -322,8 +326,13 @@ private fun AdbCommandAccessSettings() {
             onDismissRequest = { showSetup = false },
             title = { Text(stringResource(R.string.adb_access_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.adb_access_warning))
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!BuildConfig.DEBUG) {
+                        Text(stringResource(R.string.adb_access_warning))
+                    }
                     if (targets.isEmpty()) {
                         Text(stringResource(R.string.adb_access_no_devices))
                     } else {
@@ -335,10 +344,15 @@ private fun AdbCommandAccessSettings() {
                             }
                         }
                         Text(stringResource(R.string.adb_access_permissions), fontWeight = FontWeight.SemiBold)
-                        AdbPermissionToggle(stringResource(R.string.adb_access_unlock), unlock) { unlock = it }
-                        AdbPermissionToggle(stringResource(R.string.adb_access_close), close) { close = it }
-                        AdbPermissionToggle(stringResource(R.string.adb_access_eject), eject) { eject = it }
-                        AdbPermissionToggle(stringResource(R.string.adb_access_write_benchmark), writeBenchmark) { writeBenchmark = it }
+                        adbPermissionLabels.forEach { (capability, label) ->
+                            AdbPermissionToggle(stringResource(label), capability in requestedCapabilities) { checked ->
+                                requestedCapabilities = if (checked) {
+                                    requestedCapabilities + capability
+                                } else {
+                                    requestedCapabilities - capability
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -347,12 +361,6 @@ private fun AdbCommandAccessSettings() {
                     enabled = selectedDeviceId.isNotBlank(),
                     onClick = {
                         val selectedTarget = targets.singleOrNull { it.id == selectedDeviceId } ?: return@TextButton
-                        val requestedCapabilities = buildSet {
-                            if (unlock) add(AdbCommandAccess.Capability.UNLOCK)
-                            if (close) add(AdbCommandAccess.Capability.CLOSE)
-                            if (eject) add(AdbCommandAccess.Capability.EJECT)
-                            if (writeBenchmark) add(AdbCommandAccess.Capability.WRITE_BENCHMARK)
-                        }
                         if (AdbCommandAccess.enable(context, selectedTarget, requestedCapabilities)) {
                             showSetup = false
                         } else {

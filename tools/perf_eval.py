@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run BitLockerDroid Debug benchmarks over ADB and save the measured samples."""
+"""Run authorized BitLockerDroid benchmarks over ADB and save the measured samples."""
 
 import argparse
 from contextlib import contextmanager
@@ -15,9 +15,16 @@ import subprocess
 import sys
 import time
 
+if __package__:
+    from .bitlockerdroid import CliError, PROVIDER_URI as COMMAND_URI, decode_bundle
+else:
+    from bitlockerdroid import CliError, PROVIDER_URI as COMMAND_URI, decode_bundle
+
 
 PACKAGE = "com.bitlockerdroid"
 PROVIDER_URI = f"content://{PACKAGE}.provider"
+RESTART_TIMEOUT = 40
+ACCESS_SETTINGS = "Settings → Advanced Options → ADB command access"
 KEY_STRETCH_ROUNDS = 1_048_576
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "validation" / "perf"
 READ_METRICS = {
@@ -32,6 +39,14 @@ WRITE_METRICS = {
 
 class BenchmarkError(RuntimeError):
     pass
+
+
+def is_authorization_error(message):
+    return any(marker in message for marker in (
+        "AUTHORIZATION_REQUIRED",
+        "Enable ADB command access",
+        "ADB command authorization is no longer active",
+    ))
 
 
 @dataclass(frozen=True)
@@ -105,9 +120,16 @@ class AdbClient:
             return parse_bundle(self.shell(shlex.join(command), timeout))
         except BenchmarkError as error:
             detail = str(error)
-            if "Unauthorized provider call" in detail:
-                detail = "The benchmark Provider requires a Debug APK for ADB calls"
+            if is_authorization_error(detail) or "Unauthorized provider call" in detail:
+                detail += f"\nEnable ADB command access for the test device in {ACCESS_SETTINGS}."
             raise BenchmarkError(f"{method}: {detail}") from error
+
+    def status(self, timeout=5):
+        command = ["content", "call", "--uri", COMMAND_URI, "--method", "adb_command", "--arg", "status"]
+        try:
+            return decode_bundle(self.shell(shlex.join(command), timeout))
+        except CliError as error:
+            raise BenchmarkError(f"Cannot query BitLockerDroid command status: {error}") from error
 
     def volumes(self, timeout=120):
         response = self.call("get_volumes_info", timeout=timeout)
@@ -133,20 +155,58 @@ class AdbClient:
             if "DeadObjectException" not in str(error):
                 raise
             # The Provider process may restart before it returns the result.
-        deadline = time.monotonic() + 40
+        deadline = time.monotonic() + RESTART_TIMEOUT
         while time.monotonic() < deadline:
             try:
-                volumes = self.volumes(timeout=5)
+                status = self.status()
             except subprocess.TimeoutExpired:
                 pass
             except BenchmarkError as error:
                 if "DeadObjectException" not in str(error):
                     raise
             else:
-                if volumes and all(volume.mode == mode for volume in volumes):
-                    return volumes
+                if status.get("mode") == mode:
+                    return
             time.sleep(0.5)
-        raise BenchmarkError(f"No unlocked volumes in {mode} mode after restart. Check the app and USB authorization.")
+        raise BenchmarkError(f"Could not confirm {mode} mode after restart. Check the app on the device.")
+
+    def wait_for_authorized_volumes(self, mode, required, timeout):
+        print(
+            f"After switching to {mode}, authorize the same test device again in {ACCESS_SETTINGS}, "
+            "then unlock the test volume if needed.",
+            file=sys.stderr,
+        )
+        if required:
+            print(f"Enable these permissions for the remaining tests: {', '.join(sorted(required))}.", file=sys.stderr)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                status = self.status()
+                if (status.get("mode") == mode and status.get("authorized") is True
+                        and not missing_permissions(status, required)):
+                    volumes = self.volumes(timeout=5)
+                    if volumes and all(volume.mode == mode for volume in volumes):
+                        return volumes
+            except subprocess.TimeoutExpired:
+                pass
+            except BenchmarkError as error:
+                # Authorization may be revoked between the status and volume calls.
+                if "DeadObjectException" not in str(error) and not is_authorization_error(str(error)):
+                    raise
+            time.sleep(0.5)
+        raise BenchmarkError(f"Timed out after {timeout}s waiting for ADB authorization and unlocked volumes in {mode} mode")
+
+
+def missing_permissions(status, required):
+    return required - set(status.get("capabilities", ()))
+
+
+def require_access(status, required):
+    if status.get("authorized") is not True:
+        raise BenchmarkError(f"Enable ADB command access for the test device in {ACCESS_SETTINGS}.")
+    missing = missing_permissions(status, required)
+    if missing:
+        raise BenchmarkError(f"Enable {', '.join(sorted(missing))} in {ACCESS_SETTINGS}.")
 
 
 def numeric_metric(response, key):
@@ -191,10 +251,7 @@ class PerfEvaluator:
         self.args = args
         self.results = {}
 
-    def collect_environment_metadata(self):
-        package = self.adb.shell(f"dumpsys package {PACKAGE}")
-        version = re.search(r"\bversionName=(\S+)", package)
-        code = re.search(r"\bversionCode=(\d+)", package)
+    def collect_environment_metadata(self, status):
         thermal = self.adb.shell("dumpsys battery")
         level = re.search(r"^\s*level: (\d+)", thermal, re.MULTILINE)
         temperature = re.search(r"^\s*temperature: (-?\d+)", thermal, re.MULTILINE)
@@ -207,9 +264,9 @@ class PerfEvaluator:
                 "kernel": self.adb.shell("uname -r"),
             },
             "app": {
-                "version_name": version[1] if version else None,
-                "version_code": int(code[1]) if code else None,
-                "variant": "debug",
+                "version_name": status["version"],
+                "version_code": status["version_code"],
+                "variant": status["build_type"],
             },
             "battery_percent": int(level[1]) if level else None,
             "battery_temperature_c": int(temperature[1]) / 10 if temperature else None,
@@ -278,7 +335,6 @@ class PerfEvaluator:
             raise BenchmarkError("The device did not confirm the requested page cache drop")
 
     def benchmark(self, volume, test_type):
-        # The legacy Provider falls back to another volume when the requested session is missing.
         if volume not in self.adb.volumes():
             raise BenchmarkError(f"The selected volume is no longer unlocked: {volume.path}")
         if self.args.drop_page_cache and test_type in READ_METRICS:
@@ -336,26 +392,37 @@ class PerfEvaluator:
         return configs
 
     def run(self):
-        original_volumes = self.adb.volumes()  # Fail on Release before changing settings or touching a disk.
         args = self.args
-        self.metadata = self.collect_environment_metadata()
+        status = self.adb.status()
+        original_mode = status.get("mode")
+        required = set()
+        if args.crypto_only or args.compare_crypto:
+            required.add("CONFIGURE_APP")
+        if not args.crypto_only:
+            if not args.read_only:
+                required.add("WRITE_BENCHMARK")
+            if args.mode not in ("auto", original_mode):
+                required.add("CONFIGURE_APP")
+        require_access(status, required)
+        self.metadata = self.collect_environment_metadata(status)
         if args.crypto_only:
             self.run_crypto_microbenchmark()
             return
-        initial_modes = {volume.mode for volume in original_volumes}
-        if len(initial_modes) != 1:
+        volumes = self.adb.volumes()
+        if not volumes or {volume.mode for volume in volumes} != {original_mode}:
             raise BenchmarkError("Open the test volume in the app before selecting a benchmark mode")
-        original_mode = initial_modes.pop()
         current_mode = original_mode
         modes = ("root", "non-root") if args.mode == "both" else (original_mode if args.mode == "auto" else args.mode,)
         matching_guids = None
+        switch_attempted = False
+        benchmark_error = None
         try:
             for mode in modes:
                 if mode != current_mode:
+                    switch_attempted = True
+                    self.adb.switch_mode(mode)
                     current_mode = mode
-                    volumes = self.adb.switch_mode(mode)
-                else:
-                    volumes = original_volumes
+                    volumes = self.adb.wait_for_authorized_volumes(mode, required, args.authorization_timeout)
                 selected = select_volumes(volumes, path=args.device_path, label=args.volume_label, all_volumes=args.all_volumes)
                 if args.mode == "both":
                     guids = {volume.guid.casefold() for volume in selected}
@@ -365,9 +432,21 @@ class PerfEvaluator:
                         raise BenchmarkError("The selected volume GUIDs differ between Root and non-root modes")
                     matching_guids = guids
                 self.results[mode] = self.run_volume_suite(selected)
+        except (BenchmarkError, subprocess.TimeoutExpired, OSError) as error:
+            benchmark_error = error
+            raise
         finally:
-            if current_mode != original_mode:
-                self.adb.switch_mode(original_mode)
+            if switch_attempted:
+                try:
+                    current = self.adb.status()
+                    if current.get("mode") != original_mode:
+                        require_access(current, {"CONFIGURE_APP"})
+                        self.adb.switch_mode(original_mode)
+                except (BenchmarkError, subprocess.TimeoutExpired, OSError) as error:
+                    detail = f"Could not restore {original_mode} mode. Switch it back in the app. {error}"
+                    if benchmark_error is not None:
+                        detail = f"{benchmark_error}\n{detail}"
+                    raise BenchmarkError(detail) from error
 
     def save_reports(self):
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%fZ")
@@ -386,7 +465,7 @@ class PerfEvaluator:
         report = [
             "# BitLockerDroid 性能测试", "",
             f"- 设备 {device['model']}，Android {device['android']}，系统构建 `{device['build']}`",
-            f"- 应用 Debug {app['version_name']}（{app['version_code']}）",
+            f"- 应用 {app['variant'].capitalize()} {app['version_name']}（{app['version_code']}）",
             f"- 预热 {meta['warmup_rounds']} 轮，保留 {meta['samples']} 轮样本",
             f"- 页缓存 {'读取前清理干净页缓存' if meta['page_cache'] == 'drop-before-read' else '保留'}", "",
         ]
@@ -421,6 +500,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", help="ADB serial, required when multiple devices are connected")
     parser.add_argument("--mode", choices=("auto", "root", "non-root", "both"), default="auto")
+    parser.add_argument("--authorization-timeout", type=int, default=90, metavar="SECONDS",
+                        help="wait for reauthorization and unlocked volumes after each mode switch (default: 90s)")
     parser.add_argument("--samples", type=int, default=10, help="measured rounds per condition (default: 10)")
     parser.add_argument("--skip-warmup", action="store_true")
     cache = parser.add_mutually_exclusive_group()
@@ -442,6 +523,8 @@ def main():
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be at least 1")
+    if args.authorization_timeout < 1:
+        parser.error("--authorization-timeout must be at least 1")
     if args.mode == "both" and args.device_path:
         parser.error("use --volume-label or --all-volumes with --mode both because device paths change")
     if args.crypto_only and args.drop_page_cache:

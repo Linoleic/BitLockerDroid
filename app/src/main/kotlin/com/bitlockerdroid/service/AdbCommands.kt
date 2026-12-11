@@ -12,7 +12,7 @@ import com.bitlockerdroid.util.PreferenceHelper
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Explicit common command API. Legacy Debug-only Provider methods use a separate authorization check. */
+/** App command protocol shared by both builds. */
 internal object AdbCommands {
     const val METHOD = "adb_command"
     private const val TAG = "AdbCommands"
@@ -64,17 +64,16 @@ internal object AdbCommands {
     }
 
     private fun status(context: Context): JSONObject {
-        val grant = if (BuildConfig.DEBUG) null else AdbCommandAccess.current(context)
-        val active = BuildConfig.DEBUG || grant != null
+        val grant = AdbCommandAccess.current(context)
         return JSONObject()
             .put("api_version", API_VERSION)
             .put("version", BuildConfig.VERSION_NAME)
             .put("version_code", BuildConfig.VERSION_CODE)
             .put("build_type", BuildConfig.BUILD_TYPE)
-            .put("authorized", active)
-            .put("commands", JSONArray(if (active) commands else listOf("status")))
+            .put("authorized", grant != null)
+            .put("commands", JSONArray(if (grant != null) commands else listOf("status")))
+            .put("mode", if (PreferenceHelper.useRootAccess) "root" else "non-root")
             .apply {
-                if (active) put("mode", if (PreferenceHelper.useRootAccess) "root" else "non-root")
                 grant?.let {
                     put("device_id", it.deviceId)
                     put("capabilities", JSONArray(it.capabilities.map(Capability::name)))
@@ -83,18 +82,17 @@ internal object AdbCommands {
     }
 
     private fun execute(context: Context, operation: String, args: Bundle): JSONObject {
-        val grant = if (BuildConfig.DEBUG) null else AdbCommandAccess.current(context)
-        requireCommand(BuildConfig.DEBUG || grant != null, "AUTHORIZATION_REQUIRED",
-            "Review the warning and enable ADB command access for the device in app settings")
-        val owner = grant?.id ?: AdbCommandAccess.DEBUG_OWNER
+        val grant = AdbCommandAccess.current(context)
+            ?: throw CommandFailure("AUTHORIZATION_REQUIRED", "Enable ADB command access for the device in app settings")
+        val owner = grant.id
 
         fun checkCapability(capability: Capability) {
-            requireCommand(grant == null || capability in grant.capabilities, "CAPABILITY_REQUIRED",
+            requireCommand(capability in grant.capabilities, "CAPABILITY_REQUIRED",
                 "This operation was not included in the authorization on the device")
         }
 
         fun allowedVolumes(): List<VolumeTarget> = AdbCommandAccess.volumes(context)
-            .filter { grant == null || it.deviceId == grant.deviceId }
+            .filter { it.deviceId == grant.deviceId }
 
         fun volume(): VolumeTarget {
             val id = requiredTarget(args)
@@ -156,7 +154,7 @@ internal object AdbCommands {
                 val core = UnlockManager.get(target.path)
                     ?: throw CommandFailure("VOLUME_NOT_OPEN", "Unlock the selected volume before benchmarking")
                 AdbBenchmarkJobs.start(context, owner, core, write, args.getInt("samples", 3)) {
-                    (grant == null || AdbCommandAccess.current(context)?.id == owner) &&
+                    AdbCommandAccess.current(context)?.id == owner &&
                         UnlockManager.get(target.path) === core &&
                         (!write || !PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path))
                 }
@@ -172,6 +170,28 @@ internal object AdbCommands {
         "Wait for the benchmark or cancel it before changing device state")
 
     internal fun isAdbCaller(uid: Int): Boolean = uid == Process.SHELL_UID || uid == 0
+
+    internal fun <T> runLegacy(
+        context: Context, callerUid: Int, exclusive: Boolean,
+        action: (AdbCommandAccess.Authorization) -> T
+    ): T {
+        if (!isAdbCaller(callerUid)) throw SecurityException("Unauthorized provider call")
+        val identity = android.os.Binder.clearCallingIdentity()
+        try {
+            val grant = AdbCommandAccess.current(context)
+                ?: throw SecurityException("Enable ADB command access for the device in app settings")
+            if (!exclusive) return action(grant)
+            return synchronized(operationLock) {
+                if (AdbCommandAccess.current(context)?.id != grant.id) {
+                    throw SecurityException("ADB command authorization is no longer active")
+                }
+                check(!AdbBenchmarkJobs.isRunning()) { "Wait for the active benchmark or cancel it before using legacy commands" }
+                action(grant)
+            }
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity)
+        }
+    }
 
     private fun requiredTarget(args: Bundle): String {
         val encoded = args.getString("target_base64") ?: return required(args, "target")

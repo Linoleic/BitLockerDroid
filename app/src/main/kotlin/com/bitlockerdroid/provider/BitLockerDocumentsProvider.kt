@@ -19,6 +19,9 @@ import android.provider.DocumentsProvider
 import android.util.Log
 import com.bitlockerdroid.ntfs.VolumeDirEntry
 import com.bitlockerdroid.ntfs.VolumeReader
+import com.bitlockerdroid.service.AdbCommandAccess
+import com.bitlockerdroid.service.AdbCommandAccess.Capability
+import com.bitlockerdroid.service.AdbCommands
 import com.bitlockerdroid.service.DislockerCore
 import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.util.LogFile
@@ -27,6 +30,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 
 /**
  * DocumentsProvider exposing unlocked BitLocker volumes to the system file
@@ -273,19 +277,64 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     private val syncThread = android.os.HandlerThread("SafSyncThread").apply { start() }
     private val syncHandler = android.os.Handler(syncThread.looper)
 
+    private val adbScope = ThreadLocal<LegacyAdbScope>()
 
+    private inner class LegacyAdbScope(private val grant: AdbCommandAccess.Authorization) {
+        fun isCurrent(): Boolean = AdbCommandAccess.current(appContext)?.id == grant.id
+
+        fun volumes(): List<AdbCommandAccess.VolumeTarget> {
+            if (!isCurrent()) throw SecurityException("ADB command authorization is no longer active")
+            return AdbCommandAccess.volumes(appContext).filter { it.deviceId == grant.deviceId }
+        }
+
+        fun volume(path: String): AdbCommandAccess.VolumeTarget =
+            volumes().singleOrNull { it.path == path }
+                ?: throw SecurityException("Volume is outside the ADB device authorization")
+
+        fun require(capability: Capability) {
+            if (capability !in grant.capabilities) throw SecurityException("ADB authorization requires ${capability.name}")
+        }
+
+        fun document(docId: String): DislockerCore {
+            val path = devicePathFrom(docId) ?: throw SecurityException("Invalid document ID")
+            volume(path)
+            return UnlockManager.get(path) ?: throw FileNotFoundException("Authorized volume is locked")
+        }
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (!method.startsWith("android:")) {
-            val callingUid = android.os.Binder.getCallingUid()
-            val allowed = callingUid == android.os.Process.myUid() ||
-                (com.bitlockerdroid.BuildConfig.DEBUG &&
-                    (callingUid == android.os.Process.SHELL_UID || callingUid == 0))
-            if (!allowed) {
-                throw SecurityException("Unauthorized provider call: $method")
+        if (method.startsWith("android:")) return super.call(method, arg, extras)
+        val callerUid = android.os.Binder.getCallingUid()
+        if (callerUid == android.os.Process.myUid()) {
+            return callAuthorized(method, arg, extras, null)
+        }
+        if (!AdbCommands.isAdbCaller(callerUid)) throw SecurityException("Unauthorized provider call: $method")
+        val capability = when (method) {
+            "create_document", "delete_document", "rename_document", "copy_document", "move_document" ->
+                Capability.FILE_WRITE
+            "unlock_volume" -> Capability.UNLOCK_WITH_CREDENTIAL
+            "lock_volume" -> Capability.CLOSE
+            "set_mount_read_only", "switch_mode_and_restart", "set_hardware_crypto", "set_hardware_accel",
+            "set_hardware_aes", "set_hardware_sha2" -> Capability.CONFIGURE_APP
+            "get_volumes_info", "refresh_scan", "search_documents", "run_benchmark", "get_hardware_crypto",
+            "get_hardware_accel", "get_hardware_aes", "get_hardware_sha2", "benchmark_key_stretching" -> null
+            else -> throw SecurityException("Unauthorized provider call: $method")
+        }
+        val exclusive = capability != null || method in setOf("refresh_scan", "run_benchmark", "benchmark_key_stretching")
+        return AdbCommands.runLegacy(appContext, callerUid, exclusive) { grant ->
+            val scope = LegacyAdbScope(grant)
+            capability?.let(scope::require)
+            adbScope.set(scope)
+            try {
+                callAuthorized(method, arg, extras, scope)
+            } finally {
+                adbScope.remove()
             }
         }
-        LogFile.write("provider", "call method=$method arg=$arg")
+    }
+
+    private fun callAuthorized(method: String, arg: String?, extras: Bundle?, scope: LegacyAdbScope?): Bundle? {
+        LogFile.write("provider", "call method=$method")
         if (method == "create_document") {
             val parentDocId = arg ?: extras?.getString("parent_doc_id") ?: return null
             val mimeType = extras?.getString("mime_type") ?: "text/plain"
@@ -321,16 +370,18 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
         if (method == "unlock_volume") {
             val dev = arg ?: extras?.getString("device_path") ?: return null
+            val target = scope?.volume(dev)
             val password = extras?.getString("password")
             val recoveryKey = extras?.getString("recovery_key")
             // Omitting this option must not erase an already saved credential.
             val remember = extras?.takeIf { it.containsKey("remember") }?.getBoolean("remember")
             val offset = extras?.getLong("offset", 0L) ?: 0L
+            if (scope != null && offset != 0L) throw IllegalArgumentException("Use the detected partition path with offset zero")
             val out = Bundle()
             val res = if (!recoveryKey.isNullOrBlank()) {
-                UnlockManager.unlockWithRecoveryKey(appContext, dev, offset, recoveryKey, remember)
+                UnlockManager.unlockWithRecoveryKey(appContext, dev, offset, recoveryKey, remember, target?.guid)
             } else if (!password.isNullOrBlank()) {
-                UnlockManager.unlockWithPassword(appContext, dev, offset, password, remember)
+                UnlockManager.unlockWithPassword(appContext, dev, offset, password, remember, target?.guid)
             } else {
                 kotlin.Result.failure(IllegalArgumentException("Neither password nor recovery_key provided"))
             }
@@ -344,11 +395,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             return out
         }
         if (method == "get_volumes_info") {
+            val permitted = scope?.volumes()?.map { it.path }?.toSet()
             val out = Bundle()
             val unlockedPaths = ArrayList<String>()
             val unlockedGuids = ArrayList<String>()
             val unlockedLabels = ArrayList<String>()
             for (v in UnlockManager.unlockedVolumes) {
+                if (permitted != null && v.devicePath !in permitted) continue
                 unlockedPaths.add(v.devicePath)
                 unlockedGuids.add(v.guid ?: "")
                 unlockedLabels.add(v.label)
@@ -356,6 +409,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             val detectedPaths = ArrayList<String>()
             val detectedGuids = ArrayList<String>()
             for (d in UnlockManager.detectedVolumes) {
+                if (permitted != null && d.devicePath !in permitted) continue
                 detectedPaths.add(d.devicePath)
                 detectedGuids.add(d.guid ?: "")
             }
@@ -370,6 +424,15 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
         if (method == "lock_volume") {
             val dev = arg ?: extras?.getString("device_path") ?: return null
+            if (scope != null) {
+                scope.volume(dev)
+                val result = UnlockManager.closeUnlockedVolume(dev)
+                return Bundle().apply {
+                    putBoolean("success", result.isSuccess)
+                    if (result.isSuccess) putString("status", "VOLUME_CLOSED")
+                    result.exceptionOrNull()?.let { putString("error", it.message) }
+                }
+            }
             val result = UnlockManager.lock(dev)
             val out = Bundle()
             out.putBoolean("success", result.isSuccess)
@@ -378,8 +441,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             return out
         }
         if (method == "refresh_scan") {
-            UnlockManager.clearManualLockSuppression()
-            com.bitlockerdroid.service.BitLockerDetector.scanAndDetect(appContext)
+            if (scope == null) UnlockManager.clearManualLockSuppression()
+            com.bitlockerdroid.service.BitLockerDetector.scanAndDetect(appContext, allowAutomaticUnlock = scope == null)
             val out = Bundle()
             out.putBoolean("success", true)
             return out
@@ -389,17 +452,19 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             val srcId = extras?.getString("source_document_id") ?: (if (parts.size >= 3) parts[0] else return null)
             val srcParentId = extras?.getString("source_parent_document_id") ?: (if (parts.size >= 3) parts[1] else return null)
             val targetParentId = extras?.getString("target_parent_document_id") ?: (if (parts.size >= 3) parts[2] else return null)
+            scope?.document(srcParentId)
             val newDocId = moveDocument(srcId, srcParentId, targetParentId)
             val out = Bundle()
             out.putString("document_id", newDocId)
             return out
         }
         if (method == "search_documents") {
-            if (UnlockManager.unlockedVolumes.isEmpty()) {
+            if (scope == null && UnlockManager.unlockedVolumes.isEmpty()) {
                 UnlockManager.restoreRemembered(appContext)
             }
+            val permitted = scope?.volumes()?.map { it.path }?.toSet()
             val rootId = extras?.getString("root_id")
-                ?: UnlockManager.unlockedVolumes.firstOrNull()?.let {
+                ?: UnlockManager.unlockedVolumes.firstOrNull { permitted == null || it.devicePath in permitted }?.let {
                     val core = UnlockManager.get(it.devicePath)
                     val serial = try { core?.reader?.volumeSerial() ?: 0L } catch (_: Exception) { 0L }
                     rootIdFor(it.devicePath, serial)
@@ -427,16 +492,20 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
         if (method == "run_benchmark") {
             val dev = arg ?: extras?.getString("device_path") ?: ""
-            var core = (if (dev.isNotEmpty()) UnlockManager.get(dev) ?: UnlockManager.activeSessions.find { it.devicePath == dev } else null)
-                ?: UnlockManager.activeSessions.firstOrNull()
-            if (core == null) {
-                UnlockManager.restoreRemembered(appContext)
-                core = (if (dev.isNotEmpty()) UnlockManager.get(dev) ?: UnlockManager.activeSessions.find { it.devicePath == dev } else null)
-                    ?: UnlockManager.activeSessions.firstOrNull()
+            val core = if (scope != null) {
+                val target = if (dev.isNotEmpty()) scope.volume(dev) else scope.volumes().firstOrNull { it.unlocked }
+                target?.let { UnlockManager.get(it.path) }
+            } else {
+                val existing = UnlockManager.get(dev) ?: UnlockManager.activeSessions.firstOrNull()
+                if (existing != null) existing else {
+                    UnlockManager.restoreRemembered(appContext)
+                    UnlockManager.get(dev) ?: UnlockManager.activeSessions.firstOrNull()
+                }
             }
-            if (core == null) return null
+            if (core == null) throw FileNotFoundException("Unlock the authorized volume before benchmarking")
 
-            val testTypeArg = extras?.getString("test_type") ?: extras?.getString("options") ?: "all"
+            val testTypeArg = extras?.getString("test_type") ?: extras?.getString("options")
+                ?: if (scope == null) "all" else "read_only"
             val selectedTests = when (testTypeArg.lowercase()) {
                 "seq_read" -> setOf(com.bitlockerdroid.util.BenchmarkTestType.SEQ_READ)
                 "seq_write" -> setOf(com.bitlockerdroid.util.BenchmarkTestType.SEQ_WRITE)
@@ -450,8 +519,18 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 }
             }
 
+            val writes = selectedTests.any { it.isWrite }
+            if (scope != null && writes) {
+                scope.require(Capability.WRITE_BENCHMARK)
+                requireWritable(core, useSecurityException = true)
+            }
             val res = kotlinx.coroutines.runBlocking {
-                com.bitlockerdroid.util.BenchmarkEngine.runBenchmark(core, selectedTests, appContext) { _, _ -> }
+                com.bitlockerdroid.util.BenchmarkEngine.runBenchmark(core, selectedTests, appContext) { _, _ ->
+                    if (scope != null && (!scope.isCurrent() || UnlockManager.get(core.devicePath) !== core ||
+                            (writes && PreferenceHelper.isVolumeReadOnly(appContext, core.volumeGuid, core.devicePath)))) {
+                        throw CancellationException("ADB authorization or volume is no longer available")
+                    }
+                }
             }
             val out = Bundle()
             if (res.sequentialReadMbPerSec != null) {
@@ -489,11 +568,19 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             return out
         }
         if (method == "set_mount_read_only") {
-            val devPath = extras?.getString("device_path") ?: arg
+            val devPath = extras?.getString("device_path") ?: arg?.takeUnless { it == "true" || it == "false" }
             val guid = extras?.getString("guid")
             val ro = if (extras != null && extras.containsKey("read_only")) extras.getBoolean("read_only") else (arg == "true")
             if (!devPath.isNullOrBlank() || !guid.isNullOrBlank()) {
-                PreferenceHelper.setVolumeReadOnly(appContext, guid, devPath, ro)
+                if (scope != null) {
+                    val target = scope.volumes().singleOrNull {
+                        (devPath.isNullOrBlank() || it.path == devPath) &&
+                            (guid.isNullOrBlank() || it.guid.equals(guid, ignoreCase = true))
+                    } ?: throw SecurityException("Volume is outside the ADB device authorization")
+                    PreferenceHelper.setVolumeReadOnly(appContext, target.guid, target.path, ro)
+                } else {
+                    PreferenceHelper.setVolumeReadOnly(appContext, guid, devPath, ro)
+                }
             } else {
                 PreferenceHelper.mountReadOnly = ro
             }
@@ -509,6 +596,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 putBoolean("success", false)
                 putString("error", preparation.exceptionOrNull()?.message)
             }
+            AdbCommandAccess.disable()
             if (!target) {
                 com.bitlockerdroid.service.VirtualStorageMountManager.unbindUsbStorage()
             }
@@ -1565,6 +1653,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     // ---------------- helpers ----------------
 
     private fun coreFor(docId: String): DislockerCore? {
+        adbScope.get()?.let { return it.document(docId) }
         val path = devicePathFrom(docId)
         if (path != null) {
             val direct = UnlockManager.get(path)

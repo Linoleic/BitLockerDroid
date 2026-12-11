@@ -620,11 +620,11 @@
     <string name="connection_permission_label">授权状态</string>
     <string name="connection_root_warning_filter">自动隐藏已确认 BitLocker 卷的系统修复提示，其他通知保持正常。</string>
     <string name="adb_access_title">ADB 命令访问</string>
-    <string name="adb_access_disabled_desc">已关闭。点击查看警告并选择要授权的设备。</string>
+    <string name="adb_access_disabled_desc">已关闭。点击选择要授权的设备和操作。</string>
     <string name="adb_access_enabled_desc">已为 %1$s 启用。USB 存储连接变化、切换访问模式或应用进程重启后需重新授权。点击可立即关闭。</string>
     <string name="adb_access_disabled">已关闭</string>
     <string name="adb_access_enabled">已启用</string>
-    <string name="adb_access_warning">已通过系统 ADB 授权的电脑可以查询所选设备、执行只读测速，以及执行勾选的操作。解锁请求仍需在应用中确认。关闭或弹出会中断对目标卷或设备的访问，写入测速会创建临时文件。授权在当前连接中持续有效，可随时手动关闭。</string>
+    <string name="adb_access_warning">已通过系统 ADB 授权的电脑可以查询所选设备、执行只读测速和勾选的操作。解锁请求需在应用中确认。额外权限允许电脑传入密码或恢复密钥直接解锁、修改或删除文件，以及更改可能影响所有卷的应用设置。关闭卷或弹出设备会中断访问，写入测速会创建临时文件。切换访问模式会撤销 ADB 授权。可随时手动关闭访问。</string>
     <string name="adb_access_no_devices">未找到符合条件的已连接存储设备。请先连接设备并扫描。</string>
     <string name="adb_access_choose_device">选择一个设备</string>
     <string name="adb_access_permissions">允许以下操作</string>
@@ -632,6 +632,9 @@
     <string name="adb_access_close">关闭卷</string>
     <string name="adb_access_eject">弹出设备</string>
     <string name="adb_access_write_benchmark">运行写入基准测试</string>
+    <string name="adb_access_unlock_with_credential">使用传入的凭据直接解锁</string>
+    <string name="adb_access_file_write">修改文件</string>
+    <string name="adb_access_configure_app">修改应用设置或切换访问模式</string>
     <string name="adb_access_enable_failed">无法启用访问。所选设备可能已断开连接。</string>
     <string name="adb_access_enable">启用访问</string>
     <string name="adb_unlock_request_title">ADB 解锁请求</string>

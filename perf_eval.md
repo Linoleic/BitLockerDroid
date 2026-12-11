@@ -60,13 +60,17 @@
 
 ### 自动化采样
 
-[`tools/perf_eval.py`](tools/perf_eval.py) 使用 Python 3.8 或更新版本的标准库和 ADB，调用 **Debug APK** 的测速接口。在应用里先解锁测试卷，再按需选择 ADB 设备和卷。
+[`tools/perf_eval.py`](tools/perf_eval.py) 使用 Python 3.8 或更新版本的标准库和 ADB，支持 Debug 和 Release 包。在应用的「设置 → 高级选项 → ADB 命令访问」授权测试设备，再解锁测试卷。
 
 ```bash
 python tools/perf_eval.py --serial <ADB_SERIAL> --volume-label NC --read-only
 ```
 
-省略 `--read-only` 会在所选测试卷创建临时文件执行写入测试。`--mode both` 会切换并恢复应用模式，并用卷 GUID 核对两边是同一组卷。保留页缓存是默认口径，冷读使用 `--drop-page-cache`，需要设备授权 `su`。逐轮数据和报告默认保存在本地 `docs/validation/perf/`。完整性验证需单独执行回读校验，正式 APK 的基线使用应用内「基准测速」。
+省略 `--read-only` 会在所选测试卷创建临时文件执行写入测试，需要勾选「运行写入基准测试」。切换模式或对照硬件加速需要勾选「修改应用设置或切换访问模式」。
+
+`--mode both` 会切换并恢复应用模式，并用卷 GUID 核对两边是同一组卷。切换后应用会撤销旧授权。按脚本提示重新授权同一设备及所需操作，再按需解锁测试卷。默认等待 90 秒，可通过 `--authorization-timeout` 调整。若授权已经失效且无法恢复原模式，脚本会提示在应用内切回。
+
+保留页缓存是默认口径。冷读使用 `--drop-page-cache`，需要设备授权 `su`。逐轮数据和报告默认保存在本地 `docs/validation/perf/`，并记录 APK 构建类型。完整性验证需单独执行回读校验，正式 APK 的基线使用应用内「基准测速」。
 
 ## 2. 核心评估维度与测试场景定义
 
