@@ -185,15 +185,9 @@ class BitLockerCoreService : Service() {
             addDataScheme("file")
         }
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(usbReceiver, filter, android.content.Context.RECEIVER_EXPORTED)
-                registerReceiver(usbPermissionReceiver, permissionFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
-                registerReceiver(usbReceiver, mediaFilter, android.content.Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(usbReceiver, filter)
-                registerReceiver(usbPermissionReceiver, permissionFilter)
-                registerReceiver(usbReceiver, mediaFilter)
-            }
+            registerReceiver(usbReceiver, filter, android.content.Context.RECEIVER_EXPORTED)
+            registerReceiver(usbPermissionReceiver, permissionFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(usbReceiver, mediaFilter, android.content.Context.RECEIVER_EXPORTED)
         } catch (e: Exception) {
             LogFile.write("app", "failed to register usbReceiver: ${e.message}")
         }

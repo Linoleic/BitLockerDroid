@@ -69,8 +69,9 @@ fun LanShareDialog(
     var guideExpanded by remember { mutableStateOf(false) }
     var isStarting by remember { mutableStateOf(false) }
 
-    val availableAddresses by produceState(initialValue = emptyList<LanAddress>(), isRunning) {
-        value = withContext(Dispatchers.IO) {
+    var availableAddresses by remember { mutableStateOf(emptyList<LanAddress>()) }
+    LaunchedEffect(isRunning) {
+        availableAddresses = withContext(Dispatchers.IO) {
             NetworkUtils.getAvailableLanAddresses()
         }
     }
