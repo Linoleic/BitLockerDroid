@@ -4,7 +4,8 @@
 ROADMAP.md
 backup.txt
 local.properties
-tools/
+/tools/*
+!/tools/perf_eval.py
 /docs/
 
 # ============================================================
