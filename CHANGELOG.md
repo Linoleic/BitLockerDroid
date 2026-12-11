@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - 修复升级后 Root 模式可能继续使用同大小的旧辅助程序的问题。
 - 写入测速结束或取消时会同步删除临时文件，清理失败会报告错误。
+- 修复卸载虚拟挂载后，系统文件管理器仍能看到并读取已删除文件的问题。
 
 ### English
 
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Replace outdated Root helpers after an upgrade even when their file sizes match.
 - Sync benchmark temporary file removal after completion or cancellation and report cleanup failures.
+- Refresh Android file access after virtual unmount so deleted files disappear and cannot be reopened.
 
 ## [v1.2.4] - 2026-12-10
 

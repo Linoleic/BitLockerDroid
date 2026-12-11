@@ -3,6 +3,8 @@ package com.bitlockerdroid.service
 import android.content.Context
 import android.util.Log
 import com.bitlockerdroid.R
+import com.bitlockerdroid.provider.BitLockerDocumentsProvider
+import com.bitlockerdroid.util.ContextProvider
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.DevicePathSecurity
 import com.bitlockerdroid.util.LogFile
@@ -493,12 +495,16 @@ object VirtualStorageMountManager {
     fun unmount(devicePath: String) {
         val info = activeMounts.remove(devicePath)
             ?: activeMounts.values.firstOrNull { it.devicePath == devicePath }
+        val affectedPaths = mutableSetOf(devicePath)
         if (info != null) {
-            activeMounts.entries.removeIf { it.value.mountPoint == info.mountPoint || it.value.volumeGuid == info.volumeGuid }
+            activeMounts.entries.removeIf { entry ->
+                val matches = entry.value.mountPoint == info.mountPoint || entry.value.volumeGuid == info.volumeGuid
+                if (matches) affectedPaths.add(entry.key)
+                matches
+            }
         }
         val mountPoint = info?.mountPoint
         LogFile.write("app", "VirtualStorageMount: unmounting $devicePath ($mountPoint)")
-        notifyStateChanged()
         try {
             if (!mountPoint.isNullOrBlank()) {
                 // Lazy detach mountpoint in global mount namespace and cleanup dir
@@ -528,6 +534,14 @@ object VirtualStorageMountManager {
             RootAccess.exec("su -c 'for pid in \$(pidof bitlocker_fuse 2>/dev/null); do if tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline 2>/dev/null | grep -Fxq -- \"$devicePath\"; then kill -TERM \$pid 2>/dev/null; sleep 0.1; kill -9 \$pid 2>/dev/null; fi; done'")
         } catch (e: Throwable) {
             Log.w(TAG, "unmount error", e)
+        } finally {
+            // Once FUSE stops, SAF must drop data cached before its last writes.
+            val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
+            openCores.forEach(DislockerCore::invalidateLocalCacheOnly)
+            notifyStateChanged()
+            if (openCores.isNotEmpty()) {
+                BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app)
+            }
         }
     }
 

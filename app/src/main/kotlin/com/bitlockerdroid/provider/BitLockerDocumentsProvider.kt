@@ -8,6 +8,7 @@ import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Point
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -240,6 +241,15 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 Log.i(TAG, "notifyRootsChanged: notified system that roots and root documents changed")
             } catch (e: Exception) {
                 Log.w(TAG, "notifyRootsChanged failed", e)
+            }
+        }
+
+        internal fun notifyAllDocumentsChanged(context: Context) {
+            try {
+                // External filesystem changes may affect open subdirectories and tree URIs.
+                context.contentResolver.notifyChange(Uri.parse("content://$AUTHORITY"), null, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "notifyAllDocumentsChanged failed", e)
             }
         }
     }
@@ -1366,7 +1376,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             // Mode is READ
             val readPath = if (record != -1L) core.resolvePath(record) else null
             if (readPath != null) core.pendingWrites.awaitPath(readPath)
-            var size = core.getEntry(record)?.fileSize ?: 0L
+            val entry = core.getEntry(record) ?: throw FileNotFoundException("Document not found: $documentId")
+            var size = entry.fileSize
             if (size == 0L) {
                 val p = core.resolvePath(record)
                 if (p != null && p != "/") {
