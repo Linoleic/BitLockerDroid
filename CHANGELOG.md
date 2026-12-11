@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### 中文
+
+#### 修复
+
+- 修复升级后 Root 模式可能继续使用同大小的旧辅助程序的问题。
+
+### English
+
+#### Fixed
+
+- Replace outdated Root helpers after an upgrade even when their file sizes match.
+
 ## [v1.2.4] - 2026-12-10
 
 ### 中文

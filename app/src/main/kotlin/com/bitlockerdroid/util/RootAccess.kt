@@ -2,6 +2,15 @@ package com.bitlockerdroid.util
 
 import android.util.Log
 import com.bitlockerdroid.R
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 /**
  * Runs shell commands via KernelSU / Magisk `su` so the app can read block
@@ -394,99 +403,76 @@ object RootAccess {
         }
     }
 
-    /** SHA-256 digest of [file], hex-encoded, or null when the file is unreadable. */
-    private fun sha256Hex(file: java.io.File): String? {
-        return try {
-            val md = java.security.MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    md.update(buf, 0, n)
-                }
-            }
-            md.digest().joinToString("") { "%02x".format(it) }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    /**
-     * True when [target] matches [source] in both size and SHA-256 digest.
-     * /data/local/tmp is a world-writable directory: a length-only check would
-     * accept a tampered binary of the same size, so the digest is verified too.
-     */
-    private fun binariesMatch(source: java.io.File, target: java.io.File): Boolean {
-        if (!target.exists() || target.length() != source.length()) return false
-        val sourceHash = sha256Hex(source) ?: return false
-        val targetHash = sha256Hex(target) ?: return false
-        return sourceHash == targetHash
-    }
-
-    /**
-     * Installs a native helper binary bundled as a shared library (e.g. `libbitlocker_io.so`)
-     * into `context.filesDir/<targetName>` and `/data/local/tmp/<targetName>` with executable
-     * permissions. Falls back to extracting from the APK zip when `useLegacyPackaging = false`
-     * leaves `nativeLibraryDir` empty.
-     */
+    /** Returns the packaged helper or installs a verified copy in the app-private directory. */
     private fun installBundledBinary(
         context: android.content.Context,
         libFileName: String,
         targetName: String
-    ): String? {
-        val libDir = context.applicationInfo.nativeLibraryDir
-        val nativeBin = java.io.File(libDir, libFileName)
-        val appFilesBin = java.io.File(context.filesDir, targetName)
+    ): String? = installBundledBinary(
+        File(context.applicationInfo.nativeLibraryDir, libFileName),
+        File(context.applicationInfo.sourceDir),
+        android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
+        File(context.filesDir, targetName)
+    )?.absolutePath
 
-        if (nativeBin.exists()) {
-            if (!binariesMatch(nativeBin, appFilesBin)) {
-                val tempBin = java.io.File(context.filesDir, "${targetName}_tmp")
-                nativeBin.copyTo(tempBin, overwrite = true)
-                setOwnerOnlyExecutable(tempBin)
-                if (!tempBin.renameTo(appFilesBin)) {
-                    tempBin.delete()
-                }
-            } else {
-                setOwnerOnlyExecutable(appFilesBin)
-            }
-            return when {
-                nativeBin.canExecute() -> nativeBin.absolutePath
-                appFilesBin.exists() && appFilesBin.canExecute() -> appFilesBin.absolutePath
-                else -> null
-            }
+    internal fun installBundledBinary(
+        nativeBin: File,
+        apk: File,
+        abi: String,
+        target: File
+    ): File? {
+        if (nativeBin.isFile) {
+            if (nativeBin.canExecute()) return nativeBin
+            return installPrivateCopy(target, nativeBin.length(), nativeBin::inputStream)
         }
 
-        try {
-            java.util.zip.ZipFile(context.applicationInfo.sourceDir).use { apkFile ->
-                val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-                val entry = apkFile.getEntry("lib/$abi/$libFileName")
-                    ?: apkFile.getEntry("lib/arm64-v8a/$libFileName")
-                if (entry != null) {
-                    val needExtract = !appFilesBin.exists() || appFilesBin.length() != entry.size
-                    if (needExtract) {
-                        val tempBin = java.io.File(context.filesDir, "${targetName}_tmp")
-                        apkFile.getInputStream(entry).use { input ->
-                            tempBin.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        setOwnerOnlyExecutable(tempBin)
-                        if (!tempBin.renameTo(appFilesBin)) {
-                            tempBin.delete()
-                        }
-                    } else {
-                        setOwnerOnlyExecutable(appFilesBin)
-                    }
-                    return if (appFilesBin.exists() && appFilesBin.canExecute()) appFilesBin.absolutePath else null
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "extract $libFileName from apk failed", t)
+        return ZipFile(apk).use { archive ->
+            val entry = archive.getEntry("lib/$abi/${nativeBin.name}")
+                ?: archive.getEntry("lib/arm64-v8a/${nativeBin.name}")
+                ?: return@use null
+            installPrivateCopy(target, entry.size) { archive.getInputStream(entry) }
         }
-
-        return if (appFilesBin.exists() && appFilesBin.canExecute()) appFilesBin.absolutePath else null
     }
 
-    private fun setOwnerOnlyExecutable(file: java.io.File) {
+    private fun installPrivateCopy(target: File, size: Long, openSource: () -> InputStream): File? {
+        val targetPath = target.toPath()
+        val installedHash = if (Files.isRegularFile(targetPath, NOFOLLOW_LINKS) && target.length() == size) {
+            try {
+                target.inputStream().use(::sha256)
+            } catch (_: IOException) {
+                null
+            }
+        } else null
+        if (installedHash != null && installedHash.contentEquals(openSource().use(::sha256))) {
+            setOwnerOnlyExecutable(target)
+            return target.takeIf { it.canExecute() }
+        }
+
+        // Stage in the same directory so replacement is atomic, including during concurrent installs.
+        val staged = Files.createTempFile(targetPath.parent, "${target.name}-", ".tmp").toFile()
+        try {
+            val copied = openSource().use { input -> staged.outputStream().use { input.copyTo(it) } }
+            if (copied != size) throw IOException("Incomplete native helper copy")
+            setOwnerOnlyExecutable(staged)
+            if (!staged.canExecute()) return null
+            Files.move(staged.toPath(), targetPath, ATOMIC_MOVE, REPLACE_EXISTING)
+            return target
+        } finally {
+            staged.delete()
+        }
+    }
+
+    private fun sha256(input: InputStream): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count == -1) return digest.digest()
+            digest.update(buffer, 0, count)
+        }
+    }
+
+    private fun setOwnerOnlyExecutable(file: File) {
         file.setReadable(false, false)
         file.setReadable(true, true)
         file.setWritable(false, false)
