@@ -143,23 +143,29 @@ ALLOW_DEBUG_RELEASE_SIGNING=true ./gradlew :app:assembleRelease
 
 ---
 
-## 4. 宿主机独立测试工具
+## 4. 宿主机原生测试
 
-底层 BitLocker C 核心引擎支持直接在 Linux 宿主机上独立编译运行（脱离 Android 框架与真实设备），可用于快速验证卷元数据、VMK/FVEK 解密以及文件系统引导扇区解析：
+### 4.1 运行原生回归测试
 
-### 4.1 编译宿主机工具
+在安装了 GCC 的 Linux 或 WSL 中，从仓库根目录运行以下命令。
 
 ```bash
-cd native
-bash tests/build_host.sh
-cd ..
+bash native/tests/run_host_tests.sh
 ```
 
-编译完成后将在 `/tmp/verify_disk` 生成独立测试二进制。
+测试使用内置样本和模拟 I/O，无需镜像、安卓设备或管理员权限。普通构建和发布 CI 都运行同一条命令。
 
-### 4.2 执行测试验证
+### 4.2 编译镜像验证工具
 
-传入镜像路径或 loop 虚拟设备节点，并附带解锁密码：
+```bash
+bash native/tests/build_host.sh
+```
+
+脚本会生成 `/tmp/verify_disk` 和 `/tmp/verify_encrypt`，并用模拟输入核对验证器的退出码。可以用第一个参数指定其他输出目录。
+
+### 4.3 验证 NTFS 镜像
+
+传入镜像文件或 loop 设备节点及其解锁密码。宿主工具以只读方式打开。
 
 ```bash
 /tmp/verify_disk /path/to/disk.img "<BitLocker-Password>"
@@ -168,7 +174,9 @@ cd ..
 该工具将输出：
 - 探测到的扇区尺寸与加密算法模式（如 `0x8002` AES-CBC、`0x8004` AES-XTS）；
 - FVEK 密钥解析状态与长度；
-- 解密后的文件系统引导扇区（NTFS / FAT32 / exFAT）十六进制数据预览。
+- 解密后的 NTFS 引导扇区十六进制预览。
+
+`verify_disk` 成功读取并校验 NTFS 引导扇区时退出码为 0。打开、读取或校验失败时为 1，参数错误时为 2。
 
 ---
 

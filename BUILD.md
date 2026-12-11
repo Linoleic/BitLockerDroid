@@ -143,23 +143,29 @@ Native libraries (`libdislocker.so`, etc.) are compiled for:
 
 ---
 
-## 4. Host-Side Verification Tool
+## 4. Host-Side Native Tests
 
-The underlying BitLocker C engine can be compiled and executed directly on a Linux host (independent of Android framework and physical devices) to verify volume metadata, VMK/FVEK decryption, and boot sector parsing:
+### 4.1 Run native regression tests
 
-### 4.1 Build the Host Tool
+Run this command from the repository root on Linux or WSL with GCC installed:
 
 ```bash
-cd native
-bash tests/build_host.sh
-cd ..
+bash native/tests/run_host_tests.sh
 ```
 
-This compiles the standalone test binary to `/tmp/verify_disk`.
+The tests use built-in cases and simulated I/O. They need no disk image, Android device, or elevated permissions. Build and release CI both run the same command.
 
-### 4.2 Run Verification
+### 4.2 Build the image verification tools
 
-Pass a disk image path or loop device along with the volume unlock password:
+```bash
+bash native/tests/build_host.sh
+```
+
+The script builds `/tmp/verify_disk` and `/tmp/verify_encrypt` and checks the verifier's exit codes with simulated input. Pass an output directory as the first argument to build elsewhere.
+
+### 4.3 Verify an NTFS image
+
+Pass an image file or loop device along with the volume unlock password. The host tools open it read-only.
 
 ```bash
 /tmp/verify_disk /path/to/disk.img "<BitLocker-Password>"
@@ -168,7 +174,9 @@ Pass a disk image path or loop device along with the volume unlock password:
 The tool prints:
 - Detected sector size and encryption cipher mode (e.g., `0x8002` AES-CBC, `0x8004` AES-XTS);
 - FVEK resolution status and key length;
-- Hex preview of the decrypted filesystem boot sector (NTFS / FAT32 / exFAT).
+- Hex preview of the decrypted NTFS boot sector.
+
+`verify_disk` returns 0 for a complete NTFS boot sector, 1 if opening, reading, or checking the image fails, and 2 for invalid arguments.
 
 ---
 
