@@ -2,10 +2,14 @@ package com.bitlockerdroid.util
 
 import android.content.Context
 import com.bitlockerdroid.R
+import com.bitlockerdroid.ntfs.VolumeWriter
 import com.bitlockerdroid.service.DislockerCore
+import com.bitlockerdroid.service.VolumeWriteState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import kotlin.random.Random
 
 enum class BenchmarkTestType(val id: String, val isWrite: Boolean) {
@@ -129,63 +133,45 @@ object BenchmarkEngine {
         val writePayload = ByteArray(writeChunkSize) { 0x5A }
         var peakChunkMbPerSec = 0.0
 
-        val ticket = try {
-            core.pendingWrites.begin("/$testFileName")
-        } catch (_: Exception) {
-            return@withContext null
-        }
-        var failure: Throwable? = null
         try {
-            val createdRef = writer.createFile("/", testFileName, false)
-            if (createdRef < 0) return@withContext null
-
-            var totalWritten = 0L
-            val writeStartNano = System.nanoTime()
-            for (i in 0 until numWriteChunks) {
-                val curOff = i.toLong() * writeChunkSize
-                val chunkStart = System.nanoTime()
-                val w = writer.write("/$testFileName", curOff, writePayload, writeChunkSize)
-                val chunkElapsedSec = (System.nanoTime() - chunkStart) / 1_000_000_000.0
-                if (w <= 0) break
-                totalWritten += w
-                if (chunkElapsedSec > 0) {
-                    val rate = (w.toDouble() / (1024.0 * 1024.0)) / chunkElapsedSec
-                    if (rate > peakChunkMbPerSec) peakChunkMbPerSec = rate
+            withTemporaryWriteFile(writer, core.pendingWrites, testFileName) { ticket ->
+                var totalWritten = 0L
+                val writeStartNano = System.nanoTime()
+                for (i in 0 until numWriteChunks) {
+                    val curOff = i.toLong() * writeChunkSize
+                    val chunkStart = System.nanoTime()
+                    val w = writer.write("/$testFileName", curOff, writePayload, writeChunkSize)
+                    val chunkElapsedSec = (System.nanoTime() - chunkStart) / 1_000_000_000.0
+                    check(w == writeChunkSize.toLong()) { "Incomplete sequential benchmark write" }
+                    totalWritten += w
+                    if (chunkElapsedSec > 0) {
+                        val rate = (w.toDouble() / (1024.0 * 1024.0)) / chunkElapsedSec
+                        if (rate > peakChunkMbPerSec) peakChunkMbPerSec = rate
+                    }
+                    if ((i + 1) % 8 == 0 || i == numWriteChunks - 1) {
+                        val curProgress = 0.05f + (0.90f * (i + 1) / numWriteChunks)
+                        val writeMb = (i + 1) * 256 / 1024
+                        val writeProgressMsg = context?.getString(R.string.benchmark_step_write_progress, writeMb, 8)
+                            ?: "Testing sequential write ($writeMb MB / 8 MB)…"
+                        onProgress(writeProgressMsg, curProgress)
+                    }
                 }
-                if ((i + 1) % 8 == 0 || i == numWriteChunks - 1) {
-                    val curProgress = 0.05f + (0.90f * (i + 1) / numWriteChunks)
-                    val writeMb = (i + 1) * 256 / 1024
-                    val writeProgressMsg = context?.getString(R.string.benchmark_step_write_progress, writeMb, 8)
-                        ?: "Testing sequential write ($writeMb MB / 8 MB)…"
-                    onProgress(writeProgressMsg, curProgress)
-                }
+                core.pendingWrites.syncing(ticket)
+                check(writer.sync()) { "Sequential benchmark sync failed" }
+                val writeElapsedSec = (System.nanoTime() - writeStartNano) / 1_000_000_000.0
+                val avgSpeed = if (writeElapsedSec > 0 && totalWritten > 0) {
+                    (totalWritten.toDouble() / (1024.0 * 1024.0)) / writeElapsedSec
+                } else 0.0
+                val peakSpeed = maxOf(avgSpeed, peakChunkMbPerSec)
+                Pair(avgSpeed, peakSpeed)
             }
-            core.pendingWrites.syncing(ticket)
-            writer.sync()
-            val writeElapsedSec = (System.nanoTime() - writeStartNano) / 1_000_000_000.0
-            writer.delete("/$testFileName")
-            core.invalidateCache()
-            val avgSpeed = if (writeElapsedSec > 0 && totalWritten > 0) {
-                (totalWritten.toDouble() / (1024.0 * 1024.0)) / writeElapsedSec
-            } else 0.0
-            val peakSpeed = maxOf(avgSpeed, peakChunkMbPerSec)
-            Pair(avgSpeed, peakSpeed)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            try {
-                writer.delete("/$testFileName")
-                core.invalidateCache()
-            } catch (_: Exception) {}
+        } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            failure = e
             android.util.Log.w("BenchmarkEngine", "Sequential write benchmark failed: ${e.message}")
-            try {
-                writer.delete("/$testFileName")
-                core.invalidateCache()
-            } catch (_: Exception) {}
             null
         } finally {
-            core.pendingWrites.finish(ticket, failure)
+            core.invalidateCache()
         }
     }
 
@@ -245,71 +231,92 @@ object BenchmarkEngine {
         val testFileSize = 256 * 1024L // 256 KB file space
         val payload = ByteArray(randomChunkSize) { 0x3C }
 
-        val ticket = try {
-            core.pendingWrites.begin("/$testFileName")
-        } catch (_: Exception) {
-            return@withContext null
-        }
-        var failure: Throwable? = null
         try {
-            val created = writer.createFile("/", testFileName, false)
-            if (created < 0) return@withContext null
+            withTemporaryWriteFile(writer, core.pendingWrites, testFileName) { ticket ->
+                // Pre-fill file with zeros to allocate space
+                val initBuf = ByteArray(testFileSize.toInt()) { 0 }
+                check(writer.write("/$testFileName", 0L, initBuf, initBuf.size) == initBuf.size.toLong()) { "Could not allocate benchmark file" }
+                check(writer.sync()) { "Benchmark file allocation sync failed" }
 
-            // Pre-fill file with zeros to allocate space
-            val initBuf = ByteArray(testFileSize.toInt()) { 0 }
-            writer.write("/$testFileName", 0L, initBuf, initBuf.size)
-            writer.sync()
+                var totalRandomTimeMs = 0.0
+                var successfulRandomWrites = 0
+                val maxSlots = (testFileSize / randomChunkSize).toInt().coerceAtLeast(1)
 
-            var totalRandomTimeMs = 0.0
-            var successfulRandomWrites = 0
-            val maxSlots = (testFileSize / randomChunkSize).toInt().coerceAtLeast(1)
+                for (i in 0 until numRandomWrites) {
+                    val randSlot = Random.nextInt(0, maxSlots)
+                    val randOffset = randSlot.toLong() * randomChunkSize
 
-            for (i in 0 until numRandomWrites) {
-                val randSlot = Random.nextInt(0, maxSlots)
-                val randOffset = randSlot.toLong() * randomChunkSize
+                    val t0 = System.nanoTime()
+                    val w = writer.write("/$testFileName", randOffset, payload, randomChunkSize)
+                    check(w == randomChunkSize.toLong()) { "Incomplete random benchmark write" }
+                    check(writer.sync()) { "Random benchmark sync failed" }
+                    val t1 = System.nanoTime()
 
-                val t0 = System.nanoTime()
-                val w = writer.write("/$testFileName", randOffset, payload, randomChunkSize)
-                writer.sync()
-                val t1 = System.nanoTime()
+                    if (w > 0) {
+                        totalRandomTimeMs += (t1 - t0) / 1_000_000.0
+                        successfulRandomWrites++
+                    }
 
-                if (w > 0) {
-                    totalRandomTimeMs += (t1 - t0) / 1_000_000.0
-                    successfulRandomWrites++
+                    if ((i + 1) % 5 == 0 || i == numRandomWrites - 1) {
+                        val curProgress = 0.05f + (0.90f * (i + 1) / numRandomWrites)
+                        val randProgressMsg = context?.getString(R.string.benchmark_step_4k_write_progress, i + 1, numRandomWrites)
+                            ?: "Testing 4K random write (${i + 1}/$numRandomWrites)…"
+                        onProgress(randProgressMsg, curProgress)
+                    }
                 }
 
-                if ((i + 1) % 5 == 0 || i == numRandomWrites - 1) {
-                    val curProgress = 0.05f + (0.90f * (i + 1) / numRandomWrites)
-                    val randProgressMsg = context?.getString(R.string.benchmark_step_4k_write_progress, i + 1, numRandomWrites)
-                        ?: "Testing 4K random write (${i + 1}/$numRandomWrites)…"
-                    onProgress(randProgressMsg, curProgress)
-                }
+                core.pendingWrites.syncing(ticket)
+                check(writer.sync()) { "Final benchmark sync failed" }
+                val avgLatencyMs = if (successfulRandomWrites > 0) totalRandomTimeMs / successfulRandomWrites else 0.0
+                val iops = if (avgLatencyMs > 0) 1000.0 / avgLatencyMs else 0.0
+                Pair(avgLatencyMs, iops)
             }
-
-            core.pendingWrites.syncing(ticket)
-            writer.sync()
-            writer.delete("/$testFileName")
-            core.invalidateCache()
-
-            val avgLatencyMs = if (successfulRandomWrites > 0) totalRandomTimeMs / successfulRandomWrites else 0.0
-            val iops = if (avgLatencyMs > 0) 1000.0 / avgLatencyMs else 0.0
-            Pair(avgLatencyMs, iops)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            try {
-                writer.delete("/$testFileName")
-                core.invalidateCache()
-            } catch (_: Exception) {}
+        } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            failure = e
             android.util.Log.w("BenchmarkEngine", "4K random write benchmark failed: ${e.message}")
-            try {
-                writer.delete("/$testFileName")
-                core.invalidateCache()
-            } catch (_: Exception) {}
             null
         } finally {
-            core.pendingWrites.finish(ticket, failure)
+            core.invalidateCache()
+        }
+    }
+
+    internal fun <T> withTemporaryWriteFile(
+        writer: VolumeWriter,
+        writes: VolumeWriteState,
+        name: String,
+        measure: (VolumeWriteState.Ticket) -> T
+    ): T? {
+        val path = "/$name"
+        val ticket = try {
+            writes.begin(path)
+        } catch (_: IOException) {
+            return null
+        }
+        var created = false
+        var failure: Exception? = null
+        var cleanupFailure: Exception? = null
+        try {
+            if (writer.createFile("/", name, false) < 0) return null
+            created = true
+            return measure(ticket)
+        } catch (error: Exception) {
+            failure = error
+            throw error
+        } finally {
+            try {
+                if (created) {
+                    writes.syncing(ticket)
+                    check(writer.delete(path)) { "Could not remove the benchmark file" }
+                    check(writer.sync()) { "Could not sync removal of the benchmark file" }
+                }
+            } catch (error: Exception) {
+                cleanupFailure = error
+                if (failure == null) throw error
+                failure.addSuppressed(error)
+            } finally {
+                writes.finish(ticket, cleanupFailure ?: failure?.takeUnless { it is CancellationException })
+            }
         }
     }
 
