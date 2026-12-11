@@ -6,9 +6,14 @@
 
 ```bash
 python tools/bitlockerdroid.py status
+python tools/bitlockerdroid.py auth status
+python tools/bitlockerdroid.py doctor
+python tools/bitlockerdroid.py log export --output diagnostic.txt
 python tools/bitlockerdroid.py device list
+python tools/bitlockerdroid.py device info '<DEVICE_ID>'
 python tools/bitlockerdroid.py device scan
 python tools/bitlockerdroid.py volume list
+python tools/bitlockerdroid.py volume info '<VOLUME_ID>'
 python tools/bitlockerdroid.py volume unlock '<VOLUME_ID>'
 python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --samples 3
 python tools/bitlockerdroid.py bench status
@@ -245,18 +250,28 @@ adb shell am start -n com.bitlockerdroid/.ui.UnlockDialogActivity --es device_pa
 adb logcat -v time -s BitLockerNative BitLockerLog BitLockerDroid UnlockManager BitLockerProvider UsbStorageManager PipelinedUsb
 ```
 
-### 6.2 提取应用私有日志与崩溃栈
+### 6.2 连接诊断与设备详情
+
+未授权时可运行 `status` 查看模式、构建信息和授权状态。授权后，以下命令读取所选设备的现有状态，不触发重新扫描、授权弹窗或自动解锁。未知字段返回 `null`。
+
+| 命令 | 返回内容 |
+|---|---|
+| `auth status` | ADB 操作权限、Root 模式最近一次 su 检查结果 `su_cached` 或免 Root 模式实时 USB 权限 `usb_host` |
+| `doctor` | 授权、已知卷与活动会话数量、诊断项 `diagnosis`。自动化脚本可检查其中的 `code`，例如 `USB_PERMISSION_MISSING` |
+| `device info '<DEVICE_ID>'` | 型号、传输方式、USB 速率估计值及关联卷 ID |
+| `volume info '<VOLUME_ID>'` | 分区位置、文件系统、加密算法、容量、只读设置和虚拟挂载路径。容量和偏移以字节为单位 |
+
+`diagnosis` 为空表示当前快照未发现已知异常。实际读写能力需通过读写测试验证。Root 权限发生变化时，可在主页「连接与授权」刷新后复查。
+
+### 6.3 导出诊断日志
+
+在授权面板单独勾选「导出整个应用的诊断和崩溃日志」，然后运行
+
 ```bash
-# 查看或导出应用内部环形滚动日志 (512KB 自动翻滚)
-adb shell "cat /data/data/com.bitlockerdroid/files/logs/bitlocker.log"
-adb exec-out "cat /data/data/com.bitlockerdroid/files/logs/bitlocker.log" > ./bitlocker.log
-
-# 查看最近一次未捕获异常崩溃堆栈 (如有)
-adb shell "cat /data/data/com.bitlockerdroid/files/logs/crash.txt"
-
-# 查看持久化偏好设置
-adb shell "cat /data/data/com.bitlockerdroid/shared_prefs/com.bitlockerdroid_preferences.xml"
+python tools/bitlockerdroid.py log export --output diagnostic.txt
 ```
+
+导出范围包括整个应用的滚动日志和最近崩溃记录，可能涉及其他设备。报告沿用应用内的脱敏规则，分享前请检查自由文本。命令按同一快照分段传输，全部成功后才替换目标文件。每次新导出会替换上一次尚未传完的快照。
 
 ---
 

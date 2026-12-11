@@ -11,6 +11,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 
 
 PACKAGE = "com.bitlockerdroid"
@@ -117,24 +118,35 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("--serial", help="ADB device serial (required when multiple devices are online)")
     commands = parser.add_subparsers(dest="group", required=True)
 
-    for command in ("status",):
+    for command in ("status", "doctor"):
         sub = commands.add_parser(command)
         sub.set_defaults(command=command)
+
+    auth = commands.add_parser("auth")
+    auth_commands = auth.add_subparsers(dest="action", required=True)
+    auth_commands.add_parser("status").set_defaults(command="auth.status")
+
+    log = commands.add_parser("log")
+    log_commands = log.add_subparsers(dest="action", required=True)
+    export = log_commands.add_parser("export")
+    export.add_argument("--output", type=Path, required=True, help="save the UTF-8 log to this path")
+    export.set_defaults(command="log.export")
 
     device = commands.add_parser("device")
     device_commands = device.add_subparsers(dest="action", required=True)
     for action in ("list", "scan"):
         sub = device_commands.add_parser(action)
         sub.set_defaults(command=f"device.{action}")
-    eject = device_commands.add_parser("eject")
-    eject.add_argument("target", type=_target)
-    eject.set_defaults(command="device.eject", target_arg=True)
+    for action in ("info", "eject"):
+        sub = device_commands.add_parser(action)
+        sub.add_argument("target", type=_target)
+        sub.set_defaults(command=f"device.{action}", target_arg=True)
 
     volume = commands.add_parser("volume")
     volume_commands = volume.add_subparsers(dest="action", required=True)
     listing = volume_commands.add_parser("list")
     listing.set_defaults(command="volume.list")
-    for action in ("unlock", "close"):
+    for action in ("info", "unlock", "close"):
         sub = volume_commands.add_parser(action)
         sub.add_argument("target", type=_target)
         sub.set_defaults(command=f"volume.{action}", target_arg=True)
@@ -158,7 +170,45 @@ def make_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def export_log(client: AdbClient, output: Path) -> dict:
+    # Publish only complete exports, including when access is revoked mid-transfer.
+    offset = 0
+    snapshot_id = None
+    temporary = NamedTemporaryFile(dir=output.parent, delete=False)
+    path = Path(temporary.name)
+    try:
+        with temporary:
+            while True:
+                extras = (f"offset:i:{offset}",)
+                if snapshot_id is not None:
+                    extras += (f"snapshot_id:s:{snapshot_id}",)
+                page = client.command("log.export", extras)
+                if snapshot_id is not None and page.get("snapshot_id", snapshot_id) != snapshot_id:
+                    raise CliError("Log snapshot changed during export")
+                text = page.get("text")
+                if not isinstance(text, str):
+                    raise CliError("Log export response is missing text")
+                temporary.write(text.encode("utf-8"))
+                next_offset = page.get("next_offset")
+                if next_offset is None:
+                    break
+                if type(next_offset) is not int or next_offset <= offset or not text:
+                    raise CliError("Invalid log export continuation offset")
+                if snapshot_id is None:
+                    snapshot_id = page.get("snapshot_id")
+                    if not isinstance(snapshot_id, str) or not snapshot_id:
+                        raise CliError("Missing log export snapshot ID")
+                offset = next_offset
+            size = temporary.tell()
+        path.replace(output)
+    finally:
+        path.unlink(missing_ok=True)
+    return {"output": str(output), "bytes": size}
+
+
 def dispatch(args: argparse.Namespace, client: AdbClient) -> dict:
+    if args.command == "log.export":
+        return export_log(client, args.output)
     extras: list[str] = []
     if getattr(args, "target_arg", False):
         extras.append(f"target:s:{args.target}")
@@ -181,9 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         client = AdbClient(args.serial)
         data = dispatch(args, client)
         rendered = json.dumps(data, ensure_ascii=False, indent=2)
-        output_path = getattr(args, "output", None)
-        if output_path is not None:
-            output_path.write_text(rendered + "\n", encoding="utf-8")
+        if args.command == "bench.export" and args.output is not None:
+            args.output.write_text(rendered + "\n", encoding="utf-8")
         print(rendered)
         return 0
     except CliError as error:

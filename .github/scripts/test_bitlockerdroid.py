@@ -2,10 +2,12 @@ import base64
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+from pathlib import Path
 import shlex
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from tools import bitlockerdroid
 
@@ -40,6 +42,8 @@ class BitLockerDroidCommandTest(unittest.TestCase):
 
     def test_colon_in_usb_targets_survives_android_content_binding(self):
         for group, action, target in (
+            ("volume", "info", USB_VOLUME),
+            ("device", "info", USB_DISK),
             ("volume", "unlock", USB_VOLUME),
             ("volume", "close", USB_VOLUME),
             ("device", "eject", USB_DISK),
@@ -60,6 +64,50 @@ class BitLockerDroidCommandTest(unittest.TestCase):
                 field, kind, encoded = command[-1].split(":")
                 self.assertEqual((field, kind), ("target_base64", "s"))
                 self.assertEqual(base64.urlsafe_b64decode(encoded).decode("utf-8"), target)
+
+    def test_diagnostics_preserve_provider_data(self):
+        for arguments in (["doctor"], ["auth", "status"]):
+            with self.subTest(arguments=arguments):
+                data = {"usb_host": None, "authorized": True}
+                code, stdout, stderr, command = self.invoke(arguments, {"ok": True, "data": data})
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(stdout), data)
+                self.assertEqual(stderr, "")
+                self.assertEqual(command[-2:], ["--arg", ".".join(arguments)])
+
+    def test_log_export_writes_complete_snapshot_without_printing_logs(self):
+        with TemporaryDirectory() as directory, patch.object(bitlockerdroid, "AdbClient") as client:
+            output = Path(directory) / "example.log"
+            command = client.return_value.command
+            command.side_effect = [
+                {"text": "日志\r\n", "next_offset": 4, "snapshot_id": "abc"},
+                {"text": "last line", "next_offset": None, "snapshot_id": "abc"},
+            ]
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                code = bitlockerdroid.main(["log", "export", "--output", str(output)])
+            self.assertEqual(code, 0)
+            self.assertEqual(command.call_args_list, [
+                call("log.export", ("offset:i:0",)),
+                call("log.export", ("offset:i:4", "snapshot_id:s:abc")),
+            ])
+            expected = "日志\r\nlast line".encode("utf-8")
+            self.assertEqual(output.read_bytes(), expected)
+            self.assertEqual(json.loads(stdout.getvalue()), {"output": str(output), "bytes": len(expected)})
+
+    def test_invalid_log_continuation_preserves_old_file(self):
+        with TemporaryDirectory() as directory, patch.object(bitlockerdroid, "AdbClient") as client:
+            output = Path(directory) / "existing.log"
+            output.write_bytes(b"previous log")
+            client.return_value.command.side_effect = [
+                {"text": "a", "next_offset": 1, "snapshot_id": "abc"},
+                {"text": "b", "next_offset": 1, "snapshot_id": "abc"},
+            ]
+            with redirect_stderr(StringIO()):
+                code = bitlockerdroid.main(["log", "export", "--output", str(output)])
+            self.assertEqual(code, 1)
+            self.assertEqual(output.read_bytes(), b"previous log")
+            self.assertEqual(list(Path(directory).iterdir()), [output])
 
     def test_root_target_retains_plain_binding_and_literal_guid_separator(self):
         data = {"state": "waiting_for_user", "request_id": "test-request"}

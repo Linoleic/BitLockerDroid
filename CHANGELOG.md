@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### 新增
 
 - Debug 与 Release 共用同一套 ADB 命令和授权规则，既有调试脚本也可按设备和操作授权后使用。Release 在授权时显示警告。
+- 新增 ADB 连接诊断、授权状态、设备与卷详情查询，以及诊断日志导出。
 
 #### 修复
 
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Added
 
 - Share the same ADB commands and per-device operation permissions across Debug and Release, including calls from existing debug scripts. Release displays a warning when granting access.
+- Add ADB diagnostics, permission checks, device and volume details, and diagnostic log export.
 
 #### Fixed
 
