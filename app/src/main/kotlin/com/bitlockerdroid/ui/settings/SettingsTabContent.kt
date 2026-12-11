@@ -291,7 +291,8 @@ private val adbPermissionLabels = listOf(
     Capability.WRITE_BENCHMARK to R.string.adb_access_write_benchmark,
     Capability.UNLOCK_WITH_CREDENTIAL to R.string.adb_access_unlock_with_credential,
     Capability.FILE_WRITE to R.string.adb_access_file_write,
-    Capability.CONFIGURE_APP to R.string.adb_access_configure_app
+    Capability.CONFIGURE_APP to R.string.adb_access_configure_app,
+    Capability.EXPORT_LOG to R.string.adb_access_export_log
 )
 
 @Composable

@@ -41,6 +41,10 @@ object DeviceIdentity {
     private val partitionInfoCache = java.util.concurrent.ConcurrentHashMap<String, PartitionPhysicalInfo>()
     private val usbSpeedCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    internal fun cachedDeviceInfo(devicePath: String): DeviceInfo? = cache[devicePath]
+
+    internal fun cachedPartitionInfo(devicePath: String): PartitionPhysicalInfo? = partitionInfoCache[devicePath]
+
     fun clearCache() {
         cache.clear()
         parentDiskCache.clear()

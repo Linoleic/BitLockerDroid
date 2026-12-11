@@ -49,7 +49,6 @@ import com.bitlockerdroid.ui.volumes.VolumesTabContent
 import com.bitlockerdroid.util.LogFile
 import com.bitlockerdroid.util.LogExportReport
 import com.bitlockerdroid.util.LogExportRedactor
-import com.bitlockerdroid.BuildConfig
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.RootAccess
@@ -753,15 +752,7 @@ class BitLockerSettingsActivity : FragmentActivity() {
             var completed = false
             try {
                 withContext(Dispatchers.IO) {
-                    val environment = LogExportReport.Environment(
-                        version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        android = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-                        device = "${Build.MANUFACTURER} ${Build.MODEL}",
-                        mode = if (PreferenceHelper.useRootAccess) "Root" else "Non-root (USB Host)",
-                        time = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date())
-                    )
-                    // Capture after the picker returns, without scanning disks or accessing credentials.
-                    val report = LogExportReport.create(environment, LogFile.snapshot())
+                    val report = LogExportReport.capture()
                     contentResolver.openOutputStream(uri, "wt")?.use {
                         it.write(report.toByteArray(Charsets.UTF_8))
                         it.flush()

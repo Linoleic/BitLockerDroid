@@ -29,7 +29,9 @@ class DislockerCore private constructor(
 ) : AutoCloseable {
 
     val pendingWrites = VolumeWriteState()
-    val reader: VolumeReader by lazy { buildReader() }
+    private val readerDelegate = lazy { buildReader() }
+    val reader: VolumeReader by readerDelegate
+    internal val cachedReader: VolumeReader? get() = if (readerDelegate.isInitialized()) reader else null
     private val writerDelegate = lazy {
         try {
             val app = try { com.bitlockerdroid.util.ContextProvider.app } catch (_: Throwable) { null }
@@ -332,10 +334,13 @@ class DislockerCore private constructor(
         return 0
     }
 
-    val volumeLabel: String by lazy {
+    internal val cachedLabel: String? get() = if (labelDelegate.isInitialized()) volumeLabel else null
+    private val labelDelegate = lazy {
         val label = try { reader.volumeLabel() } catch (e: Exception) { null }
         if (!label.isNullOrBlank()) label else "BitLocker ${info.algorithmName}"
     }
+
+    val volumeLabel: String by labelDelegate
 
     val volumeGuid: String? by lazy {
         try { NativeBridge.nativeGetVolumeGuid(handle) } catch (e: Exception) { null }

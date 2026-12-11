@@ -634,6 +634,7 @@
     <string name="adb_access_write_benchmark">Run write benchmark</string>
     <string name="adb_access_unlock_with_credential">Unlock directly with supplied credentials</string>
     <string name="adb_access_file_write">Modify files</string>
+    <string name="adb_access_export_log">Export app-wide diagnostic and crash logs</string>
     <string name="adb_access_configure_app">Change app settings or access mode</string>
     <string name="adb_access_enable_failed">Could not enable access. The selected device may have disconnected.</string>
     <string name="adb_access_enable">Enable access</string>

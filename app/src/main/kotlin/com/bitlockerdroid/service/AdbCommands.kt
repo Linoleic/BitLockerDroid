@@ -18,8 +18,10 @@ internal object AdbCommands {
     private const val TAG = "AdbCommands"
     private const val API_VERSION = 1
     private val operationLock = Any()
+    private val diagnosticQueries = setOf("doctor", "device.info", "volume.info")
     private val commands = listOf(
         "status", "device.list", "device.scan", "volume.list", "volume.unlock", "volume.close", "device.eject",
+        "doctor", "auth.status", "device.info", "volume.info", "log.export",
         "bench.run", "bench.status", "bench.cancel", "bench.export"
     )
 
@@ -91,7 +93,7 @@ internal object AdbCommands {
                 "This operation was not included in the authorization on the device")
         }
 
-        fun allowedVolumes(): List<VolumeTarget> = AdbCommandAccess.volumes(context)
+        fun allowedVolumes(): List<VolumeTarget> = AdbCommandAccess.volumes(context, cachedOnly = operation in diagnosticQueries)
             .filter { it.deviceId == grant.deviceId }
 
         fun volume(): VolumeTarget {
@@ -101,6 +103,23 @@ internal object AdbCommands {
         }
 
         return when (operation) {
+            "auth.status" -> AdbDiagnostics.auth(context, grant)
+            "doctor" -> AdbDiagnostics.doctor(context, grant, allowedVolumes())
+            "volume.info" -> AdbStorageInfo.volume(context, volume())
+            "device.info" -> {
+                requireCommand(requiredTarget(args) == grant.deviceId, "DEVICE_NOT_FOUND",
+                    "Select the authorized device from device list")
+                val device = AdbCommandAccess.DeviceTarget(grant.deviceId, grant.deviceLabel)
+                AdbStorageInfo.device(context, device, allowedVolumes())
+            }
+            "log.export" -> {
+                checkCapability(Capability.EXPORT_LOG)
+                val page = AdbLogExport.page(owner, args.getString("snapshot_id"), args.getInt("offset", 0))
+                requireCommand(AdbCommandAccess.current(context)?.id == owner,
+                    "AUTHORIZATION_REQUIRED", "ADB command access has ended")
+                JSONObject().put("snapshot_id", page.id).put("text", page.text)
+                    .put("next_offset", page.nextOffset ?: JSONObject.NULL)
+            }
             "device.list" -> JSONObject().put("devices", JSONArray(AdbCommandAccess.devices(allowedVolumes()).map {
                 JSONObject().put("id", it.id).put("label", it.label)
             }))

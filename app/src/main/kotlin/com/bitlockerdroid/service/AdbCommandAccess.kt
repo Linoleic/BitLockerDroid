@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** App-process authorization granted by explicit confirmation in Settings. */
 internal object AdbCommandAccess {
-    enum class Capability { UNLOCK, CLOSE, EJECT, WRITE_BENCHMARK, UNLOCK_WITH_CREDENTIAL, FILE_WRITE, CONFIGURE_APP }
+    enum class Capability { UNLOCK, CLOSE, EJECT, WRITE_BENCHMARK, UNLOCK_WITH_CREDENTIAL, FILE_WRITE, CONFIGURE_APP, EXPORT_LOG }
 
     data class DeviceTarget(
         val id: String,
@@ -71,7 +71,7 @@ internal object AdbCommandAccess {
         .groupBy(VolumeTarget::deviceId)
         .map { (id, grouped) -> DeviceTarget(id, grouped.firstNotNullOfOrNull { it.deviceLabel.takeIf(String::isNotBlank) } ?: id) }
 
-    internal fun volumes(context: Context): List<VolumeTarget> {
+    internal fun volumes(context: Context, cachedOnly: Boolean = false): List<VolumeTarget> {
         val connection = connection(context)
         // Root and USB Host may briefly have cached records from the other mode.
         fun isCurrentPath(path: String): Boolean {
@@ -86,6 +86,17 @@ internal object AdbCommandAccess {
                 volume.devicePath, DeviceIdentity.resolveParentDiskNode(volume.devicePath),
                 volume.guid, volume.partitionName.ifBlank { volume.devicePath }, deviceLabel, false
             )
+        }
+        // Diagnostics must not start a reader, query su or read the attached disk.
+        if (cachedOnly) {
+            for (core in UnlockManager.activeSessions) {
+                val path = core.devicePath
+                if (core.isClosed || !isCurrentPath(path)) continue
+                val model = UsbStorageManager.getPartitionInfo(path)?.model.orEmpty()
+                found[path] = VolumeTarget(path, DeviceIdentity.resolveParentDiskNode(path),
+                    core.volumeGuid, core.cachedLabel ?: path, model, true)
+            }
+            return found.values.toList()
         }
         UnlockManager.unlockedVolumes.filter { isCurrentPath(it.devicePath) }.forEach { volume ->
             val deviceLabel = UsbStorageManager.getPartitionInfo(volume.devicePath)?.model ?: volume.deviceName

@@ -634,6 +634,7 @@
     <string name="adb_access_write_benchmark">运行写入基准测试</string>
     <string name="adb_access_unlock_with_credential">使用传入的凭据直接解锁</string>
     <string name="adb_access_file_write">修改文件</string>
+    <string name="adb_access_export_log">导出整个应用的诊断和崩溃日志</string>
     <string name="adb_access_configure_app">修改应用设置或切换访问模式</string>
     <string name="adb_access_enable_failed">无法启用访问。所选设备可能已断开连接。</string>
     <string name="adb_access_enable">启用访问</string>

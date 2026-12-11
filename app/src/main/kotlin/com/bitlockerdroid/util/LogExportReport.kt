@@ -1,8 +1,22 @@
 package com.bitlockerdroid.util
 
+import android.os.Build
+import com.bitlockerdroid.BuildConfig
+
 /** Builds a chronological UTF-8 report from app-owned logs, never preferences or disk data. */
 internal object LogExportReport {
     data class Environment(val version: String, val android: String, val device: String, val mode: String, val time: String)
+
+    fun capture(): String {
+        val environment = LogExportReport.Environment(
+            version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            android = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            device = "${Build.MANUFACTURER} ${Build.MODEL}",
+            mode = if (PreferenceHelper.useRootAccess) "Root" else "Non-root (USB Host)",
+            time = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date())
+        )
+        return create(environment, LogFile.snapshot())
+    }
 
     fun create(environment: Environment, snapshot: LogSnapshot): String {
         val redactor = LogExportRedactor()
