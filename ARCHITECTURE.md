@@ -16,7 +16,7 @@ This document describes the internal system architecture, I/O transport pipeline
   - [2.2 Non-Root Mode: Userspace USB BOT State Machine & SAF Double-Buffering](#22-non-root-mode-userspace-usb-bot-state-machine--saf-double-buffering)
   - [2.3 Kernel-to-Userspace USB Handoff Policy](#23-kernel-to-userspace-usb-handoff-policy)
 - [3. Cryptographic Engine & ARMv8 Hardware Acceleration](#3-cryptographic-engine--armv8-hardware-acceleration)
-  - [3.1 Key Derivation Chain (PBKDF2 / VMK / FVEK)](#31-key-derivation-chain-pbkdf2--vmk--fvek)
+  - [3.1 Key Derivation Chain (SHA-256 / VMK / FVEK)](#31-key-derivation-chain-sha-256--vmk--fvek)
   - [3.2 ARMv8-CE 4-Way Superscalar Interleaved Pipeline](#32-armv8-ce-4-way-superscalar-interleaved-pipeline)
   - [3.3 Runtime Capability Detection & Self-Test Fallback](#33-runtime-capability-detection--self-test-fallback)
 - [4. Hybrid Filesystem Engine & Global FUSE Mount](#4-hybrid-filesystem-engine--global-fuse-mount)
@@ -57,7 +57,7 @@ PipelinedUsbCommunication + UsbBotTransport           3-Tier Block I/O (Direct p
                                         │
                                         ▼
                        [DislockerCore Native Engine (JNI / C)]
-                       mbedtls + ARMv8-CE (PBKDF2-SHA256, AES-CCM, VMK -> FVEK)
+                       mbedtls + ARMv8-CE (SHA-256 stretch, AES-CCM, VMK -> FVEK)
                        16-slot JNI session registry + sector-level metadata write barrier
                                         │
              ┌──────────────────────────┴──────────────────────────┐
@@ -117,7 +117,7 @@ When an external drive (especially a UAS-capable portable SSD) transitions betwe
 
 ## 3. Cryptographic Engine & ARMv8 Hardware Acceleration
 
-### 3.1 Key Derivation Chain (PBKDF2 / VMK / FVEK)
+### 3.1 Key Derivation Chain (SHA-256 / VMK / FVEK)
 
 1. **Metadata Parsing (`metadata.c`)**: Detects `-FVE-FS-` or BitLocker To Go volume signatures, reads the three redundant 64 KB FVE metadata blocks (`information_off[0..2]`), and validates their CRC32 checksums and datum structures.
 2. **Key Stretching (`vmkey.c`)**: Stretches user passwords or 48-digit recovery keys through **1,048,576 rounds (`0x100000`) of SHA-256** (each round hashing an 88-byte structure spanning two SHA-256 compression blocks, totaling 2,097,152 block compressions).
@@ -195,12 +195,13 @@ Rather than dereferencing raw `jlong` pointers passed from Java, `dislocker_jni.
 ## 6. Empirical Benchmark Datasets
 
 > [!NOTE]
-> Benchmarks follow the **[Performance Evaluation Specification (perf_eval.md)](perf_eval.md)**:
-> - **Host Platform**: Qualcomm Snapdragon 8 Gen 2, Android 16, Linux Kernel 5.15 (Root Direct I/O);
-> - **Bus Interface**: USB 3.0 (5 Gbps);
-> - **Methodology**: First cold-start warmup run discarded; arithmetic mean of $N=5$ valid runs; kernel Page Cache dropped (`echo 3 > /proc/sys/vm/drop_caches`) before each read; write timing includes physical `sync`.
+> The following tables are historical. Run both builds under the [v2 performance specification](perf_eval.md) before comparing them. Workloads and cache conditions differ from those used here.
+> Sections 6.1–6.3 used a Snapdragon 8 Gen 2, Android 16 and Linux 5.15. Each result is an arithmetic mean of five runs after one warmup.
+> Storage tests used Root and USB 3.0 with `echo 3 > /proc/sys/vm/drop_caches` before reads and `sync` included in write timing. Section 6.4 used a separate procedure.
 
-### 6.1 Cryptographic Microbenchmark (1,048,576 rounds PBKDF2 SHA-256)
+### 6.1 Cryptographic Microbenchmark
+
+BitLocker key stretching uses 1,048,576 rounds of SHA-256.
 
 | Implementation | Mean Time (ms) | Min (ms) | Max (ms) | Hardware Speedup | RSD |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -258,7 +259,7 @@ Rather than dereferencing raw `jlong` pointers passed from Java, `dislocker_jni.
 ### 6.4 Root vs Non-Root Architectural Comparison & Bottleneck Breakdown
 
 > [!NOTE]
-> The comparison table below was collected during earlier architectural validation on Tier 2 USB 3.0 flash media (10-sample mean) prior to enforcing per-iteration `drop_caches` on reads; Root sequential read metrics therefore include partial kernel readahead contributions (107.52 MB/s).
+> This earlier comparison used Tier 2 USB 3.0 flash media and the arithmetic mean of ten runs. Page caches were retained between reads, so caching and readahead may have affected Root sequential throughput.
 
 | Evaluation Dimension & Metric | Non-Root Mode (USB Host + Double-Buffer) | Root Mode (Kernel Block Direct I/O) | Speedup Ratio |
 | :--- | :--- | :--- | :--- |
@@ -269,7 +270,7 @@ Rather than dereferencing raw `jlong` pointers passed from Java, `dislocker_jni.
 | **50MB Large File E2E Write** | 8.14 MB/s | **34.52 MB/s** | **4.24x** |
 | **50MB Large File E2E Read** | 13.76 MB/s | **21.12 MB/s** | **1.53x** |
 
-#### Four Primary Architectural Causes of the Performance Delta:
+#### Factors that may have affected the results
 
 1. **`usbfs` 16 KB Packet Slicing vs Kernel DMA**: Root mode accesses `/dev/block/*` via native Linux kernel block drivers and hardware DMA, transferring multi-megabyte buffers per request. Non-Root mode is constrained by the user-space `usbfs` 16 KB buffer ceiling, requiring large transfers to be split into many 16 KB `USBDEVFS_BULK` `ioctl` calls.
 2. **Half-Duplex BOT Stop-and-Wait vs UAS Command Queueing**: Non-Root mode executes half-duplex BOT in user space, waiting sequentially for `CBW -> DATA -> CSW` on every SCSI command. Root mode leverages kernel UAS command queueing (NCQ) on compatible external SSDs.

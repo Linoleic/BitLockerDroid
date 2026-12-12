@@ -16,7 +16,7 @@
   - [2.2 免 Root 模式：用户态 USB BOT 状态机与 SAF 双缓冲队列](#22-免-root-模式用户态-usb-bot-状态机与-saf-双缓冲队列)
   - [2.3 内核驱动与用户态 USB 交接策略](#23-内核驱动与用户态-usb-交接策略)
 - [3. 密码学引擎与 ARMv8 硬件加速](#3-密码学引擎与-armv8-硬件加速)
-  - [3.1 密钥派生链路 (PBKDF2 / VMK / FVEK)](#31-密钥派生链路-pbkdf2--vmk--fvek)
+  - [3.1 密钥派生链路 (SHA-256 / VMK / FVEK)](#31-密钥派生链路-sha-256--vmk--fvek)
   - [3.2 ARMv8-CE 4 路超标量交织流水线](#32-armv8-ce-4-路超标量交织流水线)
   - [3.3 运行时硬件探测与自检回退机制](#33-运行时硬件探测与自检回退机制)
 - [4. 混合文件系统引擎与全局挂载](#4-混合文件系统引擎与全局挂载)
@@ -57,7 +57,7 @@ PipelinedUsbCommunication + UsbBotTransport        三级块 I/O (Direct pread /
                                    │
                                    ▼
                    [DislockerCore 本地核心引擎 (JNI / C)]
-                   mbedtls + ARMv8-CE (PBKDF2-SHA256, AES-CCM, VMK -> FVEK)
+                   mbedtls + ARMv8-CE (SHA-256 stretch, AES-CCM, VMK -> FVEK)
                    JNI 16 槽位会话注册表 + 扇区级元数据写屏障拦截
                                    │
          ┌─────────────────────────┴─────────────────────────┐
@@ -117,7 +117,7 @@ BitLockerDocumentsProvider  LanWebServer / WebDAV    bitlocker_fuse_daemon (Root
 
 ## 3. 密码学引擎与 ARMv8 硬件加速
 
-### 3.1 密钥派生链路 (PBKDF2 / VMK / FVEK)
+### 3.1 密钥派生链路 (SHA-256 / VMK / FVEK)
 
 1. **元数据解析 (`metadata.c`)**：扫描卷头 `-FVE-FS-` 或 BitLocker To Go 签名，读取三份冗余 FVE 元数据块（`information_off[0..2]`）并校验 CRC32 与数据集结构。
 2. **密钥拉伸 (`vmkey.c`)**：针对用户密码或 48 位恢复密钥，执行 BitLocker 标准的 **1,048,576 轮（`0x100000`）SHA-256 迭代拉伸**（每轮对 88 字节结构体进行两次 SHA-256 压缩块计算，合计 2,097,152 次 SHA-256 块运算）。
@@ -195,12 +195,13 @@ BitLocker 在加密 FAT32 / exFAT 分区时，会将原始文件系统的引导�
 ## 6. 实测性能基准数据集
 
 > [!NOTE]
-> 测试方法严格遵循 **[存储与加解密性能评估规范 (perf_eval.md)](perf_eval.md)**：
-> - **测试宿主**：高通骁龙 8 Gen 2，Android 16，Linux Kernel 5.15（Root Direct I/O）；
-> - **物理接口**：USB 3.0 (5 Gbps)；
-> - **采样规范**：剔除首轮冷启动预热样本，独立采集 $N=5$ 轮有效样本取算术平均值；读取前清空内核页缓存（`echo 3 > /proc/sys/vm/drop_caches`），写入计时包含底层物理 `sync`。
+> 以下为历史实测数据。复测时请按[第二版性能评估规范](perf_eval.md)重新建立对照组，避免混用不同工作负载或缓存条件。
+> 第 6.1 至 6.3 节使用骁龙 8 Gen 2、Android 16 和 Linux 5.15，预热 1 轮后取 5 轮算术平均值。
+> 存储测试使用 Root 和 USB 3.0，读取前执行 `echo 3 > /proc/sys/vm/drop_caches`，写入计时包含 `sync`。第 6.4 节另列采样条件。
 
-### 6.1 密码学算力微基准测试 (1,048,576 轮 SHA-256 PBKDF2)
+### 6.1 密码学算力微基准测试
+
+BitLocker 密钥拉伸使用 1,048,576 轮 SHA-256。
 
 | 实现方案 | 算术平均耗时 (ms) | 最低耗时 (ms) | 最高耗时 (ms) | 硬件加速比 | 离散度 (RSD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -258,7 +259,7 @@ BitLocker 在加密 FAT32 / exFAT 分区时，会将原始文件系统的引导�
 ### 6.4 Root 模式 vs 免 Root 模式性能对比与成因拆解
 
 > [!NOTE]
-> 以下双模式对照数据采集自早期架构验证版本（Tier 2 USB 3.0 闪存盘，10 次采样均值）。早期测试未对每轮读取强制执行 `drop_caches`，因此 Root 模式连续读数据包含部分内核预读缓存贡献（107.52 MB/s）。
+> 早期双模式对照使用 Tier 2 USB 3.0 闪存盘，取 10 轮算术平均值。读取前未逐轮清理页缓存，Root 顺序读取成绩可能受缓存和预读影响。
 
 | 评估维度与指标 | 免 Root 模式 (USB Host + 双缓冲) | Root 模式 (内核块设备直通) | 差异倍数 |
 | :--- | :--- | :--- | :--- |
@@ -269,7 +270,7 @@ BitLocker 在加密 FAT32 / exFAT 分区时，会将原始文件系统的引导�
 | **50MB 大文件端到端写入** | 8.14 MB/s | **34.52 MB/s** | **4.24x** |
 | **50MB 大文件端到端读取** | 13.76 MB/s | **21.12 MB/s** | **1.53x** |
 
-#### 性能差异的四个核心物理与架构成因：
+#### 可能影响结果的因素
 
 1. **`usbfs` 16 KB 分片限制 vs 内核 DMA**：Root 模式通过 `/dev/block/*` 走 Linux 内核原生块驱动与 DMA 控制器，单次请求可传输数兆字节；免 Root 模式受限于用户态 `usbfs` 的 16 KB 缓冲区上限，大块 I/O 必须拆分为大量 16 KB 的 `USBDEVFS_BULK` `ioctl` 调用。
 2. **半双工 BOT 停等 vs UAS 命令队列**：免 Root 模式在用户态执行半双工 BOT 协议，每次 SCSI 命令均需顺序等待 `CBW -> DATA -> CSW` 三阶段往返；Root 模式在支持 UAS 的外设（如移动固态硬盘）上可直接利用内核全双工多队列并发。

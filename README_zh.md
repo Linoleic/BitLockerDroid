@@ -37,7 +37,7 @@
 **BitLockerDroid**（应用显示名 **BitUnlocker**）是一个运行在 Android 平台上的 BitLocker 加密卷访问工具，支持在移动设备上解锁并读写 Windows BitLocker 加密的外接存储设备（USB OTG U 盘、移动固态/机械硬盘及 SD 卡）。
 
 - **文件系统支持**：支持 NTFS、exFAT 与 FAT32 分区的文件浏览、新建、写入、重命名与删除。
-- **认证凭据**：支持用户密码（PBKDF2/SHA-256）与 48 位数字恢复密钥。
+- **认证凭据**：支持用户密码（BitLocker SHA-256 密钥拉伸）与 48 位数字恢复密钥。
 - **系统集成**：接入 Android 存储访问框架（SAF `DocumentsProvider`），可在系统“文件”管理器中直接访问。
 - **全局虚拟挂载（Root）**：通过 FUSE 守护进程将解密卷挂载至 `/storage/XXXX-XXXX`，供第三方应用通过标准 POSIX 路径直接访问。
 - **双运行模式**：支持免 Root（Android USB Host API）与 Root（Linux 内核块设备节点）两种底层模式。
@@ -64,7 +64,7 @@
 - **读写分离的混合文件系统架构**：
   - **只读浏览通道**：通过 Kotlin 层解析器（`NtfsReader`、`ExFatReader`、`Fat32Reader`）配合 64 KB 扇区对齐的 LRU 内存块缓存（`CachedBlockSource`）提供目录枚举与读取；
   - **按需写入通道**：发生写入、创建、重命名或删除时，按需挂载底层 C 驱动（NTFS 使用 `libntfs-3g`，FAT32 与 exFAT 使用启用 `FF_FS_EXFAT` 的 `FatFs`）。
-- **ARMv8-CE 硬件密码学加速**：在 `arm64-v8a` 设备上利用 ARMv8-A 密码学扩展指令（`AES`、`PMULL`、`SHA2`）与 4 路超标量交织循环加速 PBKDF2 密钥推导及 AES-XTS / AES-CBC 扇区加解密；内置启动回环自检，不通过或不支持时自动回退至软件实现。
+- **ARMv8-CE 硬件密码学加速**：在 `arm64-v8a` 设备上利用 ARMv8-A 密码学扩展指令（`AES`、`PMULL`、`SHA2`）与 4 路超标量交织循环加速 BitLocker 密钥拉伸及 AES-XTS / AES-CBC 扇区加解密；内置启动回环自检，不通过或不支持时自动回退至软件实现。
 - **凭据加密与生物识别保护**：支持保存密码或 48 位恢复密钥（通过 Android Keystore AES-GCM 密钥加密存储），支持生物识别验证与窗口防截屏保护（`FLAG_SECURE`）。
 - **元数据写屏障与容灾备份**：
   - 底层扇区写函数强制拦截针对卷头保护区与三处 64 KB FVE 元数据块的写入请求（返回 `-EPERM`），防止文件系统异常覆写密钥区；
@@ -76,13 +76,13 @@
 
 ## 性能概览
 
-完整的分层架构图、I/O 传输协议细节、安全加固机制以及 6 分区完整测试矩阵，请参阅 **[架构与性能概览文档 (ARCHITECTURE_zh.md)](ARCHITECTURE_zh.md)** 与 **[存储与加解密性能评估规范 (perf_eval.md)](perf_eval.md)**。
+[架构与性能概览](ARCHITECTURE_zh.md) 收录了早期六分区实测数据。新版测速的工作负载、预热与统计方法见[性能评估规范（第二版）](perf_eval.md)。
 
-以下为骁龙 8 Gen 2（Android 16，Linux 5.15，USB 3.0）平台下的实测代表数据汇总：
+下表为骁龙 8 Gen 2（Android 16，Linux 5.15，USB 3.0）上的历史结果。各行的介质和缓存条件不同，仅供参考，不能直接用于新版性能回归。
 
 | 测试项目与场景 | 运行模式与配置 | 实测指标 |
 | :--- | :--- | :--- |
-| **PBKDF2 密钥推导** (1,048,576 轮 SHA-256) | ARMv8-CE 硬件加速 vs 纯 C 软件实现 | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
+| **BitLocker 密钥拉伸** (1,048,576 轮 SHA-256) | ARMv8-CE 硬件加速 vs 纯 C 软件实现 | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
 | **Tier 1 移动固态硬盘** (HIKSEMI P202 1TB / UAS) | **Root 模式** · NTFS / exFAT (AES-XTS) | 连续读 **77.0 ~ 78.8 MB/s**（峰值 100.4 MB/s）· 连续写 **50.3 ~ 53.2 MB/s** |
 | **Tier 2 主流闪存 U 盘** (Lexar 32GB / BOT) | **Root 模式** · NTFS / exFAT (AES-XTS) | 连续读 **52.2 ~ 66.5 MB/s**（峰值 79.5 MB/s）· 连续写 **16.0 ~ 16.9 MB/s** |
 | **Tier 2 主流闪存 U 盘** (USB 3.0 / BOT) | **免 Root 模式** · USB Host + SAF 双缓冲 | 连续读 **43.25 MB/s** · 连续写 **12.97 MB/s**（50MB 端到端读 **13.76 MB/s** / 写 **8.14 MB/s**） |
@@ -139,7 +139,7 @@ cd BitLockerDroid
 | :--- | :--- |
 | **[架构与性能概览文档 (ARCHITECTURE_zh.md)](ARCHITECTURE_zh.md)** | 分层系统架构、双模式 I/O 链路、ARMv8-CE 4 路交织加速、混合文件系统、安全边界及完整基准测试表（[English](ARCHITECTURE.md)） |
 | **[源码构建指南 (BUILD_zh.md)](BUILD_zh.md)** | JDK / SDK / NDK 环境配置、Release 签名机制、16 KB 页面对齐要求与 Linux 宿主机独立验证工具（[English](BUILD.md)） |
-| **[存储与加解密性能评估规范 (perf_eval.md)](perf_eval.md)** | 三级存储介质分类、预热剔除、`drop_caches` 缓存隔离、闭环 `sync` 计时与 6 分区标准测试矩阵定义 |
+| **[存储与加解密性能评估规范 (perf_eval.md)](perf_eval.md)** | 分层测试、Quick 与 Standard 预设、缓存策略、有效吞吐、延迟分布及跨版本验收 |
 | **[ADB 调试与自动化测试接口指南 (ADB_DEBUG_INTERFACE.md)](ADB_DEBUG_INTERFACE.md)** | 基于 `DocumentsProvider` 的命令行无头解锁、硬件加速热切换、基准测速与 VFS 自动化回环校验脚本 |
 | **[版本更新日志 (CHANGELOG.md)](CHANGELOG.md)** | 各版本功能演进、架构优化与问题修复记录 |
 | **[贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md)** | Issue 反馈规范、安全漏洞私密披露流程与代码风格约定 |

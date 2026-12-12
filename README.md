@@ -37,7 +37,7 @@
 **BitLockerDroid** (display name **BitUnlocker**) is an Android application for accessing and managing Microsoft BitLocker encrypted storage devices on mobile platforms. It supports unlocking, reading, and writing external media including USB OTG flash drives, portable SSDs/HDDs, and SD cards.
 
 - **Filesystem Support**: Browse, create, modify, rename, and delete files on NTFS, exFAT, and FAT32 partitions.
-- **Authentication Credentials**: Supports user passwords (PBKDF2/SHA-256) and 48-digit numerical recovery keys.
+- **Authentication Credentials**: Supports user passwords (BitLocker SHA-256 key stretching) and 48-digit numerical recovery keys.
 - **System Integration**: Exposes volumes through Android's Storage Access Framework (SAF `DocumentsProvider`) for direct management in the system "Files" app.
 - **Global POSIX Mount (Root)**: Mounts decrypted volumes to `/storage/XXXX-XXXX` via a FUSE daemon so third-party apps can access files through standard Linux paths.
 - **Dual Operation Modes**: Operates in either Non-Root mode (Android USB Host API) or Root mode (Linux kernel block device nodes).
@@ -64,7 +64,7 @@ The application provides two underlying driver paths that can be switched in Set
 - **Read/Write Separated Hybrid Filesystem Engine**:
   - **Read-Only Path**: Uses lightweight Kotlin parsers (`NtfsReader`, `ExFatReader`, `Fat32Reader`) backed by a 64 KB sector-aligned LRU block cache (`CachedBlockSource`, up to 4 MB, zero-filled on eviction) for fast directory browsing;
   - **Lazy Write Path**: Mounts native C filesystem drivers on demand when mutations occur (`libntfs-3g` for NTFS, and ChaN's `FatFs` with `FF_FS_EXFAT` enabled for FAT32 and exFAT).
-- **ARMv8-CE Hardware Cryptography**: Utilizes ARMv8-A Cryptography Extensions (`AES`, `PMULL`, `SHA2`) with a 4-way superscalar interleaved loop on `arm64-v8a` devices to accelerate PBKDF2 key stretching and AES-XTS / AES-CBC sector encryption/decryption; includes a mandatory startup round-trip self-test with automatic software fallback.
+- **ARMv8-CE Hardware Cryptography**: Utilizes ARMv8-A Cryptography Extensions (`AES`, `PMULL`, `SHA2`) with a 4-way superscalar interleaved loop on `arm64-v8a` devices to accelerate BitLocker key stretching and AES-XTS / AES-CBC sector encryption/decryption; includes a mandatory startup round-trip self-test with automatic software fallback.
 - **Credential Encryption & Biometric Guard**: Optionally stores credentials encrypted via Android Keystore AES-GCM keys, with optional biometric authentication and window screenshot protection (`FLAG_SECURE`).
 - **Sector Write Barrier & Disaster Recovery**:
   - Enforces a low-level write barrier that blocks any write targeting the BitLocker volume header or the three 64 KB FVE metadata blocks (`-EPERM`);
@@ -76,13 +76,13 @@ The application provides two underlying driver paths that can be switched in Set
 
 ## Performance Summary
 
-For the complete layered architecture diagram, I/O transport internals, security hardening details, and the full 6-partition benchmark matrices, see the **[Architecture & Performance Overview (ARCHITECTURE.md)](ARCHITECTURE.md)** and the **[Performance Evaluation Specification (perf_eval.md)](perf_eval.md)**.
+See [Architecture & Performance](ARCHITECTURE.md) for historical six-partition results and the [Performance Evaluation Specification (v2)](perf_eval.md) for current workloads, warmup and metrics.
 
-Representative benchmarks measured on Qualcomm Snapdragon 8 Gen 2 (Android 16, Linux 5.15, USB 3.0):
+These historical results were collected on a Snapdragon 8 Gen 2 (Android 16, Linux 5.15, USB 3.0). Media and cache conditions vary across rows. Use a fresh run for v2 regression comparisons.
 
 | Benchmark Scenario | Mode & Configuration | Measured Result |
 | :--- | :--- | :--- |
-| **PBKDF2 Key Derivation** (1,048,576 rounds SHA-256) | ARMv8-CE Hardware vs Pure C Software | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
+| **BitLocker Key Stretching** (1,048,576 rounds SHA-256) | ARMv8-CE Hardware vs Pure C Software | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
 | **Tier 1 Portable SSD** (HIKSEMI P202 1TB / UAS) | **Root Mode** · NTFS / exFAT (AES-XTS) | Seq Read **77.0 ~ 78.8 MB/s** (Peak 100.4 MB/s) · Seq Write **50.3 ~ 53.2 MB/s** |
 | **Tier 2 USB Flash Drive** (Lexar 32GB / BOT) | **Root Mode** · NTFS / exFAT (AES-XTS) | Seq Read **52.2 ~ 66.5 MB/s** (Peak 79.5 MB/s) · Seq Write **16.0 ~ 16.9 MB/s** |
 | **Tier 2 USB Flash Drive** (USB 3.0 / BOT) | **Non-Root Mode** · USB Host + SAF Double-Buffer | Seq Read **43.25 MB/s** · Seq Write **12.97 MB/s** (50MB E2E Read **13.76 MB/s** / Write **8.14 MB/s**) |
@@ -139,7 +139,7 @@ For environment setup, NDK CMake build options, and Linux host verification tool
 | :--- | :--- |
 | **[Architecture & Performance Overview (ARCHITECTURE.md)](ARCHITECTURE.md)** | Layered architecture, dual-mode I/O transport, ARMv8-CE 4-way interleaved acceleration, hybrid filesystem design, security boundaries, and full benchmark tables ([简体中文](ARCHITECTURE_zh.md)) |
 | **[Build Guide (BUILD.md)](BUILD.md)** | JDK / SDK / NDK prerequisites, release signing configuration, 16 KB page alignment requirements, and Linux host verification tools ([简体中文](BUILD_zh.md)) |
-| **[Performance Evaluation Specification (perf_eval.md)](perf_eval.md)** | Storage tier classification, warmup discard, `drop_caches` isolation, closed-loop `sync` timing, and 6-partition test matrix definition |
+| **[Performance Evaluation Specification (perf_eval.md)](perf_eval.md)** | Test layers, Quick and Standard workloads, cache policy, effective throughput, latency distributions and regression checks |
 | **[ADB Debug & Automation Interface (ADB_DEBUG_INTERFACE.md)](ADB_DEBUG_INTERFACE.md)** | `DocumentsProvider` CLI methods for headless unlock, runtime hardware crypto toggling, benchmarking, and automated VFS verification |
 | **[Changelog (CHANGELOG.md)](CHANGELOG.md)** | Release history, architectural changes, and bug fixes across versions |
 | **[Contributing Guide (CONTRIBUTING.md)](CONTRIBUTING.md)** | Issue reporting checklist, private security disclosure policy, and coding conventions |
