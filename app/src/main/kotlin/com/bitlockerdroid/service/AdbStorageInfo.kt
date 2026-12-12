@@ -92,6 +92,7 @@ internal object AdbStorageInfo {
             .put("filesystem", filesystem ?: JSONObject.NULL)
             .put("cipher", core?.info?.algorithmName ?: JSONObject.NULL)
             .put("sector_size_bytes", core?.info?.sectorSize ?: usb?.sectorSize ?: JSONObject.NULL)
+            .put("volume_size_bytes", core?.info?.volumeSize?.takeIf { it > 0 } ?: JSONObject.NULL)
             .put("size_bytes", size ?: JSONObject.NULL)
             .put("free_bytes", free ?: JSONObject.NULL)
             .put("used_bytes", used ?: JSONObject.NULL)

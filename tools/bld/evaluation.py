@@ -54,7 +54,7 @@ def volume_info(client, volume):
             or info.get("read_only") != volume.get("read_only")):
         raise CliError("Volume identity, lock or write protection changed before benchmark")
     return {k: info.get(k) for k in ("filesystem", "cipher", "sector_size_bytes", "size_bytes",
-                                     "free_bytes", "partition_size_bytes", "partition_offset_bytes")}
+                                     "free_bytes", "volume_size_bytes", "partition_size_bytes", "partition_offset_bytes")}
 
 
 def check_access(status, required):
@@ -311,7 +311,7 @@ def prepare(client, args, *, preview=False):
             sizes = {}
             for guid, volume in targets.items():
                 info = volume_info(client, volume)
-                sizes[guid] = (info["size_bytes"], info["sector_size_bytes"])
+                sizes[guid] = (info["volume_size_bytes"], info["sector_size_bytes"])
             seed = regions.allocate(args.profile, args.seed, rounds, plan["window_slots"], sizes, prior)
             plan = schedule(args, original, len(volumes), seed=seed)
             plan["avoid_reports"] = len(args.avoid)
@@ -321,9 +321,9 @@ def prepare(client, args, *, preview=False):
         else:
             for volume in volumes:
                 info = volume_info(client, volume)
-                if info["size_bytes"] and info["sector_size_bytes"]:
+                if info["volume_size_bytes"] and info["sector_size_bytes"]:
                     rotation_offsets(args.profile, args.seed, rounds, plan["window_slots"],
-                                     info["size_bytes"], info["sector_size_bytes"])
+                                     info["volume_size_bytes"], info["sector_size_bytes"])
     if plan["reauthorizations"]:
         if args.device_path:
             raise CliError("Use --volume-label instead of a device path when switching modes")

@@ -166,11 +166,24 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(2, self.snapshot.call_count)
 
     def test_rotation_rejects_tiny_volume_before_switch_or_job(self):
-        with patch.object(ev, "volume_info", return_value=dict(size_bytes=2**20, sector_size_bytes=512)):
+        with patch.object(ev, "volume_info", return_value=dict(size_bytes=2**34, volume_size_bytes=2**20, sector_size_bytes=512)):
             with self.assertRaisesRegex(CliError, "too small"):
                 self.evaluate("--windows", "rotate", "--mode", "both", "--batches", "3")
         self.assertEqual([], self.client.switches)
         self.run_benchmark.assert_not_called()
+
+    def test_avoid_uses_only_raw_volume_size(self):
+        args = bld_bench.parse_args(["run", "--avoid", "old.json"])
+        raw = 4096 * 2**20 + 32768
+        info = dict(size_bytes=raw - 256 * 2**20, volume_size_bytes=raw, sector_size_bytes=512)
+        with patch.object(ev, "volume_info", return_value=info), \
+                patch.object(ev.regions, "history", return_value={"ab": []}), \
+                patch.object(ev.regions, "allocate", wraps=ev.regions.allocate) as allocate:
+            ev.prepare(self.client, args)
+            self.assertEqual({"ab": (raw, 512)}, allocate.call_args.args[4])
+            info["volume_size_bytes"] = None
+            with self.assertRaisesRegex(CliError, "without volume"):
+                ev.prepare(self.client, args)
 
     def test_crypto_batches(self):
         report = self.evaluate("--crypto-only", "--batches", "2")
