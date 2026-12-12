@@ -8,6 +8,7 @@ import android.util.Log
 import com.bitlockerdroid.BuildConfig
 import com.bitlockerdroid.service.AdbCommandAccess.Capability
 import com.bitlockerdroid.service.AdbCommandAccess.VolumeTarget
+import com.bitlockerdroid.util.BenchmarkPlan
 import com.bitlockerdroid.util.PreferenceHelper
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +70,7 @@ internal object AdbCommands {
         val grant = AdbCommandAccess.current(context)
         return JSONObject()
             .put("api_version", API_VERSION)
+            .put("benchmark_version", BenchmarkPlan.VERSION)
             .put("version", BuildConfig.VERSION_NAME)
             .put("version_code", BuildConfig.VERSION_CODE)
             .put("build_type", BuildConfig.BUILD_TYPE)
@@ -167,12 +169,20 @@ internal object AdbCommands {
             "bench.run" -> {
                 val write = args.getBoolean("write", false)
                 if (write) checkCapability(Capability.WRITE_BENCHMARK)
+                // Bundle getters otherwise silently substitute defaults for mistyped extras.
+                fun integer(name: String) = if (args.containsKey(name)) args.getInt(name, -1) else null
+                val plan = BenchmarkPlan.create(
+                    profile = if (args.containsKey("profile")) required(args, "profile") else "quick",
+                    warmup = integer("warmup"),
+                    samples = integer("samples"),
+                    seed = integer("seed") ?: 42
+                )
                 val target = volume()
                 if (write) requireCommand(!PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path),
                     "VOLUME_READ_ONLY", "The selected volume is protected as read-only")
                 val core = UnlockManager.get(target.path)
                     ?: throw CommandFailure("VOLUME_NOT_OPEN", "Unlock the selected volume before benchmarking")
-                AdbBenchmarkJobs.start(context, owner, core, write, args.getInt("samples", 3)) {
+                AdbBenchmarkJobs.start(context, owner, core, write, plan) {
                     AdbCommandAccess.current(context)?.id == owner &&
                         UnlockManager.get(target.path) === core &&
                         (!write || !PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path))

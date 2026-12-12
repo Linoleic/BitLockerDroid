@@ -138,6 +138,54 @@ class BitLockerDroidCommandTest(unittest.TestCase):
                     "--extra", "samples:i:3",
                 ])
 
+    def test_benchmark_profile_leaves_omitted_overrides_to_device(self):
+        with patch.object(bitlockerdroid, "AdbClient") as client, redirect_stdout(StringIO()):
+            command = client.return_value.command
+            command.side_effect = [{"benchmark_version": 2}, {"job_id": "test-job"}]
+            code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, "--profile", "standard"])
+            self.assertEqual(code, 0)
+            self.assertEqual(command.call_args_list, [
+                call("status"),
+                call("bench.run", (f"target:s:{ROOT_VOLUME}", "profile:s:standard")),
+            ])
+
+    def test_benchmark_integer_overrides_include_zero_and_upper_limits(self):
+        for warmup, samples, seed in ((0, 1, 0), (8, 30, 2147483647)):
+            with self.subTest(warmup=warmup), patch.object(bitlockerdroid, "AdbClient") as client:
+                command = client.return_value.command
+                command.side_effect = [{"benchmark_version": 2}, {"job_id": "test-job"}]
+                with redirect_stdout(StringIO()):
+                    code = bitlockerdroid.main([
+                        "bench", "run", ROOT_VOLUME, "--warmup", str(warmup), "--write",
+                        "--samples", str(samples), "--seed", str(seed),
+                    ])
+                self.assertEqual(code, 0)
+                command.assert_called_with("bench.run", (
+                    f"target:s:{ROOT_VOLUME}", "write:b:true", f"warmup:i:{warmup}",
+                    f"samples:i:{samples}", f"seed:i:{seed}",
+                ))
+
+    def test_benchmark_rejects_out_of_range_before_dispatch(self):
+        for option, value in (("--warmup", -1), ("--warmup", 9), ("--samples", 0),
+                              ("--samples", 31), ("--seed", -1), ("--seed", 2147483648)):
+            with self.subTest(option=option, value=value), patch.object(bitlockerdroid, "AdbClient") as client:
+                stderr = StringIO()
+                with redirect_stderr(stderr):
+                    code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, option, str(value)])
+                self.assertEqual(code, 1)
+                self.assertIn(option, stderr.getvalue())
+                client.return_value.command.assert_not_called()
+
+    def test_legacy_device_cannot_silently_ignore_new_benchmark_options(self):
+        for option, value in (("--profile", "quick"), ("--warmup", "0"), ("--seed", "0")):
+            with self.subTest(option=option), patch.object(bitlockerdroid, "AdbClient") as client:
+                command = client.return_value.command
+                command.return_value = {"api_version": 1}
+                with redirect_stderr(StringIO()):
+                    code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, "--write", option, value])
+                self.assertEqual(code, 1)
+                command.assert_called_once_with("status")
+
     def test_provider_error_is_json_on_stderr_with_nonzero_exit(self):
         envelope = {
             "ok": False,

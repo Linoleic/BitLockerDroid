@@ -16,6 +16,7 @@ python tools/bitlockerdroid.py volume list
 python tools/bitlockerdroid.py volume info '<VOLUME_ID>'
 python tools/bitlockerdroid.py volume unlock '<VOLUME_ID>'
 python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --samples 3
+python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --profile standard --warmup 3 --samples 10 --seed 42
 python tools/bitlockerdroid.py bench status
 python tools/bitlockerdroid.py bench cancel '<JOB_ID>'
 python tools/bitlockerdroid.py bench export '<JOB_ID>' --output benchmark.json
@@ -24,6 +25,27 @@ python tools/bitlockerdroid.py device eject '<DEVICE_ID>'
 ```
 
 ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平板上打开应用确认。测速默认只读并保留页缓存，写入测速需要在平板授权后加 `--write`。测速启动超时后可用 `bench status` 查询当前会话最近的任务。取消测速后，用 `bench status '<JOB_ID>'` 等待任务结束，再关闭卷或弹出设备。整盘弹出应以 `safe_to_remove: true` 为准。
+
+### 测速任务参数
+
+`bench run` 每次启动一个任务。以下参数适用于 `status` 返回 `benchmark_version` 为 2 的应用。
+
+| 参数 | 作用 |
+| --- | --- |
+| `--profile quick` | 默认预设，预热 1 轮，正式采样 3 轮 |
+| `--profile standard` | 标准预设，预热 3 轮，正式采样 10 轮 |
+| `--warmup` | 覆盖预热轮数，允许 0～8 |
+| `--samples` | 覆盖正式轮数，允许 1～30，不含预热 |
+| `--seed` | 控制读取窗口和随机访问序列，允许 0～2147483647，默认 42 |
+| `--write` | 增加临时文件写入及回读校验，需写入测速授权和可写卷 |
+
+任务成功后用 `bench export` 导出 JSON。第二版导出格式（`schema_version: 2`）保留原来的 `rounds` 字段，增加仅汇总正式轮次的 `summary`。两者均在 `measurements` 下按项目记录 `bytes`、`elapsed_ns` 和已计入总耗时的 `sync_ns`。随机项目另含 `operations` 和 `latency_ns` 分位数，不导出每次操作的原始延迟。
+
+预热轮带有 `warmup: true` 标记，汇总正式成绩时应排除。不同预设的读写量、随机访问范围及统计方法见[性能评估规范](perf_eval.md)。设置 `--warmup 0` 只跳过预热，系统页缓存仍保留。
+
+连接 v1.3.0 时可继续使用 `--samples` 和 `--write`。显式指定 `--profile`、`--warmup` 或 `--seed` 时，工具先检查测速引擎版本，避免旧应用忽略新参数后按旧规则启动任务。
+
+旧方法 `run_benchmark` 每次执行一轮快速预设，不自动预热。外层重复调用时读取窗口从同一起点开始，不能替代多轮任务。无效的 `test_type` 会被拒绝。
 
 既有脚本也可以继续调用 `com.bitlockerdroid.provider` 的旧方法。两种构建对旧方法使用相同的设备范围和操作授权，保留原来的 Bundle 结果格式。选择设备后，可查询卷、扫描和只读测速。直接使用调用方提供的凭据解锁、关闭卷、写入测速、修改文件和修改应用配置分别需要勾选相应操作。
 
@@ -125,8 +147,8 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method run_
 adb shell content call --uri content://com.bitlockerdroid.provider --method run_benchmark --arg "<设备路径>" --extra test_type:s:read_only
 ```
 - **返回 Bundle 关键指标**:
-  - `seq_read_mbps` / `seq_write_mbps`: 连续平均吞吐量 (MB/s)
-  - `peak_read_mbps` / `peak_write_mbps`: 连续瞬时峰值吞吐量 (MB/s)
+  - `seq_read_mbps` / `seq_write_mbps`: 连续平均吞吐量 (MiB/s)
+  - `peak_read_mbps` / `peak_write_mbps`: 连续瞬时峰值吞吐量 (MiB/s)
   - `random_4k_read_ms` / `random_4k_read_iops`: 4K 读延迟 (ms) 与 IOPS
   - `random_4k_write_ms` / `random_4k_write_iops`: 4K 写延迟 (ms) 与 IOPS
   - `usb_speed_mbps` / `usb_speed_desc`: USB 物理协商速度（如 `5000` / `USB 3.0 (5 Gbps SuperSpeed)`）

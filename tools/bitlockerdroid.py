@@ -156,7 +156,11 @@ def make_parser() -> argparse.ArgumentParser:
     run = bench_commands.add_parser("run")
     run.add_argument("target", type=_target)
     run.add_argument("--write", action="store_true", help="include write benchmarks")
-    run.add_argument("--samples", type=int, help="sample count")
+    run.add_argument("--profile", choices=("quick", "standard"),
+                     help="quick (default, 1 warmup + 3 samples) or standard (3 + 10)")
+    run.add_argument("--warmup", type=int, help="override warmup count (0-8)")
+    run.add_argument("--samples", type=int, help="override measured sample count (1-30)")
+    run.add_argument("--seed", type=int, help="read window and random access seed (0-2147483647, default 42)")
     run.set_defaults(command="bench.run", target_arg=True)
     for action in ("status", "cancel", "export"):
         sub = bench_commands.add_parser(action)
@@ -215,10 +219,19 @@ def dispatch(args: argparse.Namespace, client: AdbClient) -> dict:
     if args.command == "bench.run":
         if args.write:
             extras.append("write:b:true")
-        if args.samples is not None:
-            if not 1 <= args.samples <= 30:
-                raise CliError("--samples must be between 1 and 30")
-            extras.append(f"samples:i:{args.samples}")
+        if args.profile is not None:
+            extras.append(f"profile:s:{args.profile}")
+        for name, low, high in (("warmup", 0, 8), ("samples", 1, 30), ("seed", 0, 2147483647)):
+            value = getattr(args, name)
+            if value is not None:
+                if not low <= value <= high:
+                    raise CliError(f"--{name} must be between {low} and {high}")
+                extras.append(f"{name}:i:{value}")
+        if any(value is not None for value in (args.profile, args.warmup, args.seed)):
+            # Older providers silently ignore unknown extras, even on write jobs.
+            version = client.command("status").get("benchmark_version")
+            if type(version) is not int or version < 2:
+                raise CliError("--profile, --warmup and --seed require benchmark engine v2 or later")
     if getattr(args, "job_arg", False) and args.job_id is not None:
         extras.append(f"job_id:s:{args.job_id}")
     return client.command(args.command, tuple(extras))

@@ -7,6 +7,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.bitlockerdroid.util.BenchmarkEngine
 import com.bitlockerdroid.util.BenchmarkResult
+import com.bitlockerdroid.util.BenchmarkPlan
+import com.bitlockerdroid.util.BenchmarkFailure
+import com.bitlockerdroid.util.Measurements
+import com.bitlockerdroid.util.BENCH_READ_CHUNK
+import com.bitlockerdroid.util.BENCH_WRITE_CHUNK
+import com.bitlockerdroid.util.BLOCK
 import com.bitlockerdroid.util.BenchmarkTestType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +30,6 @@ object AdbBenchmarkJobs {
     private var active: JobRecord? = null
     private var latest: JobRecord? = null
 
-    private data class Round(val index: Int, val warmup: Boolean, val result: BenchmarkResult)
 
     private class JobRecord(
         val id: String,
@@ -32,7 +37,7 @@ object AdbBenchmarkJobs {
         val appName: String,
         val core: DislockerCore,
         val write: Boolean,
-        val samples: Int,
+        val plan: BenchmarkPlan,
         val authorized: () -> Boolean
     ) {
         @Volatile var state = "queued"
@@ -40,7 +45,7 @@ object AdbBenchmarkJobs {
         @Volatile var progress = 0f
         @Volatile var errorCode: String? = null
         @Volatile var worker: Job? = null
-        val rounds = mutableListOf<Round>()
+        @Volatile var report: BenchmarkEngine.Report? = null
     }
 
     fun start(
@@ -48,16 +53,15 @@ object AdbBenchmarkJobs {
         owner: String,
         core: DislockerCore,
         write: Boolean,
-        samples: Int,
+        plan: BenchmarkPlan,
         isAuthorized: () -> Boolean
     ): JSONObject {
         require(owner.isNotBlank()) { "Invalid owner" }
-        require(samples in 1..30) { "Samples must be 1..30" }
         checkAuthorized(isAuthorized)
         check(!core.isClosed) { "Session unavailable" }
         val appContext = context.applicationContext
         val record = JobRecord(UUID.randomUUID().toString(), owner, appContext.getString(R.string.app_name),
-            core, write, samples, isAuthorized)
+            core, write, plan, isAuthorized)
         synchronized(lock) {
             check(active == null) { "Benchmark busy" }
             active = record
@@ -99,11 +103,29 @@ object AdbBenchmarkJobs {
     fun export(owner: String, jobId: String): JSONObject {
         val record = find(owner, jobId)
         check(record.state == "succeeded") { "Benchmark incomplete" }
+        val report = checkNotNull(record.report)
+        val plan = record.plan
         val roundsJson = JSONArray()
-        synchronized(record.rounds) {
-            record.rounds.forEach { roundsJson.put(resultJson(it)) }
+        for (round in report.rounds) {
+            roundsJson.put(resultJson(BenchmarkEngine.result(round.data), report.summary)
+                .put("round", round.index).put("warmup", round.warmup)
+                .put("measurements", raw(round.data, true)))
         }
         return JSONObject()
+            .put("schema_version", 2)
+            .put("benchmark_version", BenchmarkPlan.VERSION)
+            .put("profile", plan.profile)
+            .put("seed", plan.seed)
+            .put("read_pattern", "rotating")
+            .put("random_region_bytes", plan.regionBytes)
+            .put("queue_depth", 1)
+            .put("sector_bytes", record.core.info.sectorSize)
+            .put("sequential_read_chunk_bytes", BENCH_READ_CHUNK)
+            .put("sequential_write_chunk_bytes", BENCH_WRITE_CHUNK)
+            .put("random_block_bytes", BLOCK)
+            .put("verification", if (record.write) "passed" else "not_applicable")
+            .put("setup_write_bytes", if (record.write) plan.regionBytes else 0)
+            .put("summary", resultJson(report.summary, report.summary).put("measurements", raw(report.totals, false)))
             .put("job_id", record.id)
             .put("state", record.state)
             .put("mode", if (record.core.devicePath.startsWith("usb://")) "non-root" else "root")
@@ -114,8 +136,8 @@ object AdbBenchmarkJobs {
             .put("app_version", BuildConfig.VERSION_NAME)
             .put("app_version_code", BuildConfig.VERSION_CODE)
             .put("build_type", BuildConfig.BUILD_TYPE)
-            .put("warmup_rounds", 1)
-            .put("samples", record.samples)
+            .put("warmup_rounds", plan.warmup)
+            .put("samples", plan.samples)
             .put("volume_path", record.core.devicePath)
             .put("volume_guid", runCatching { record.core.volumeGuid }.getOrNull() ?: JSONObject.NULL)
             .put("volume_offset", record.core.offset)
@@ -140,63 +162,67 @@ object AdbBenchmarkJobs {
         try {
             checkAuthorized(record.authorized)
             check(!record.core.isClosed) { "Session unavailable" }
-            record.state = "running"
-            val tests = if (record.write) BenchmarkTestType.ALL else BenchmarkTestType.READ_ONLY
-            for (index in 0..record.samples) {
-                checkAuthorized(record.authorized)
-                check(!record.core.isClosed) { "Session unavailable" }
-                val warmup = index == 0
-                record.phase = if (warmup) "Warmup" else "Sample $index/${record.samples}"
-                val result = BenchmarkEngine.runBenchmark(record.core, tests, context) { phase, fraction ->
-                    record.worker?.let { if (!it.isActive) throw CancellationException("Benchmark cancelled") }
-                    checkAuthorized(record.authorized)
-                    check(!record.core.isClosed) { "Session unavailable" }
-                    record.phase = phase
-                    record.progress = ((index + fraction.coerceIn(0f, 1f)) / (record.samples + 1)).coerceIn(0f, 1f)
-                }
-                checkAuthorized(record.authorized)
-                check(!record.core.isClosed) { "Session unavailable" }
-                check(valid(result, record.write)) { "Benchmark result incomplete" }
-                synchronized(record.rounds) { record.rounds.add(Round(index, warmup, result)) }
+            synchronized(lock) {
+                if (record.state == "cancelling") throw CancellationException()
+                record.state = "running"
             }
-            record.progress = 1f
-            record.phase = "Complete"
-            record.state = "succeeded"
-        } catch (_: CancellationException) {
-            record.state = "cancelled"
-            record.phase = "Cancelled"
-        } catch (e: IllegalStateException) {
-            record.errorCode = if (record.state == "cancelling") "cancelled" else "unavailable"
-            record.state = if (record.state == "cancelling") "cancelled" else "failed"
-            record.phase = if (record.state == "cancelled") "Cancelled" else "Failed"
-        } catch (_: Exception) {
-            record.errorCode = "benchmark_failed"
-            record.state = "failed"
-            record.phase = "Failed"
+            val tests = if (record.write) BenchmarkTestType.ALL else BenchmarkTestType.READ_ONLY
+            val report = BenchmarkEngine.execute(record.core, tests, context, record.plan) { phase, fraction ->
+                checkAuthorized(record.authorized)
+                record.phase = phase
+                record.progress = fraction
+            }
+            checkAuthorized(record.authorized)
+            check(!record.core.isClosed) { "Session unavailable" }
+            synchronized(lock) {
+                if (record.state == "cancelling") throw CancellationException()
+                record.report = report
+                record.progress = 1f
+                record.phase = "Complete"
+                record.state = "succeeded"
+            }
+        } catch (error: Exception) {
+            synchronized(lock) {
+                val code = when {
+                    error.suppressed.isNotEmpty() -> "cleanup_failed"
+                    error is BenchmarkFailure -> error.code
+                    error is CancellationException -> "cancelled"
+                    error is IllegalStateException -> "unavailable"
+                    else -> "benchmark_failed"
+                }
+                record.errorCode = code
+                record.phase = if (code == "cancelled") "Cancelled" else "Failed"
+                record.state = if (code == "cancelled") "cancelled" else "failed"
+            }
         }
     }
 
-    private fun valid(result: BenchmarkResult, write: Boolean): Boolean {
-        fun ok(value: Double?) = value != null && value.isFinite() && value > 0.0
-        return ok(result.sequentialReadMbPerSec) && ok(result.peakReadMbPerSec) &&
-            ok(result.random4kLatencyMs) && ok(result.random4kIops) &&
-            (!write || (ok(result.sequentialWriteMbPerSec) && ok(result.peakWriteMbPerSec) &&
-                ok(result.random4kWriteLatencyMs) && ok(result.random4kWriteIops)))
+    private fun raw(data: Measurements, offsets: Boolean) = JSONObject().apply {
+        for ((test, m) in data) {
+            put(test.id, JSONObject().apply {
+                put("bytes", m.bytes)
+                put("elapsed_ns", m.elapsedNs)
+                put("sync_ns", m.syncNs)
+                if (offsets) put("offset_bytes", m.offset)
+                if (m.latenciesNs.isNotEmpty()) {
+                    put("operations", m.latenciesNs.size)
+                    put("latency_ns", JSONObject(m.percentiles()))
+                }
+            })
+        }
     }
 
-    private fun resultJson(round: Round) = JSONObject()
-        .put("round", round.index)
-        .put("warmup", round.warmup)
-        .put("sequential_read_mb_s", round.result.sequentialReadMbPerSec)
-        .put("peak_read_mb_s", round.result.peakReadMbPerSec)
-        .put("random_4k_read_latency_ms", round.result.random4kLatencyMs)
-        .put("random_4k_read_iops", round.result.random4kIops)
-        .put("sequential_write_mb_s", round.result.sequentialWriteMbPerSec ?: JSONObject.NULL)
-        .put("peak_write_mb_s", round.result.peakWriteMbPerSec ?: JSONObject.NULL)
-        .put("random_4k_write_latency_ms", round.result.random4kWriteLatencyMs ?: JSONObject.NULL)
-        .put("random_4k_write_iops", round.result.random4kWriteIops ?: JSONObject.NULL)
-        .put("usb_link_speed_mbps", round.result.usbLinkSpeedMbps ?: JSONObject.NULL)
-        .put("usb_speed", round.result.usbSpeedDesc)
+    private fun resultJson(result: BenchmarkResult, link: BenchmarkResult) = JSONObject()
+        .put("sequential_read_mb_s", result.sequentialReadMbPerSec)
+        .put("peak_read_mb_s", result.peakReadMbPerSec)
+        .put("random_4k_read_latency_ms", result.random4kLatencyMs)
+        .put("random_4k_read_iops", result.random4kIops)
+        .put("sequential_write_mb_s", result.sequentialWriteMbPerSec ?: JSONObject.NULL)
+        .put("peak_write_mb_s", result.peakWriteMbPerSec ?: JSONObject.NULL)
+        .put("random_4k_write_latency_ms", result.random4kWriteLatencyMs ?: JSONObject.NULL)
+        .put("random_4k_write_iops", result.random4kWriteIops ?: JSONObject.NULL)
+        .put("usb_link_speed_mbps", link.usbLinkSpeedMbps ?: JSONObject.NULL)
+        .put("usb_speed", link.usbSpeedDesc)
 
     private fun find(owner: String, jobId: String): JobRecord = synchronized(lock) {
         (active?.takeIf { it.id == jobId && it.owner == owner }

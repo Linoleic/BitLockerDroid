@@ -511,11 +511,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 "seq_write" -> setOf(com.bitlockerdroid.util.BenchmarkTestType.SEQ_WRITE)
                 "rand_read", "rand_4k_read" -> setOf(com.bitlockerdroid.util.BenchmarkTestType.RAND_4K_READ)
                 "rand_write", "rand_4k_write" -> setOf(com.bitlockerdroid.util.BenchmarkTestType.RAND_4K_WRITE)
+                "all" -> com.bitlockerdroid.util.BenchmarkTestType.ALL
                 "read_only" -> com.bitlockerdroid.util.BenchmarkTestType.READ_ONLY
                 "write_only" -> com.bitlockerdroid.util.BenchmarkTestType.WRITE_ONLY
                 else -> {
-                    val parsed = testTypeArg.split(',').mapNotNull { com.bitlockerdroid.util.BenchmarkTestType.fromId(it.trim()) }.toSet()
-                    if (parsed.isNotEmpty()) parsed else com.bitlockerdroid.util.BenchmarkTestType.ALL
+                    testTypeArg.split(',').map {
+                        requireNotNull(com.bitlockerdroid.util.BenchmarkTestType.fromId(it)) { "Unknown benchmark test" }
+                    }.toSet()
                 }
             }
 
