@@ -1,0 +1,167 @@
+"""Local Benchmark v2 reports. Only results.json retains the complete device response."""
+
+import csv
+import json
+from pathlib import Path
+import re
+from statistics import mean, median, quantiles
+from tempfile import TemporaryDirectory
+
+
+_TESTS = {
+    "seq_read": "顺序读 (MiB/s)",
+    "seq_write": "顺序写 (MiB/s)",
+    "rand_4k_read": "随机读 (IOPS)",
+    "rand_4k_write": "随机写 (IOPS)",
+}
+_LATENCIES = ("p50", "p95", "p99", "max")
+_STATE = {"running": "进行中", "failed": "未完成", "completed": "已完成"}
+
+
+def _label(volume):
+    # Without a known label the provider can return a raw device path instead.
+    name = (volume.get("label") or "").strip()
+    if (not re.fullmatch(r"[\w][\w .-]{0,63}", name)
+            or name in (volume.get("guid"), volume.get("id"), volume.get("device_id"))
+            or re.search(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-", name)):
+        return "未命名卷"
+    return name
+
+
+def _rate(measurement):
+    work = (measurement["operations"] if "operations" in measurement
+            else measurement["bytes"] / 1048576)
+    return work * 1e9 / measurement["elapsed_ns"]
+
+
+def _warmup(values):
+    return "、".join(f"{v:.3f}" for v in values) or "—"
+
+
+def _storage(lines, number, group):
+    result = group["result"]
+    mode = "Root" if group["mode"] == "root" else "免 Root"
+    config = group["crypto"]
+    switches = {True: "开", False: "关", None: "未知"}
+    verification = {"passed": "通过", "not_applicable": "只读"}.get(result["verification"], "未通过")
+    lines.extend([
+        f"## 第 {number} 组 · {mode} · {_label(group['volume'])}", "",
+        f"{result['profile']}，种子 {result['seed']}，预热 {result['warmup_rounds']} 轮，"
+        f"正式 {result['samples']} 轮。AES 加速{switches[config.get('aes_enabled')]}，"
+        f"SHA-256 加速{switches[config.get('sha2_enabled')]}。写入校验（{verification}）。", "",
+        "| 项目 | 有效速率 | 预热各轮 | 中位数 | P25 | P75 | 四分位距 | 最小值 | 最大值 | 同步合计 (ms) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    totals = result["summary"]["measurements"]
+    latency_rows = []
+    for key, title in _TESTS.items():
+        if key not in totals:
+            continue
+        total = totals[key]
+        warm, samples = [], []
+        for row in result["rounds"]:
+            (warm if row["warmup"] else samples).append(_rate(row["measurements"][key]))
+        q1, _, q3 = quantiles(samples, n=4, method="inclusive") if len(samples) > 1 else samples * 3
+        sync = f"{total['sync_ns'] / 1e6:.3f}" if key.endswith("write") else "—"
+        lines.append(f"| {title} | {_rate(total):.2f} | {_warmup(warm)} | {median(samples):.2f} | "
+                     f"{q1:.2f} | {q3:.2f} | {q3 - q1:.2f} | {min(samples):.2f} | {max(samples):.2f} | {sync} |")
+        if "operations" in total:
+            # The engine computes percentiles on pooled operations, never on round averages.
+            ns = total.get("latency_ns", {})
+            cells = " | ".join(f"{ns[p] / 1e6:.3f}" if p in ns else "—" for p in _LATENCIES)
+            latency_rows.append(f"| {title.split()[0]} | {total['operations']} | "
+                                f"{total['elapsed_ns'] / total['operations'] / 1e6:.3f} | {cells} |")
+    if latency_rows:
+        lines.extend(["", "| 4 KiB 延迟 (ms) | 操作次数 | 平均 | P50 | P95 | P99 | 最大值 |",
+                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |", *latency_rows])
+    lines.append("")
+
+
+def _markdown(report):
+    meta = report["metadata"]
+    app = meta["app"]
+    lines = ["# BitLockerDroid 性能评估", "",
+             f"{meta['time']} · {_STATE[report['state']]} · "
+             f"{app.get('version', '未知版本')} ({app.get('version_code', '—')}) "
+             f"· {app.get('build_type', '未知构建')}", ""]
+    env = meta.get("environment", {})
+    fields = {"model": "机型", "soc": "SoC", "android": "Android", "kernel": "内核",
+              "battery_temperature_c": "电池温度 (°C)", "thermal_status": "热状态"}
+    details = [f"{label} {env[key]}" for key, label in fields.items() if env.get(key) is not None]
+    if details:
+        lines.extend([" · ".join(details), ""])
+    if report["state"] != "completed":
+        lines.extend(["**仅含已记录的结果，不能作为完整基线。**", ""])
+    if report["groups"]:
+        if meta.get("settings", {}).get("drop_page_cache"):
+            lines.extend(["每组启动前清理一次 Linux 页缓存，组内各轮及各项目之间不清理。", ""])
+        else:
+            lines.extend(["测试期间保留系统页缓存。", ""])
+        lines.extend(["有效速率按正式轮总工作量除以总计时计算，写入计时包含同步。"
+                      "轮间四分位数采用含端点线性插值，操作延迟分位数取自引擎汇总。"
+                      "预热单独列出，不参与统计。", ""])
+    for number, group in enumerate(report["groups"], 1):
+        _storage(lines, number, group)
+    if report["crypto_microbenchmark"]:
+        lines.extend(["## BitLocker 密钥拉伸", "",
+                      "| SHA-256 | 迭代次数 | 预热各轮 (ms) | 正式轮数 | 中位数 (ms) | 平均 (ms) | 最小–最大 (ms) |",
+                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
+        for row in report["crypto_microbenchmark"]:
+            samples = [us / 1000 for us in row["samples_us"]]
+            warm = _warmup(us / 1000 for us in row["warmup_us"])
+            lines.append(f"| {'硬件' if row['hardware'] else '软件'} | {row['rounds']} | {warm} | "
+                         f"{len(samples)} | {median(samples):.3f} | {mean(samples):.3f} | "
+                         f"{min(samples):.3f}–{max(samples):.3f} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _write_csv(path, report):
+    columns = ["group", "mode", "label", "profile", "seed", "aes_enabled", "sha2_enabled",
+               "round", "warmup", "stretch_rounds", "stretch_us"]
+    for name in _TESTS:
+        columns.extend(f"{name}_{field}" for field in ("bytes", "elapsed_ns", "sync_ns", "offset_bytes"))
+        if name.startswith("rand"):
+            columns.extend([f"{name}_iops", f"{name}_operations"])
+            columns.extend(f"{name}_{key}_ns" for key in _LATENCIES)
+        else:
+            columns.append(f"{name}_mib_s")
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        for number, group in enumerate(report["groups"], 1):
+            result, config = group["result"], group["crypto"]
+            for sample in result["rounds"]:
+                row = dict(group=number, mode=group["mode"], label=_label(group["volume"]),
+                           profile=result["profile"], seed=result["seed"], round=sample["round"],
+                           warmup=sample["warmup"], aes_enabled=config.get("aes_enabled"),
+                           sha2_enabled=config.get("sha2_enabled"))
+                for name, measurement in sample["measurements"].items():
+                    for key in ("bytes", "elapsed_ns", "sync_ns", "offset_bytes", "operations"):
+                        if key in measurement:
+                            row[f"{name}_{key}"] = measurement[key]
+                    rate_unit = "iops" if "operations" in measurement else "mib_s"
+                    row[f"{name}_{rate_unit}"] = _rate(measurement)
+                    for key, ns in measurement.get("latency_ns", {}).items():
+                        row[f"{name}_{key}_ns"] = ns
+                writer.writerow(row)
+        for number, group in enumerate(report["crypto_microbenchmark"], 1 + len(report["groups"])):
+            warm = group["warmup_us"]
+            for index, us in enumerate(warm + group["samples_us"]):
+                writer.writerow(dict(group=number, profile="crypto", sha2_enabled=group["hardware"],
+                                     round=index, warmup=index < len(warm), stretch_rounds=group["rounds"],
+                                     stretch_us=us))
+
+
+def save_reports(directory: Path, report: dict) -> None:
+    """Stage all files on the same filesystem and atomically replace each, publishing JSON last."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=str(directory)) as temp:
+        stage = Path(temp)
+        with (stage / "results.json").open("w", encoding="utf-8") as stream:
+            json.dump(report, stream, ensure_ascii=False, allow_nan=False, indent=2)
+            stream.write("\n")
+        (stage / "report.md").write_text(_markdown(report), encoding="utf-8")
+        _write_csv(stage / "rounds.csv", report)
+        for name in ("report.md", "rounds.csv", "results.json"):
+            (stage / name).replace(directory / name)

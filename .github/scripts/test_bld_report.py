@@ -1,0 +1,109 @@
+import codecs
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from tools.bld.report import save_reports
+
+
+def sample(index, seconds, warmup=False):
+    return {"round": index, "warmup": warmup, "measurements": {
+        "seq_read": {"bytes": 100 * 1048576, "elapsed_ns": seconds * 10**9, "sync_ns": 0},
+        "rand_4k_write": {"bytes": 50 * 4096, "operations": 50, "elapsed_ns": seconds * 10**9,
+                          "sync_ns": 2000000, "latency_ns": {"p50": 300000, "max": 2500000}},
+    }}
+
+
+def example():
+    return {
+        "schema_version": 3, "state": "completed",
+        "metadata": {"time": "2026-01-01", "app": {"version": "demo", "device_id": "hidden"},
+                     "environment": {"serial": "not-public"}, "settings": {}},
+        "groups": [{
+            "mode": "root", "volume": {"label": "数据", "guid": "private-guid"},
+            "crypto": {"aes_enabled": True, "sha2_enabled": False},
+            "result": {"profile": "quick", "seed": 0, "warmup_rounds": 1, "samples": 2,
+                       "verification": "passed", "volume_path": "/dev/block/private",
+                       "rounds": [sample(0, 4, True), sample(1, 1), sample(2, 10)],
+                       "summary": {"measurements": {
+                           "seq_read": {"bytes": 200 * 1048576, "elapsed_ns": 11 * 10**9, "sync_ns": 0},
+                           "rand_4k_write": {"operations": 100, "bytes": 100 * 4096,
+                                             "elapsed_ns": 11 * 10**9, "sync_ns": 4000000,
+                                             "latency_ns": {"p50": 300000, "p99": 1234000, "max": 2500000}},
+                       }}},
+        }],
+        "crypto_microbenchmark": [],
+    }
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name) / "results"
+
+    def render(self, data):
+        save_reports(self.directory, data)
+        self.assertEqual(json.loads((self.directory / "results.json").read_text(encoding="utf-8")), data)
+        csv_path = self.directory / "rounds.csv"
+        self.assertTrue(csv_path.read_bytes().startswith(codecs.BOM_UTF8))
+        with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+            return (self.directory / "report.md").read_text(encoding="utf-8"), list(csv.DictReader(stream))
+
+    def test_warmup_excluded_and_rates_weighted_by_time(self):
+        md, rows = self.render(example())
+        self.assertIn("18.18 | 25.000 | 55.00 | 32.50 | 77.50 | 45.00", md)
+        self.assertIn("随机写 (IOPS) | 9.09", md)
+        self.assertIn("| 4.000 |", md)
+        self.assertIn("110.000 | 0.300 | — | 1.234 | 2.500", md)
+        self.assertEqual([r["warmup"] for r in rows], ["True", "False", "False"])
+        self.assertEqual(rows[1]["label"], "数据")
+        self.assertEqual(float(rows[2]["seq_read_mib_s"]), 10.0)
+        self.assertEqual(rows[2]["rand_4k_write_p99_ns"], "")
+        self.assertEqual(rows[2]["rand_4k_write_sync_ns"], "2000000")
+        for secret in ("hidden", "not-public", "private-guid", "/dev/block/private"):
+            self.assertNotIn(secret, md + str(rows))
+
+    def test_single_read_only_sample_and_label_fallback(self):
+        data = example()
+        data["metadata"]["settings"]["drop_page_cache"] = True
+        data["metadata"]["environment"].update(model="M", soc="S", thermal_status=0)
+        group = data["groups"][0]
+        row = sample(0, 1)
+        del row["measurements"]["rand_4k_write"]
+        group["result"].update(rounds=[row], samples=1, warmup_rounds=0, verification="not_applicable",
+                               summary={"measurements": row["measurements"]})
+        for name in ("usb://2001/p4", "=1+2", "+test", "@test", "-test", "private-guid"):
+            group["volume"]["label"] = name
+            md, rows = self.render(data)
+            self.assertNotIn(name, md + str(rows))
+            self.assertIn("机型 M · SoC S · 热状态 0", md)
+            self.assertIn("每组启动前清理一次 Linux 页缓存", md)
+            self.assertIn("100.00 | — | 100.00", md)
+            self.assertNotIn("随机写", md)
+            self.assertEqual(rows[0]["seq_write_bytes"], "")
+
+    def test_crypto_only_reports_separate_warmup_and_microsecond_values(self):
+        data = example()
+        data.update(groups=[], crypto_microbenchmark=[
+            {"hardware": False, "warmup_us": [10000], "samples_us": [500, 2500], "rounds": 1024}])
+        md, rows = self.render(data)
+        self.assertIn("软件 | 1024 | 10.000 | 2 | 1.500 | 1.500 | 0.500–2.500", md)
+        self.assertEqual([r["stretch_us"] for r in rows], ["10000", "500", "2500"])
+
+    def test_staging_failure_leaves_previous_checkpoint_intact(self):
+        data = example()
+        data.update(groups=[], state="running")
+        self.assertIn("不能作为完整基线", self.render(data)[0])
+        original = {p: p.read_bytes() for p in self.directory.iterdir()}
+        with patch("tools.bld.report._write_csv", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                save_reports(self.directory, example())
+        self.assertEqual(original, {p: p.read_bytes() for p in self.directory.iterdir()})
+
+
+if __name__ == "__main__":
+    unittest.main()
