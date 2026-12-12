@@ -253,6 +253,10 @@ def storage_group(client, args, mode, volume, config, step, directory, report):
         report["pending"] = pending
         persist(directory, report)
 
+    def rejected():
+        report.pop("pending", None)
+        persist(directory, report)
+
     def submitted(job_id):
         pending["job_id"] = job_id
         persist(directory, report)
@@ -263,7 +267,8 @@ def storage_group(client, args, mode, volume, config, step, directory, report):
 
     result = run_benchmark(client, volume, mode=mode, profile=args.profile, warmup=args.warmup,
                            samples=args.samples, seed=step["seed"], write=args.write, timeout=args.timeout,
-                           on_submit=submitting, on_start=submitted, on_cancelled=cancelled)
+                           on_submit=submitting, on_start=submitted, on_cancelled=cancelled,
+                           on_rejected=rejected)
     finished = now()
     counters = diskstats.delta(before, diskstats.snapshot(client, volume)) if before else None
     if client.command("config.get") != config:

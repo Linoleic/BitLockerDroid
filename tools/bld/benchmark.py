@@ -233,7 +233,7 @@ def recover_job(client, job_id, volume, *, mode, profile, warmup, samples, seed,
 
 
 def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write, timeout,
-                  on_start=None, on_cancelled=None, on_submit=None):
+                  on_start=None, on_cancelled=None, on_submit=None, on_rejected=None):
     """Submit exactly once. Only cancel a job for which we received an ID."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise CliError("Benchmark timeout must be positive and finite")
@@ -259,8 +259,15 @@ def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write
         if not isinstance(job_id, str) or not job_id.strip():
             raise CliError("Missing job ID")
     except (CliError, OSError, KeyboardInterrupt) as exc:
-        if isinstance(exc, CliError) and exc.envelope:
-            raise  # Explicit rejection by the provider.
+        # Only these provider errors are guaranteed to precede creation of a job.
+        # A generic failure may also come from building the reply after dispatch.
+        if isinstance(exc, CliError) and exc.envelope and exc.envelope.get("ok") is False:
+            code = exc.envelope.get("error", {}).get("code")
+            if code in ("AUTHORIZATION_REQUIRED", "CAPABILITY_REQUIRED", "VOLUME_NOT_FOUND",
+                        "VOLUME_NOT_OPEN", "VOLUME_READ_ONLY", "CALLER_NOT_ALLOWED", "UNKNOWN_COMMAND"):
+                if on_rejected is not None:
+                    on_rejected()
+                raise
         raise BenchmarkUncertain(f"Start not confirmed ({exc}). Check bench status before retrying.") from exc
 
     try:

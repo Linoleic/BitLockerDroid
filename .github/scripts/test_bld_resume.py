@@ -93,6 +93,29 @@ class ResumeTests(unittest.TestCase):
             self.restart("--write")
         self.assertEqual(3, self.device.submissions)
 
+    def test_explicit_refusal_is_resumable_but_unknown_failure_is_not(self):
+        command = self.device.command
+
+        def reject(name, *args, **kwargs):
+            if name == "bench.run":
+                raise CliError(code, {"ok": False, "error": {"code": code}})
+            return command(name, *args, **kwargs)
+
+        for code in ("VOLUME_READ_ONLY", "OPERATION_FAILED"):
+            self.device.submissions = 0
+            with patch.object(self.device, "command", side_effect=reject):
+                saved = self.interrupt("--write")
+            self.assertEqual(0, self.device.submissions)
+            if code == "VOLUME_READ_ONLY":
+                self.assertNotIn("pending", saved)
+                self.assertEqual("completed", self.restart("--write")["state"])
+                self.assertEqual(3, self.device.submissions)
+            else:
+                self.assertIsNone(saved["pending"]["job_id"])
+                with self.assertRaises(BenchmarkUncertain):
+                    self.restart("--write")
+                self.assertEqual(0, self.device.submissions)
+
     def test_unknown_writes_and_unrelated_active_jobs_never_retried(self):
         self.device.unknown = True
         self.interrupt("--write")
