@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 新增
 
+- 性能评估支持断点续测，跳过已完成的组，写入状态不明时停止。
 - 性能评估支持多卷选择、读写量预览、分批交替测试、波动分析和离线对比。多批测试默认轮换读取区域，可避开历史窗口并提示 Root 读取可能受缓存影响。
 - APK 内置 `bld` 命令行客户端，可直接在 ADB Shell 中使用。支持切换访问模式、调整硬件加速和测试密钥拉伸。
 
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
+- Resume interrupted benchmarks without repeating completed groups or retrying unconfirmed writes.
 - Select volumes, preview I/O, alternate benchmark order, analyze variability and compare reports offline. Multi-batch tests rotate read windows by default, can avoid prior regions and flag possible cache effects on Root reads.
 - Run the bundled `bld` client from ADB Shell. Both clients can switch access modes, configure hardware acceleration and benchmark key stretching.
 

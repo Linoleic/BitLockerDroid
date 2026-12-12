@@ -63,7 +63,7 @@ def _segment_history(lines, meta):
     if resumes:
         lines.extend([f"**非连续实验，共续测 {len(resumes)} 次。** 中断前后的缓存和温度可能不同。", ""])
     if interruptions:
-        reasons = {"interrupted": "手动中断", "error": "运行出错", "uncertain": "任务状态未确认"}
+        reasons = {"interrupted": "手动中断", "detected": "检测到上次进程未正常结束", "error": "运行出错", "uncertain": "任务状态未确认"}
         for entry in interruptions:
             reason = reasons.get(entry.get("reason"), "中断")
             lines.append(f"- {time_of(entry)} {reason}，已完成 {completed(entry)} 组。")

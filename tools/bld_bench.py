@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 
 if __package__:
+    from .bld.checkpoint import exclusive
+    from .bld.resume import resume
     from .bld.benchmark import window_seed
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from .bld.comparison import compare
@@ -17,6 +19,8 @@ if __package__:
     from .bld.report import save_reports
     from .bld.stability import stability
 else:
+    from bld.checkpoint import exclusive
+    from bld.resume import resume
     from bld.benchmark import window_seed
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from bld.comparison import compare
@@ -47,6 +51,14 @@ def parse_args(argv):
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+
+    restart = commands.add_parser("resume", help="continue an interrupted results.json in place", allow_abbrev=False)
+    restart.add_argument("input", type=Path)
+    restart.add_argument("--serial")
+    restart.add_argument("--timeout", type=int, default=900)
+    restart.add_argument("--authorization-timeout", type=int, default=90)
+    restart.add_argument("--write", action="store_true", help="required for an existing read/write run")
+    restart.add_argument("--drop-page-cache", action="store_true", help="required for a cache-drop run")
 
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument("--batches", type=int, default=1, help="repeat conditions in alternating order (1..30)")
@@ -139,6 +151,14 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
     try:
+        if args.action == "resume":
+            path = args.input.resolve(strict=True)
+            if path.name != "results.json" or not path.is_file():
+                raise CliError("Specify the original experiment results.json")
+            with exclusive(path.parent):
+                resume(AdbClient(args.serial), args, path.parent)
+            print(path.parent / "report.md")
+            return 0
         if args.action == "plan":
             print(json.dumps(preview_plan(args), ensure_ascii=False, indent=2))
             return 0
@@ -166,7 +186,8 @@ def main(argv=None):
             save_reports(directory, data)
         else:
             print(f"Report directory: {directory}", flush=True)
-            evaluate(AdbClient(args.serial), args, directory)
+            with exclusive(directory):
+                evaluate(AdbClient(args.serial), args, directory)
         print(directory / "report.md")
         return 0
     except KeyboardInterrupt:

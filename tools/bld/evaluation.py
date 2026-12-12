@@ -9,11 +9,11 @@ import time
 from .benchmark import (BenchmarkUncertain, rotation_offsets, run_benchmark, storage_bytes,
                         verify_rotation, window_seed, window_slot)
 from .client import AdbClient, CliError, PROFILE_ROUNDS
-from . import diskstats, regions
+from . import checkpoint, diskstats, regions
 from .identity import installed_apk
 from .report import save_reports
 
-STRETCH_ROUNDS = 1_048_576
+STRETCH_ROUNDS = checkpoint.STRETCH_ROUNDS
 SWITCHES = {"hardware-aes": "aes", "hardware-sha": "sha2"}
 
 
@@ -69,6 +69,15 @@ def check_access(status, required):
 
 def select_volumes(rows, args):
     volumes = [v for v in rows if v.get("unlocked") is True]
+    if getattr(args, "resume_guids", None):
+        selected = [v for v in volumes if (v.get("guid") or "").casefold() in args.resume_guids]
+        by_guid = guid_map(selected)
+        if set(args.resume_guids) != by_guid.keys():
+            raise CliError("Original volume GUIDs are missing or locked")
+        ordered = [by_guid[g] for g in args.resume_guids]
+        if args.write and any(v.get("read_only") is not False for v in ordered):
+            raise CliError("Original volume is no longer writable")
+        return ordered
     if args.volume_label:
         selected = []
         for label in args.volume_label:
@@ -208,7 +217,12 @@ def crypto_group(client, args, hardware):
             "warmup_us": times[:warmup], "samples_us": times[warmup:]}
 
 
-def storage_group(client, args, mode, volume, config, seed):
+def persist(directory, report):
+    report["checkpoint_sha256"] = checkpoint.digest(report)
+    save_reports(directory, report)
+
+
+def storage_group(client, args, mode, volume, config, step, directory, report):
     if config.get("mode") != mode:
         raise CliError("Access mode changed before benchmark")
     info = volume_info(client, volume)
@@ -218,11 +232,28 @@ def storage_group(client, args, mode, volume, config, seed):
             raise CliError("Page-cache drop was not confirmed")
     before = diskstats.snapshot(client, volume) if mode == "root" else None
     started = now()
+    pending = dict(mode=mode, volume=volume, volume_info=info, crypto=config, started=started,
+                   batch=step["batch"], seed=step["seed"], job_id=None)
+
+    def submitting():
+        report["pending"] = pending
+        persist(directory, report)
+
+    def submitted(job_id):
+        pending["job_id"] = job_id
+        persist(directory, report)
+
+    def cancelled():
+        pending["cancelled"] = True
+        persist(directory, report)
+
     result = run_benchmark(client, volume, mode=mode, profile=args.profile, warmup=args.warmup,
-                           samples=args.samples, seed=seed, write=args.write, timeout=args.timeout)
+                           samples=args.samples, seed=step["seed"], write=args.write, timeout=args.timeout,
+                           on_submit=submitting, on_start=submitted, on_cancelled=cancelled)
     finished = now()
     counters = diskstats.delta(before, diskstats.snapshot(client, volume)) if before else None
     if client.command("config.get") != config:
+        pending["invalid_config"] = True
         raise CliError("Hardware configuration or access mode changed during benchmark")
     return {"mode": mode, "volume": volume, "volume_info": info, "crypto": config, "result": result,
             "started": started, "finished": finished, "partition_io": counters}
@@ -322,9 +353,6 @@ def preview_plan(args):
 
 def evaluate(client, args, directory):
     status, volumes, plan = prepare(client, args)
-    original = current = status["mode"]
-    required = set(plan["required"])
-    expected = guid_map(volumes) if plan["reauthorizations"] else None
     settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "windows", "seed", "samples", "warmup", "write",
                                                "crypto_only", "compare_crypto", "drop_page_cache")}
     settings.update(seed=plan["seed"], split_modes=plan["split_modes"])
@@ -333,11 +361,32 @@ def evaluate(client, args, directory):
                            "environment": environment(client), "settings": settings, "plan": plan,
                            "conditions": []}}
     meta = report["metadata"]
-    save_reports(directory, report)
-    attempted = False
+    meta["targets"] = [(v.get("guid") or "").casefold() for v in volumes]
+    meta["hardware"] = checkpoint.hardware(client.command("config.get"))
+    meta["checkpoint_version"] = 1
+    return execute(client, args, directory, report, status, volumes)
+
+
+def execute(client, args, directory, report, status, volumes):
+    meta = report["metadata"]
+    settings, plan = meta["settings"], meta["plan"]
+    original, current = meta["app"]["mode"], status["mode"]
+    required = set(plan["required"])
+    expected = guid_map(volumes) if plan["reauthorizations"] else None
+    attempted = current != original
     layouts = {}
+    for prior in report["groups"]:
+        regions.check_layout(prior["result"], settings, layouts)
+    report["state"] = "running"
+    persist(directory, report)
+    skip = checkpoint.completed(report)
+    width = len(volumes) or 1
     try:
         for step in plan["steps"]:
+            count = len(step["targets"]) * width
+            if skip >= count:
+                skip -= count
+                continue
             batch, mode = step["batch"], step["mode"]
             if mode != current:
                 attempted = True
@@ -347,31 +396,48 @@ def evaluate(client, args, directory):
             sample = {"batch": batch, "mode": mode, "before": conditions(client)}
             meta["conditions"].append(sample)
             for target in step["targets"]:
+                if skip >= width:
+                    skip -= width
+                    continue
                 if args.crypto_only:
                     group = crypto_group(client, args, target)
                     report["crypto_microbenchmark"].append(dict(group, batch=batch))
-                    save_reports(directory, report)
+                    persist(directory, report)
                     continue
                 with acceleration(client, target) as config:
+                    if target is None and checkpoint.hardware(config) != meta["hardware"]:
+                        raise CliError("Hardware acceleration changed since the experiment started")
                     for volume in volumes:
+                        if skip:
+                            skip -= 1
+                            continue
                         print(f"Batch {batch}/{args.batches}: {mode} / {volume['label']} / {args.profile}", flush=True)
-                        group = storage_group(client, args, mode, volume, config, step["seed"])
+                        group = storage_group(client, args, mode, volume, config, step, directory, report)
                         verify_rotation(group["result"], settings, batch)
                         regions.check_layout(group["result"], settings, layouts)
                         if "excluded" in plan:
                             regions.verify_history(group["result"], plan["excluded"])
                         report["groups"].append(dict(group, batch=batch))
-                        save_reports(directory, report)
+                        report.pop("pending", None)
+                        persist(directory, report)
             sample["after"] = conditions(client)
-            save_reports(directory, report)
+            persist(directory, report)
+        if checkpoint.completed(report) != plan["groups"]:
+            raise CliError("Incomplete experiment group sequence")
         meta["apk_end"] = installed_apk(client)
         if (meta["apk"].get("sha256") and meta["apk_end"].get("sha256")
                 and meta["apk"] != meta["apk_end"]):
             raise CliError("Installed APK changed during the experiment")
         report["state"] = "completed"
-    except BenchmarkUncertain:
-        if attempted:
-            print(f"After the task stops, restore {original} mode in the app.", file=sys.stderr)
+    except (Exception, KeyboardInterrupt) as exc:
+        reason = ("uncertain" if isinstance(exc, BenchmarkUncertain) else
+                  "interrupted" if isinstance(exc, KeyboardInterrupt) else "error")
+        meta.setdefault("interruptions", []).append(dict(time=now(), completed=checkpoint.completed(report),
+                                                       reason=reason))
+        pending = report.get("pending", {})
+        keep_session = pending.get("job_id") and not pending.get("cancelled")
+        if attempted and (isinstance(exc, BenchmarkUncertain) or keep_session):
+            print(f"Preserving the job session. Resume before returning to {original} mode.", file=sys.stderr)
             attempted = False
         raise
     finally:
@@ -381,8 +447,11 @@ def evaluate(client, args, directory):
             if attempted and client.command("status")["mode"] != original:
                 switch(client, original)
         except (CliError, KeyboardInterrupt) as exc:
+            if report["state"] == "completed":
+                meta.setdefault("interruptions", []).append(dict(time=now(), completed=checkpoint.completed(report),
+                                                               reason="error"))
             report["state"] = "failed"
             raise CliError(f"Could not restore {original}. Switch back in the app. {exc}") from exc
         finally:
-            save_reports(directory, report)
+            persist(directory, report)
     return report

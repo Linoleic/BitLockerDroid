@@ -233,7 +233,7 @@ def recover_job(client, job_id, volume, *, mode, profile, warmup, samples, seed,
 
 
 def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write, timeout,
-                  on_start=None, on_cancelled=None):
+                  on_start=None, on_cancelled=None, on_submit=None):
     """Submit exactly once. Only cancel a job for which we received an ID."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise CliError("Benchmark timeout must be positive and finite")
@@ -250,6 +250,8 @@ def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write
     if write and (volume.get("read_only") is not False or "WRITE_BENCHMARK" not in status.get("capabilities", ())):
         raise CliError("Write benchmark requires a writable volume and WRITE_BENCHMARK permission")
 
+    if on_submit is not None:
+        on_submit()
     deadline = time.monotonic() + timeout
     try:
         job = client.command("bench.run", extras, timeout=_remaining(deadline))
