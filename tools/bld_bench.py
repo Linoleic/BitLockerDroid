@@ -12,12 +12,14 @@ if __package__:
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from .bld.comparison import compare
     from .bld.evaluation import environment, evaluate, preview_plan
+    from .bld.identity import installed_apk
     from .bld.report import save_reports
 else:
     from bld.benchmark import validate_report
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from bld.comparison import compare
     from bld.evaluation import environment, evaluate, preview_plan
+    from bld.identity import installed_apk
     from bld.report import save_reports
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "validation" / "perf"
@@ -130,7 +132,7 @@ def main(argv=None):
         if args.action == "inspect":
             client = AdbClient(args.serial)
             status = client.command("status")
-            info = {"app": status, "environment": environment(client)}
+            info = {"app": status, "apk": installed_apk(client), "environment": environment(client)}
             if status.get("authorized"):
                 info.update(client.command("volume.list"))
                 if "config.get" in status.get("commands", []):
