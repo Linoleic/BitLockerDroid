@@ -294,7 +294,7 @@
     <string name="benchmark_cancelling">正在取消并清理…</string>
     <string name="benchmark_verifying">正在校验测试文件…</string>
     <string name="benchmark_single_write_estimate">共写入约 %1$.1f MiB</string>
-    <string name="benchmark_cancelled">本次测速已取消，已有结果保持不变。</string>
+    <string name="benchmark_cancelled">测速已取消，已清空本次测试项的成绩。</string>
     <string name="benchmark_results">基准测试结果</string>
     <string name="benchmark_seq_read">连续读取速率</string>
     <string name="benchmark_seq_write">连续写入速率</string>

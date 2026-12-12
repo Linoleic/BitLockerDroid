@@ -294,7 +294,7 @@
     <string name="benchmark_cancelling">Cancelling and cleaning up…</string>
     <string name="benchmark_verifying">Verifying test file…</string>
     <string name="benchmark_single_write_estimate">~%1$.1f MiB written in total</string>
-    <string name="benchmark_cancelled">Benchmark cancelled. Previous results are unchanged.</string>
+    <string name="benchmark_cancelled">Benchmark cancelled. Results for the selected tests were cleared.</string>
     <string name="benchmark_results">Benchmark Results</string>
     <string name="benchmark_seq_read">Sequential Read Speed</string>
     <string name="benchmark_seq_write">Sequential Write Speed</string>
