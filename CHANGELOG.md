@@ -8,31 +8,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.3.0] - 2026-12-12
+
 ### 中文
 
 #### 新增
 
-- Debug 与 Release 共用同一套 ADB 命令和授权规则，既有调试脚本也可按设备和操作授权后使用。Release 在授权时显示警告。
-- 新增 ADB 连接诊断、授权状态、设备与卷详情查询，以及诊断日志导出。
+- Debug 与 Release 均支持按设备和操作授权的 ADB 命令，可管理卷、测速、诊断连接及导出日志。
+
+#### 变更
+
+- 精简卷卡片，宽屏可在分区列表中切换查看卷详情。
+- 主页增加授权异常提示，ADB 权限支持分组查看、修改和撤销。
 
 #### 修复
 
-- 修复升级后 Root 模式可能继续使用同大小的旧辅助程序的问题。
-- 写入测速结束或取消时会同步删除临时文件，清理失败会报告错误。
-- 修复卸载虚拟挂载后，系统文件管理器仍能看到并读取已删除文件的问题。
+- 修复卸载虚拟挂载后，文件管理器仍能看到并读取已删除文件的问题。
+- 修复升级后 Root 模式可能继续使用旧辅助程序的问题。
+- 写入测速结束或取消时同步清理临时文件，并报告清理失败。
 
 ### English
 
 #### Added
 
-- Share the same ADB commands and per-device operation permissions across Debug and Release, including calls from existing debug scripts. Release displays a warning when granting access.
-- Add ADB diagnostics, permission checks, device and volume details, and diagnostic log export.
+- Authorize ADB commands by device and operation in Debug and Release to manage volumes, run benchmarks, diagnose connections and export logs.
+
+#### Changed
+
+- Compact volume cards and a two-pane layout for browsing partitions on wide screens.
+- Show permission issues on the home screen and let users review, edit or revoke grouped ADB permissions.
 
 #### Fixed
 
-- Replace outdated Root helpers after an upgrade even when their file sizes match.
-- Sync benchmark temporary file removal after completion or cancellation and report cleanup failures.
-- Refresh Android file access after virtual unmount so deleted files disappear and cannot be reopened.
+- Stop deleted files from remaining visible and readable in file managers after a virtual mount is removed.
+- Replace outdated Root helpers after an upgrade.
+- Sync temporary file removal after completed or canceled write benchmarks and report cleanup failures.
 
 ## [v1.2.4] - 2026-12-10
 
@@ -474,7 +484,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unlock with passwords or 48-digit recovery keys in root or non-root USB mode.
 - Provide SAF access, virtual mounting, benchmarks, read-only settings, and light/dark themes.
 
-[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.4...HEAD
+[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.3.0...HEAD
+[v1.3.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.4...v1.3.0
 [v1.2.4]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.3...v1.2.4
 [v1.2.3]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.2...v1.2.3
 [v1.2.2]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.1...v1.2.2
