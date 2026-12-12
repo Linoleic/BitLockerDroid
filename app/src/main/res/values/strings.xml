@@ -81,7 +81,7 @@
     <string name="settings_lang_zh">简体中文</string>
     <string name="settings_lang_en">English</string>
     <string name="settings_header_diag">System &amp; Diagnostics</string>
-    <string name="settings_root_status">Root Privilege</string>
+    <string name="settings_root_status">Root environment</string>
     <string name="settings_root_ok">Granted (KernelSU / Magisk / APatch)</string>
     <string name="settings_root_fail">Root access not available</string>
     <string name="settings_align_status">Modern OS Architecture</string>
@@ -575,9 +575,9 @@
     <string name="authorization_check_failed">Check failed</string>
     <string name="authorization_recheck">Check again</string>
     <string name="authorization_request_usb">Authorize USB</string>
-    <string name="authorization_su_help">Checks whether this app can run commands as root. If access is missing, grant it in your root manager, then check again.</string>
+    <string name="authorization_su_help">Allow this app in your root manager, then check again.</string>
     <string name="authorization_usb_connect_help">Connect a USB storage device to check its USB Host authorization.</string>
-    <string name="authorization_usb_help">Authorized storage devices: %1$d of %2$d. Each device needs USB Host access. Reconnecting a device may require authorization again.</string>
+    <string name="authorization_usb_help">USB access granted for %1$d of %2$d devices.</string>
     <string name="authorization_error_help">Unable to read USB authorization status. Try checking again.</string>
     <string name="authorization_request_failed">Unable to request USB access. Reconnect the device and try again.</string>
     <string name="smart_usb_unavailable">USB connection is unavailable. Reconnect and authorize the device, then try again.</string>
@@ -614,10 +614,9 @@
     <string name="connection_indicator_description">Connection and authorization: %1$s · %2$s</string>
     <string name="connection_usb_connected">%1$d USB storage devices connected</string>
     <string name="connection_usb_unknown">Unable to detect USB connection</string>
-    <string name="connection_access_note">Check the drive list to see whether a disk is available and its partitions are unlocked.</string>
+    <string name="connection_volume_count">%1$d of %2$d BitLocker volumes unlocked</string>
     <string name="connection_mode_root_desc">Access disks using su privileges.</string>
     <string name="connection_mode_usb_desc">Access disks through USB Host authorization, without root.</string>
-    <string name="connection_permission_label">Authorization status</string>
     <string name="connection_root_warning_filter">Automatically hide repair prompts for verified BitLocker volumes. Other notifications remain available.</string>
     <string name="adb_access_title">ADB command access</string>
     <string name="adb_access_disabled_desc">Choose a device and manage permitted actions</string>

@@ -14,12 +14,14 @@ import com.bitlockerdroid.ui.AuthorizationStatus
 import com.bitlockerdroid.ui.authorizationLabel
 import com.bitlockerdroid.util.RootAccess
 
-/** The same panel is opened from the home indicator and the settings shortcut. */
 @Composable
 internal fun ConnectionAuthorizationDialog(
     useRootAccess: Boolean,
     status: AuthorizationStatus,
     rootSolution: RootAccess.RootSolutionInfo,
+    unlockedCount: Int,
+    volumeCount: Int,
+    onDiagnostics: () -> Unit,
     onRecheck: () -> Unit,
     onUseRootAccessChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -32,6 +34,37 @@ internal fun ConnectionAuthorizationDialog(
                 modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val needsAccess = status.state == AuthorizationState.REQUIRED || status.state == AuthorizationState.ERROR
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (needsAccess) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(authorizationLabel(useRootAccess, status.state), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (status.deviceCount != null) stringResource(R.string.connection_usb_connected, status.deviceCount)
+                            else stringResource(if (status.state == AuthorizationState.CHECKING) R.string.authorization_checking else R.string.connection_usb_unknown)
+                        )
+                        if (volumeCount > 0) {
+                            Text(stringResource(R.string.connection_volume_count, unlockedCount, volumeCount))
+                        }
+                        val help = when {
+                            status.requestFailed -> R.string.authorization_request_failed
+                            useRootAccess && needsAccess -> R.string.authorization_su_help
+                            status.state == AuthorizationState.NO_DEVICE -> R.string.authorization_usb_connect_help
+                            status.state == AuthorizationState.ERROR -> R.string.authorization_error_help
+                            status.state == AuthorizationState.REQUIRED -> R.string.authorization_usb_help
+                            else -> null
+                        }
+                        if (help != null) {
+                            Text(stringResource(help, status.grantedCount, status.deviceCount ?: 0))
+                        }
+                        if (!useRootAccess && status.state == AuthorizationState.REQUIRED) {
+                            Button(onClick = status.requestUsbPermission) { Text(stringResource(R.string.authorization_request_usb)) }
+                        }
+                    }
+                }
                 Text(stringResource(R.string.connection_mode_label), style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilterChip(
@@ -49,46 +82,17 @@ internal fun ConnectionAuthorizationDialog(
                     stringResource(if (useRootAccess) R.string.connection_mode_root_desc else R.string.connection_mode_usb_desc),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                HorizontalDivider()
-                Text(stringResource(R.string.settings_root_status), style = MaterialTheme.typography.titleSmall)
-                Text(rootSolution.summary.ifBlank { stringResource(R.string.authorization_checking) },
-                    style = MaterialTheme.typography.bodyMedium)
                 if (useRootAccess) {
-                    Text(stringResource(R.string.connection_root_warning_filter),
+                    HorizontalDivider()
+                    Text(stringResource(R.string.settings_root_status), style = MaterialTheme.typography.titleSmall)
+                    Text(rootSolution.summary.ifBlank { stringResource(R.string.authorization_checking) })
+                    Text(
+                        stringResource(R.string.connection_root_warning_filter),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                HorizontalDivider()
-                Text(
-                    if (status.deviceCount != null) stringResource(R.string.connection_usb_connected, status.deviceCount)
-                    else stringResource(if (status.state == AuthorizationState.CHECKING) R.string.authorization_checking else R.string.connection_usb_unknown),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(stringResource(R.string.connection_permission_label), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    authorizationLabel(useRootAccess, status.state),
-                    color = if (status.state == AuthorizationState.REQUIRED || status.state == AuthorizationState.ERROR)
-                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    stringResource(when {
-                        status.requestFailed -> R.string.authorization_request_failed
-                        useRootAccess -> R.string.authorization_su_help
-                        status.state == AuthorizationState.NO_DEVICE -> R.string.authorization_usb_connect_help
-                        status.state == AuthorizationState.ERROR -> R.string.authorization_error_help
-                        else -> R.string.authorization_usb_help
-                    }, status.grantedCount, status.deviceCount ?: 0),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    stringResource(R.string.connection_access_note),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (!useRootAccess && status.state == AuthorizationState.REQUIRED) {
-                    Button(onClick = status.requestUsbPermission) { Text(stringResource(R.string.authorization_request_usb)) }
-                }
+                TextButton(onClick = onDiagnostics) { Text(stringResource(R.string.settings_header_diag)) }
             }
         },
         confirmButton = {

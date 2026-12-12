@@ -81,7 +81,7 @@
     <string name="settings_lang_zh">简体中文</string>
     <string name="settings_lang_en">English</string>
     <string name="settings_header_diag">系统环境与诊断</string>
-    <string name="settings_root_status">Root 提权环境</string>
+    <string name="settings_root_status">Root 环境</string>
     <string name="settings_root_ok">正常授权 (KernelSU / Magisk / APatch)</string>
     <string name="settings_root_fail">未获取 Root 权限</string>
     <string name="settings_align_status">现代系统架构支持</string>
@@ -575,9 +575,9 @@
     <string name="authorization_check_failed">检测失败</string>
     <string name="authorization_recheck">重新检测</string>
     <string name="authorization_request_usb">授权 USB</string>
-    <string name="authorization_su_help">检测本应用能否以 root 身份执行命令。若未授权，请在 Root 管理器中允许本应用获取 su 权限，再重新检测。</string>
+    <string name="authorization_su_help">请在 Root 管理器中允许本应用使用 su，再重新检测。</string>
     <string name="authorization_usb_connect_help">请连接 USB 存储设备，以检测其 USB Host 授权。</string>
-    <string name="authorization_usb_help">已授权存储设备：%1$d / %2$d。每个设备均需 USB Host 授权，重新插入后可能需要再次授权。</string>
+    <string name="authorization_usb_help">已获授权的 USB 设备 %1$d / %2$d</string>
     <string name="authorization_error_help">无法读取 USB 授权状态，请重新检测。</string>
     <string name="authorization_request_failed">无法发起 USB 授权，请重新连接设备后重试。</string>
     <string name="smart_usb_unavailable">USB 连接不可用，请重新插入并授权后重试。</string>
@@ -614,10 +614,9 @@
     <string name="connection_indicator_description">连接与授权：%1$s · %2$s</string>
     <string name="connection_usb_connected">已连接 %1$d 个 USB 存储设备</string>
     <string name="connection_usb_unknown">无法检测 USB 连接</string>
-    <string name="connection_access_note">磁盘是否可用、分区是否已解锁，请查看驱动器列表。</string>
+    <string name="connection_volume_count">已解锁 %1$d / %2$d 个 BitLocker 卷</string>
     <string name="connection_mode_root_desc">使用 su 权限访问磁盘。</string>
     <string name="connection_mode_usb_desc">使用 USB Host 授权访问磁盘，无需 Root。</string>
-    <string name="connection_permission_label">授权状态</string>
     <string name="connection_root_warning_filter">自动隐藏已确认 BitLocker 卷的系统修复提示，其他通知保持正常。</string>
     <string name="adb_access_title">ADB 命令访问</string>
     <string name="adb_access_disabled_desc">选择设备并管理电脑可执行的操作</string>

@@ -974,26 +974,31 @@ fun MainAppScreen(
                 val savedCredentialGuids = remember(rememberedCredentials) {
                     rememberedCredentials.mapNotNull { it.id.takeIf { id -> id.isNotBlank() }?.lowercase() }.toSet()
                 }
-                VolumesTabContent(
-                    unlockedVolumes = unlockedVolumes,
-                    detectedVolumes = detectedVolumes,
-                    unencryptedVolumes = unencryptedVolumes,
-                    isRefreshing = isRefreshing,
-                    ejectingPaths = ejectingPaths,
-                    isVirtualMountSupported = useRootAccess && (rootSolution.isDeviceRooted || RootAccess.cachedHasSu == true),
-                    canBiometric = vaultProtected,
-                    savedCredentialGuids = savedCredentialGuids,
-                    onMountReadOnlyChange = onMountReadOnlyChange,
-                    onRefreshAndScan = onRefreshAndScan,
-                    onOpenVolume = onOpenVolume,
-                    onOpenUnencrypted = onOpenUnencrypted,
-                    onCloseVolume = onCloseVolume,
-                    onUnlockDetected = onUnlockDetected,
-                    onBiometricUnlockDetected = onBiometricUnlockDetected,
-                    onEjectGroup = onEjectVolumes,
-                    onCloseGroup = onCloseVolumes,
-                    onSmartCloseVolumes = onSmartCloseVolumes
-                )
+                Column(Modifier.fillMaxSize()) {
+                    if (authorization.state == AuthorizationState.REQUIRED || authorization.state == AuthorizationState.ERROR) {
+                        AccessNotice(useRootAccess, authorization, openConnectionAuthorization)
+                    }
+                    VolumesTabContent(
+                        unlockedVolumes = unlockedVolumes,
+                        detectedVolumes = detectedVolumes,
+                        unencryptedVolumes = unencryptedVolumes,
+                        isRefreshing = isRefreshing,
+                        ejectingPaths = ejectingPaths,
+                        isVirtualMountSupported = useRootAccess && (rootSolution.isDeviceRooted || RootAccess.cachedHasSu == true),
+                        canBiometric = vaultProtected,
+                        savedCredentialGuids = savedCredentialGuids,
+                        onMountReadOnlyChange = onMountReadOnlyChange,
+                        onRefreshAndScan = onRefreshAndScan,
+                        onOpenVolume = onOpenVolume,
+                        onOpenUnencrypted = onOpenUnencrypted,
+                        onCloseVolume = onCloseVolume,
+                        onUnlockDetected = onUnlockDetected,
+                        onBiometricUnlockDetected = onBiometricUnlockDetected,
+                        onEjectGroup = onEjectVolumes,
+                        onCloseGroup = onCloseVolumes,
+                        onSmartCloseVolumes = onSmartCloseVolumes
+                    )
+                }
             } else {
                 SettingsTabContent(
                     rememberedCredentials = rememberedCredentials,
@@ -1012,6 +1017,12 @@ fun MainAppScreen(
             ConnectionAuthorizationDialog(
                 useRootAccess = useRootAccess,
                 status = authorization,
+                unlockedCount = unlockedVolumes.size,
+                volumeCount = unlockedVolumes.size + detectedVolumes.size,
+                onDiagnostics = {
+                    showConnectionAuthorizationDialog = false
+                    onOpenSystemDiagnostics()
+                },
                 rootSolution = rootSolution,
                 onRecheck = {
                     authorization.recheck()

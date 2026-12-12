@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
@@ -159,6 +161,36 @@ internal fun AuthorizationIndicator(useRootAccess: Boolean, status: Authorizatio
             Column {
                 Text(mode, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                 Text(label, color = color, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AccessNotice(useRootAccess: Boolean, status: AuthorizationStatus, onManage: () -> Unit) {
+    val requestUsb = !useRootAccess && status.state == AuthorizationState.REQUIRED && !status.requestFailed
+    val message = when {
+        status.requestFailed -> R.string.authorization_request_failed
+        useRootAccess -> R.string.authorization_su_help
+        requestUsb -> R.string.authorization_usb_help
+        else -> R.string.authorization_error_help
+    }
+    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                stringResource(message, status.grantedCount, status.deviceCount ?: 0),
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            TextButton(onClick = if (requestUsb) status.requestUsbPermission else onManage) {
+                Text(
+                    stringResource(if (requestUsb) R.string.authorization_request_usb else R.string.authorization_recheck),
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
             }
         }
     }
