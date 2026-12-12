@@ -90,7 +90,7 @@ def make_parser() -> argparse.ArgumentParser:
     crypto = bench_commands.add_parser("crypto", help="benchmark BitLocker key stretching")
     crypto.add_argument("--rounds", type=_crypto_rounds, help="stretching rounds (1-1048576, default 1048576)")
     crypto.set_defaults(command="bench.crypto")
-    run = bench_commands.add_parser("run")
+    run = bench_commands.add_parser("run", allow_abbrev=False)
     run.add_argument("target", type=_target)
     run.add_argument("--write", action="store_true", help="include write benchmarks")
     run.add_argument("--profile", choices=PROFILE_ROUNDS,

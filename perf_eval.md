@@ -20,17 +20,17 @@ v1.3.0 的短时测试使用 1 轮预热、10 轮正式采样、固定位置读�
 在「设置 → 高级选项 → ADB 命令访问」中授权目标设备，解锁测试卷。从仓库根目录使用 Python 3 和 ADB，替换下方的卷 ID 和任务 ID。确认 `status` 中的 `benchmark_version` 为 2。一次运行一个任务，完成后导出结果。
 
 ```bash
-python tools/bitlockerdroid.py status
-python tools/bitlockerdroid.py volume list
-python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --profile quick
-python tools/bitlockerdroid.py bench status
-python tools/bitlockerdroid.py bench export '<JOB_ID>' --output quick.json
+python tools/bld_cli.py status
+python tools/bld_cli.py volume list
+python tools/bld_cli.py bench run '<VOLUME_ID>' --profile quick
+python tools/bld_cli.py bench status
+python tools/bld_cli.py bench export '<JOB_ID>' --output quick.json
 ```
 
 默认只读。写入前确认测试卷有充足可用空间，并授权「运行写入基准测试」。以下命令会在所选卷内创建临时文件。
 
 ```bash
-python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --profile standard --write
+python tools/bld_cli.py bench run '<VOLUME_ID>' --profile standard --write
 ```
 
 取消后等待任务结束再关闭卷。切换模式会撤销旧授权，请按需重新授权并核对测试卷。常规测试无需弹出设备。更多操作见 [ADB 接口指南](ADB_DEBUG_INTERFACE.md)。
@@ -48,18 +48,26 @@ python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --profile standard --writ
 - 估算设备写入负担时计入预热与初始化。例如一轮完整的双模式六卷 `standard` 测试仅顺序写入就有 `12 × 13 × 64 MiB = 9.75 GiB`，还需另计随机写入、预分配与文件系统开销。
 - 自定义 `--warmup`、`--samples` 或 `--seed` 时记录实际参数。只读、读写、不同预设或不同轮数的结果分组保存。完成校准前，将预设视为候选工作负载。
 
-### 专项与兼容工具
+### 多卷和双模式实验
 
-[tools/perf_eval.py](tools/perf_eval.py) 仍通过兼容接口自行调度采样，默认预热 1 轮，保留 10 轮正式样本。其报告与上述预设分开管理。使用 Python 3.8 或更新版本。
+使用 Python 3.8+、ADB 和支持 Benchmark v2 及 `config.get` 的应用构建。电脑端两个入口共用 [ADB 客户端](tools/bld/client.py)。[`bld_cli.py`](tools/bld_cli.py) 适合手动发起或查看任务，[`bld_bench.py`](tools/bld_bench.py) 负责按实验条件提交、等待、校验并保存报告。GitHub v1.3.0 正式包不支持新版评估流程。
 
 ```bash
-python tools/perf_eval.py --serial '<ADB_SERIAL>' --volume-label NC --read-only
-python tools/perf_eval.py --crypto-only
+python tools/bld_bench.py inspect
+python tools/bld_bench.py run --volume-label NC --profile quick
+python tools/bld_bench.py run --mode both --all-volumes --profile standard
+python tools/bld_bench.py run --volume-label NC --compare-crypto
+python tools/bld_bench.py run --crypto-only
+python tools/bld_bench.py report '<RUN_DIR>/results.json'
 ```
 
-省略 `--read-only` 的卷测试会写入临时文件。`--mode both` 通过卷 GUID 核对两种模式，切换后需要重新授权。调整模式或硬件加速需要授予设置权限。报告默认保存在本地 `docs/validation/perf/`。
-
-- **冷缓存专项**可用该脚本的 `--drop-page-cache`，需要设备授予 `su`。它在读取测试前同步并清理系统干净页缓存，影响整个系统，不清除应用缓存或存储控制器缓存。
+- **默认只读**。两种模式均需明确传入 `--write` 并在平板授权才会写入。旧命令 `python tools/perf_eval.py --volume-label NC` 转发到 `bld_bench.py run`，也改为默认只读。默认使用 Quick 的 1+3 轮，原脚本的 1+10 轮需显式传入 `--warmup 1 --samples 10`，工作负载仍采用新版引擎。
+- 用 `--serial` 选择 ADB 设备。多卷环境须选择唯一卷标、当前模式的 `--device-path`，或用 `--all-volumes` 测试已授权设备上当前所有已解锁卷。切换模式前先结束其他存储操作。
+- `--mode both` 先测当前模式，再切到另一模式。切换会关闭卷并撤销授权。请在平板重新授权同一设备、勾选「修改应用设置或切换访问模式」及测试所需权限，并解锁原测试卷。默认等待 90 秒，可用 `--authorization-timeout` 调整。工具核对 GUID 后再运行，结束时尝试恢复初始模式。恢复模式也会撤销授权，脚本不会自动弹盘。
+- `--compare-crypto` 在硬件加速开、关两种条件下分别执行卷测试。`--crypto-only` 仅对照 SHA-256 密钥拉伸，每个样本为 1,048,576 次迭代。两者需要配置权限，测试结束后尝试恢复原开关。
+- 单组存储任务的 `--timeout` 默认为 900 秒。超时或 Ctrl+C 时，工具尝试取消已知任务并等待清理。若无法确认启动或停止，请先用 `python tools/bld_cli.py bench status` 核实，再恢复设置或重试。不要立即重复发起写入任务。
+- 默认每次实验在 `docs/validation/perf/` 下新建目录，可用 `--output-dir` 指定父目录。每组完成后更新 `results.json`、`rounds.csv` 和 `report.md`。报告格式版本 3 的 JSON 包含完整应用响应和设备标识，仅供本地保存。离线 `report` 从该文件重新生成一份报告，无需连接 ADB。仅 `completed` 表示整次实验结束。
+- **冷缓存专项**使用 `--drop-page-cache`，需要设备授予 `su`。每个只读任务启动前同步并清理一次系统干净页缓存，影响整个系统，不清除应用或存储控制器缓存。此选项限定 0 轮预热、1 轮正式测试。顺序读和随机读之间不再重复清缓存。
 - **首次访问专项**记录重建了哪些状态，如重启进程、重新解锁卷，单独计时首次访问。
 - **持续负载专项**固定持续时间和访问区域，逐秒记录吞吐与温度。短时预设不能代替这一测试。
 

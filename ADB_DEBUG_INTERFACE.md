@@ -52,28 +52,28 @@ bld bench export '<JOB_ID>' > /data/local/tmp/benchmark.json
 
 ### 电脑端 Python 客户端
 
-[`tools/bitlockerdroid.py`](tools/bitlockerdroid.py) 可以选择 ADB 设备，直接将导出结果保存到电脑。
+[`tools/bld_cli.py`](tools/bld_cli.py) 可以选择 ADB 设备，直接将导出结果保存到电脑。旧入口 `tools/bitlockerdroid.py` 仍可使用。多卷和双模式实验见[性能评估规范](perf_eval.md)。
 
 ```bash
-python tools/bitlockerdroid.py status
-python tools/bitlockerdroid.py auth status
-python tools/bitlockerdroid.py doctor
-python tools/bitlockerdroid.py config get
-python tools/bitlockerdroid.py bench crypto
-python tools/bitlockerdroid.py log export --output diagnostic.txt
-python tools/bitlockerdroid.py device list
-python tools/bitlockerdroid.py device info '<DEVICE_ID>'
-python tools/bitlockerdroid.py device scan
-python tools/bitlockerdroid.py volume list
-python tools/bitlockerdroid.py volume info '<VOLUME_ID>'
-python tools/bitlockerdroid.py volume unlock '<VOLUME_ID>'
-python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --samples 3
-python tools/bitlockerdroid.py bench run '<VOLUME_ID>' --profile standard --warmup 3 --samples 10 --seed 42
-python tools/bitlockerdroid.py bench status
-python tools/bitlockerdroid.py bench cancel '<JOB_ID>'
-python tools/bitlockerdroid.py bench export '<JOB_ID>' --output benchmark.json
-python tools/bitlockerdroid.py volume close '<VOLUME_ID>'
-python tools/bitlockerdroid.py device eject '<DEVICE_ID>'
+python tools/bld_cli.py status
+python tools/bld_cli.py auth status
+python tools/bld_cli.py doctor
+python tools/bld_cli.py config get
+python tools/bld_cli.py bench crypto
+python tools/bld_cli.py log export --output diagnostic.txt
+python tools/bld_cli.py device list
+python tools/bld_cli.py device info '<DEVICE_ID>'
+python tools/bld_cli.py device scan
+python tools/bld_cli.py volume list
+python tools/bld_cli.py volume info '<VOLUME_ID>'
+python tools/bld_cli.py volume unlock '<VOLUME_ID>'
+python tools/bld_cli.py bench run '<VOLUME_ID>' --samples 3
+python tools/bld_cli.py bench run '<VOLUME_ID>' --profile standard --warmup 3 --samples 10 --seed 42
+python tools/bld_cli.py bench status
+python tools/bld_cli.py bench cancel '<JOB_ID>'
+python tools/bld_cli.py bench export '<JOB_ID>' --output benchmark.json
+python tools/bld_cli.py volume close '<VOLUME_ID>'
+python tools/bld_cli.py device eject '<DEVICE_ID>'
 ```
 
 ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平板上打开应用确认。测速默认只读并保留页缓存，写入测速需要在平板授权后加 `--write`。测速启动超时后可用 `bench status` 查询当前会话最近的任务。取消测速后，用 `bench status '<JOB_ID>'` 等待任务结束，再关闭卷或弹出设备。整盘弹出应以 `safe_to_remove: true` 为准。
@@ -342,7 +342,7 @@ adb logcat -v time -s BitLockerNative BitLockerLog BitLockerDroid UnlockManager 
 在授权面板单独勾选「导出整个应用的诊断和崩溃日志」，然后运行
 
 ```bash
-python tools/bitlockerdroid.py log export --output diagnostic.txt
+python tools/bld_cli.py log export --output diagnostic.txt
 ```
 
 导出范围包括整个应用的滚动日志和最近崩溃记录，可能涉及其他设备。报告沿用应用内的脱敏规则，分享前请检查自由文本。命令按同一快照分段传输，全部成功后才替换目标文件。每次新导出会替换上一次尚未传完的快照。
@@ -390,5 +390,5 @@ adb shell "rm -f /data/local/tmp/src.bin /data/local/tmp/dst.bin"
 勾选「修改应用设置或切换访问模式」后运行下列命令。脚本会在测试结束后恢复原来的加速设置。
 
 ```bash
-python tools/perf_eval.py --crypto-only
+python tools/bld_bench.py run --crypto-only
 ```

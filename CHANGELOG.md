@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
+- 电脑端工具更名为 `bld_cli.py` 和 `bld_bench.py`，保留旧入口。性能评估接入新版测速，默认只读，写入需显式指定 `--write`。
 - 基准测速提供快速和标准预设，按总工作量和耗时汇总成绩，写入后自动回读校验。
 - ADB 测速支持设置预热轮数和随机种子，导出逐轮计时、同步耗时和随机访问延迟分布。
 
@@ -27,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- Renamed the host tools to `bld_cli.py` and `bld_bench.py`. Both legacy entry points remain available. Benchmark v2 evaluations require `--write` to enable writes.
 - Quick and Standard benchmarks now report total work over measured time and verify writes by reading them back.
 - ADB benchmarks accept warmup counts and random seeds, and export per-round timings, sync time and random I/O latency percentiles.
 
