@@ -74,6 +74,46 @@ class EvaluationTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bld_bench.parse_args(["run", *invalid])
 
+    def test_plan_does_not_modify_device_or_require_write_grant(self):
+        args = bld_bench.parse_args(["plan", "--write", "--mode", "both", "--batches", "3"])
+        with patch.object(ev, "AdbClient", return_value=self.client):
+            plan = ev.preview_plan(args)
+        self.assertEqual(["status", "volume.list"], self.client.commands)
+        self.assertEqual(["WRITE_BENCHMARK"], plan["missing_permissions"])
+        self.assertEqual(6, plan["groups"])
+        self.assertEqual(6 * (16 * 2**20 + 4 * (16 * 2**20 + 50 * 4096)), plan["write_bytes"])
+        self.assertEqual(3, plan["reauthorizations"])
+        self.assertTrue(plan["restore_mode"])
+
+    def test_offline_plan_and_invalid_counts(self):
+        args = bld_bench.parse_args(["plan", "--all-volumes", "--volume-count", "6", "--start-mode",
+                                     "non-root", "--mode", "both", "--batches", "2", "--drop-page-cache"])
+        with patch.object(ev, "AdbClient") as adb:
+            plan = ev.preview_plan(args)
+            adb.assert_not_called()
+        self.assertEqual(24, plan["cache_drops"])
+        self.assertEqual(0, plan["write_bytes"])
+        self.assertFalse(plan["restore_mode"])
+        for bad in (["--batches", "0"], ["--batches", "31"], ["--volume-count", "1"],
+                    ["--start-mode", "root", "--all-volumes"]):
+            with self.assertRaises(SystemExit):
+                bld_bench.parse_args(["plan", *bad])
+
+    def test_batches_alternate_without_unnecessary_mode_switches(self):
+        report = self.evaluate("--mode", "both", "--batches", "2", "--compare-crypto")
+        self.assertEqual(["non-root", "root"], self.client.switches)
+        self.assertEqual([(1, "root"), (1, "non-root"), (2, "non-root"), (2, "root")],
+                         [(g["batch"], g["mode"]) for g in report["groups"][::2]])
+        self.assertEqual([True, False, True, False, False, True, False, True],
+                         [g["crypto"]["aes_enabled"] for g in report["groups"]])
+        self.assertTrue(self.client.aes and self.client.sha)
+
+    def test_crypto_batches(self):
+        report = self.evaluate("--crypto-only", "--batches", "2")
+        self.assertEqual([(1, True), (1, False), (2, False), (2, True)],
+                         [(g["batch"], g["hardware"]) for g in report["crypto_microbenchmark"]])
+        self.assertEqual(0, report["metadata"]["plan"]["read_bytes"])
+
     def test_cache_drop_is_an_explicit_separate_job(self):
         args = bld_bench.parse_args(["run", "--drop-page-cache"])
         self.assertEqual((0, 1, False), (args.warmup, args.samples, args.write))

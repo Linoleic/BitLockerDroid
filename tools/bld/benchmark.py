@@ -17,6 +17,15 @@ _ACTIVE = ("queued", "running", "cancelling")
 _TERMINAL = ("succeeded", "failed", "cancelled")
 
 
+def storage_bytes(profile, rounds, write):
+    """Logical payload per job, excluding verification reads and filesystem overhead."""
+    read_mb, write_mb, reads, writes, region_mb = _WORKLOADS[profile]
+    return {
+        "read_bytes": rounds * (read_mb * _MIB + reads * 4096),
+        "write_bytes": region_mb * _MIB + rounds * (write_mb * _MIB + writes * 4096) if write else 0,
+    }
+
+
 def _require(condition, field):
     if not condition:
         raise CliError(f"Inconsistent Benchmark v2 export: {field}")

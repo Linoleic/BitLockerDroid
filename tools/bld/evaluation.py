@@ -6,8 +6,8 @@ import shlex
 import sys
 import time
 
-from .benchmark import BenchmarkUncertain, run_benchmark
-from .client import CliError, PROFILE_ROUNDS
+from .benchmark import BenchmarkUncertain, run_benchmark, storage_bytes
+from .client import AdbClient, CliError, PROFILE_ROUNDS
 from .report import save_reports
 
 STRETCH_ROUNDS = 1_048_576
@@ -196,44 +196,99 @@ def storage_group(client, args, mode, volume, config):
             "started": started, "finished": now()}
 
 
-def evaluate(client, args, directory):
-    status = client.command("status")
-    original = status["mode"]
+def schedule(args, original, volume_count):
+    """Use the same ordered steps for preview and execution, including mode transitions."""
     modes = [original] if args.mode == "auto" else [args.mode]
     if args.mode == "both":
         modes = [original, "non-root" if original == "root" else "root"]
-    switching = any(m != original for m in modes)
+    targets = [True, False] if args.compare_crypto or args.crypto_only else [None]
+    current = original
+    steps = []
+    changes = 0
+    for batch in range(1, args.batches + 1):
+        direction = 1 if batch % 2 else -1
+        for mode in modes[::direction]:
+            changes += mode != current
+            current = mode
+            steps.append(dict(batch=batch, mode=mode, targets=targets[::direction]))
     required = {"WRITE_BENCHMARK"} if args.write else set()
-    if args.crypto_only or args.compare_crypto or switching:
+    if args.crypto_only or args.compare_crypto or changes:
         required.add("CONFIGURE_APP")
-    check_access(status, required)
+    default_warmup, default_samples = PROFILE_ROUNDS[args.profile]
+    warmup = args.warmup if args.warmup is not None else default_warmup
+    samples = args.samples if args.samples is not None else default_samples
+    groups = len(steps) * len(targets) * (1 if args.crypto_only else volume_count)
+    payload = storage_bytes(args.profile, warmup + samples, args.write)
+    return dict(modes=modes, steps=steps, volume_count=volume_count, groups=groups,
+                warmup=warmup, samples=samples, required=sorted(required),
+                reauthorizations=changes, restore_mode=current != original,
+                cache_drops=groups if args.drop_page_cache else 0,
+                **{k: v * groups if not args.crypto_only else 0 for k, v in payload.items()})
+
+
+def prepare(client, args, *, preview=False):
+    status = client.command("status")
+    original = status["mode"]
+    required = set(schedule(args, original, 1)["required"])
+    check_access(status, set() if preview else required)
     volumes = [] if args.crypto_only else select_volumes(client.command("volume.list")["volumes"], args)
-    if args.device_path and switching:
-        raise CliError("Use --volume-label instead of a device path when switching modes")
-    expected = guid_map(volumes) if switching else None
-    settings = {k: getattr(args, k) for k in ("mode", "profile", "seed", "samples", "warmup", "write",
+    plan = schedule(args, original, len(volumes))
+    if plan["reauthorizations"]:
+        if args.device_path:
+            raise CliError("Use --volume-label instead of a device path when switching modes")
+        guid_map(volumes)
+    return status, volumes, plan
+
+
+def preview_plan(args):
+    if args.start_mode:
+        plan = schedule(args, args.start_mode, 0 if args.crypto_only else args.volume_count or 1)
+        plan["offline"] = True
+    else:
+        status, volumes, plan = prepare(AdbClient(args.serial), args, preview=True)
+        plan["labels"] = [v["label"] for v in volumes]
+        plan["missing_permissions"] = sorted(set(plan["required"]).difference(status["capabilities"]))
+        plan["offline"] = False
+    plan["seed"] = args.seed
+    plan["write"] = args.write
+    plan["profile"] = args.profile
+    plan["workload"] = "key_stretch" if args.crypto_only else "storage"
+    plan["write_gib"] = round(plan["write_bytes"] / 2**30, 6)
+    plan["read_gib"] = round(plan["read_bytes"] / 2**30, 6)
+    return plan
+
+
+def evaluate(client, args, directory):
+    status, volumes, plan = prepare(client, args)
+    original = current = status["mode"]
+    required = set(plan["required"])
+    expected = guid_map(volumes) if plan["reauthorizations"] else None
+    settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "seed", "samples", "warmup", "write",
                                                "crypto_only", "compare_crypto", "drop_page_cache")}
     report = {"schema_version": 3, "state": "running", "groups": [], "crypto_microbenchmark": [],
-              "metadata": {"time": now(), "app": status, "environment": environment(client), "settings": settings}}
+              "metadata": {"time": now(), "app": status, "environment": environment(client), "settings": settings, "plan": plan}}
     save_reports(directory, report)
     attempted = False
     try:
-        if args.crypto_only:
-            for hardware in (True, False):
-                report["crypto_microbenchmark"].append(crypto_group(client, args, hardware))
-                save_reports(directory, report)
-        else:
-            for mode in modes:
-                if mode != original:
-                    attempted = True
-                    switch(client, mode)
-                    volumes = reacquire(client, mode, expected, args, required)
-                for target in ([True, False] if args.compare_crypto else [None]):
-                    with acceleration(client, target) as config:
-                        for volume in volumes:
-                            print(f"Testing {mode} / {volume['label']} / {args.profile}", flush=True)
-                            report["groups"].append(storage_group(client, args, mode, volume, config))
-                            save_reports(directory, report)
+        for step in plan["steps"]:
+            batch, mode = step["batch"], step["mode"]
+            if mode != current:
+                attempted = True
+                switch(client, mode)
+                current = mode
+                volumes = reacquire(client, mode, expected, args, required)
+            for target in step["targets"]:
+                if args.crypto_only:
+                    group = crypto_group(client, args, target)
+                    report["crypto_microbenchmark"].append(dict(group, batch=batch))
+                    save_reports(directory, report)
+                    continue
+                with acceleration(client, target) as config:
+                    for volume in volumes:
+                        print(f"Batch {batch}/{args.batches}: {mode} / {volume['label']} / {args.profile}", flush=True)
+                        group = storage_group(client, args, mode, volume, config)
+                        report["groups"].append(dict(group, batch=batch))
+                        save_reports(directory, report)
         report["state"] = "completed"
     except BenchmarkUncertain:
         if attempted:

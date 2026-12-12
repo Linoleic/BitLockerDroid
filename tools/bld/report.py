@@ -45,7 +45,7 @@ def _storage(lines, number, group):
     switches = {True: "开", False: "关", None: "未知"}
     verification = {"passed": "通过", "not_applicable": "只读"}.get(result["verification"], "未通过")
     lines.extend([
-        f"## 第 {number} 组 · {mode} · {_label(group['volume'])}", "",
+        f"## 第 {number} 组 · 批次 {group.get('batch', 1)} · {mode} · {_label(group['volume'])}", "",
         f"{result['profile']}，种子 {result['seed']}，预热 {result['warmup_rounds']} 轮，"
         f"正式 {result['samples']} 轮。AES 加速{switches[config.get('aes_enabled')]}，"
         f"SHA-256 加速{switches[config.get('sha2_enabled')]}。写入校验（{verification}）。", "",
@@ -104,12 +104,12 @@ def _markdown(report):
         _storage(lines, number, group)
     if report["crypto_microbenchmark"]:
         lines.extend(["## BitLocker 密钥拉伸", "",
-                      "| SHA-256 | 迭代次数 | 预热各轮 (ms) | 正式轮数 | 中位数 (ms) | 平均 (ms) | 最小–最大 (ms) |",
-                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
+                      "| 批次 | SHA-256 | 迭代次数 | 预热各轮 (ms) | 正式轮数 | 中位数 (ms) | 平均 (ms) | 最小–最大 (ms) |",
+                      "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
         for row in report["crypto_microbenchmark"]:
             samples = [us / 1000 for us in row["samples_us"]]
             warm = _warmup(us / 1000 for us in row["warmup_us"])
-            lines.append(f"| {'硬件' if row['hardware'] else '软件'} | {row['rounds']} | {warm} | "
+            lines.append(f"| {row.get('batch', 1)} | {'硬件' if row['hardware'] else '软件'} | {row['rounds']} | {warm} | "
                          f"{len(samples)} | {median(samples):.3f} | {mean(samples):.3f} | "
                          f"{min(samples):.3f}–{max(samples):.3f} |")
         lines.append("")
@@ -117,7 +117,7 @@ def _markdown(report):
 
 
 def _write_csv(path, report):
-    columns = ["group", "mode", "label", "profile", "seed", "aes_enabled", "sha2_enabled",
+    columns = ["group", "batch", "mode", "label", "profile", "seed", "aes_enabled", "sha2_enabled",
                "round", "warmup", "stretch_rounds", "stretch_us"]
     for name in _TESTS:
         columns.extend(f"{name}_{field}" for field in ("bytes", "elapsed_ns", "sync_ns", "offset_bytes"))
@@ -132,7 +132,7 @@ def _write_csv(path, report):
         for number, group in enumerate(report["groups"], 1):
             result, config = group["result"], group["crypto"]
             for sample in result["rounds"]:
-                row = dict(group=number, mode=group["mode"], label=_label(group["volume"]),
+                row = dict(group=number, batch=group.get("batch", 1), mode=group["mode"], label=_label(group["volume"]),
                            profile=result["profile"], seed=result["seed"], round=sample["round"],
                            warmup=sample["warmup"], aes_enabled=config.get("aes_enabled"),
                            sha2_enabled=config.get("sha2_enabled"))
@@ -148,7 +148,7 @@ def _write_csv(path, report):
         for number, group in enumerate(report["crypto_microbenchmark"], 1 + len(report["groups"])):
             warm = group["warmup_us"]
             for index, us in enumerate(warm + group["samples_us"]):
-                writer.writerow(dict(group=number, profile="crypto", sha2_enabled=group["hardware"],
+                writer.writerow(dict(group=number, batch=group.get("batch", 1), profile="crypto", sha2_enabled=group["hardware"],
                                      round=index, warmup=index < len(warm), stretch_rounds=group["rounds"],
                                      stretch_us=us))
 

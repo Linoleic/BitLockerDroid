@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 新增
 
+- 性能评估支持预览读写量和分批交替测试。
 - APK 内置 `bld` 命令行客户端，可直接在 ADB Shell 中使用。支持切换访问模式、调整硬件加速和测试密钥拉伸。
 
 #### 变更
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
+- Preview benchmark I/O and alternate test order across batches.
 - Run the bundled `bld` client from ADB Shell. Both clients can switch access modes, configure hardware acceleration and benchmark key stretching.
 
 #### Changed

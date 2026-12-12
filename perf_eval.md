@@ -54,6 +54,7 @@ python tools/bld_cli.py bench run '<VOLUME_ID>' --profile standard --write
 
 ```bash
 python tools/bld_bench.py inspect
+python tools/bld_bench.py plan --mode both --all-volumes --profile standard --batches 3 --write --start-mode root --volume-count 6
 python tools/bld_bench.py run --volume-label NC --profile quick
 python tools/bld_bench.py run --mode both --all-volumes --profile standard
 python tools/bld_bench.py run --volume-label NC --compare-crypto
@@ -61,6 +62,9 @@ python tools/bld_bench.py run --crypto-only
 python tools/bld_bench.py report '<RUN_DIR>/results.json'
 ```
 
+- `plan` 只预览。在线时读取授权状态和已解锁卷，不会测速、改设置、清缓存或写盘。加 `--start-mode` 可离线估算，单卷按 1 个计算，`--all-volumes` 还需提供 `--volume-count`。离线预览不核实设备、卷或权限。步骤中的 `targets` 为硬件加速开关，`null` 表示保持原设置。运行时移除这两个离线参数，并将 `plan` 改为 `run`。
+- 上例共 36 组，预计逻辑写入约 34.20 GiB，含预热、随机写和各组初始化。读取量不含写后校验，均不计文件系统开销或设备内部写放大。`reauthorizations` 仅统计实验中途重新授权次数，结束恢复模式另见 `restore_mode`。
+- `--batches` 默认 1，可选 1–30。偶数批反转双模式和硬件加速对照顺序，保持卷序。相邻批次模式相同时沿用现有连接。每组单独预热，连续批次不自动冷却、重启或切换 APK，不能据此认定各批相互独立。
 - **默认只读**。两种模式均需明确传入 `--write` 并在平板授权才会写入。旧命令 `python tools/perf_eval.py --volume-label NC` 转发到 `bld_bench.py run`，也改为默认只读。默认使用 Quick 的 1+3 轮，原脚本的 1+10 轮需显式传入 `--warmup 1 --samples 10`，工作负载仍采用新版引擎。
 - 用 `--serial` 选择 ADB 设备。多卷环境须选择唯一卷标、当前模式的 `--device-path`，或用 `--all-volumes` 测试已授权设备上当前所有已解锁卷。切换模式前先结束其他存储操作。
 - `--mode both` 先测当前模式，再切到另一模式。切换会关闭卷并撤销授权。请在平板重新授权同一设备、勾选「修改应用设置或切换访问模式」及测试所需权限，并解锁原测试卷。默认等待 90 秒，可用 `--authorization-timeout` 调整。工具核对 GUID 后再运行，结束时尝试恢复初始模式。恢复模式也会撤销授权，脚本不会自动弹盘。

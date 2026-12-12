@@ -10,12 +10,12 @@ import sys
 if __package__:
     from .bld.benchmark import validate_report
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
-    from .bld.evaluation import environment, evaluate
+    from .bld.evaluation import environment, evaluate, preview_plan
     from .bld.report import save_reports
 else:
     from bld.benchmark import validate_report
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
-    from bld.evaluation import environment, evaluate
+    from bld.evaluation import environment, evaluate, preview_plan
     from bld.report import save_reports
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "validation" / "perf"
@@ -30,7 +30,8 @@ def parse_args(argv):
     report.add_argument("input", type=Path)
     report.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
 
-    run = commands.add_parser("run", help="run experiments (read-only by default)", allow_abbrev=False)
+    run = argparse.ArgumentParser(add_help=False)
+    run.add_argument("--batches", type=int, default=1, help="repeat conditions in alternating order (1..30)")
     run.add_argument("--serial")
     run.add_argument("--mode", choices=("auto", "root", "non-root", "both"), default="auto",
                      help="both starts in the current mode; switching requires reauthorization")
@@ -59,10 +60,27 @@ def parse_args(argv):
     volume.add_argument("--device-path", help="exact path or ID in the current mode")
     volume.add_argument("--volume-label", help="exact label of one unlocked volume")
     volume.add_argument("--all-volumes", action="store_true", help="select all currently unlocked test volumes")
+    plan = commands.add_parser("plan", parents=[run], allow_abbrev=False,
+                               help="preview workload and permissions without running jobs")
+    plan.add_argument("--start-mode", choices=("root", "non-root"),
+                      help="offline preview assuming this initial mode, without ADB")
+    plan.add_argument("--volume-count", type=int, help="offline count for --all-volumes")
+    run = commands.add_parser("run", parents=[run], help="run experiments (read-only by default)", allow_abbrev=False)
     run.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT, help="parent of the new report directory")
     args = parser.parse_args(argv)
-    if args.action != "run":
+    if args.action not in ("run", "plan"):
         return args
+    if not 1 <= args.batches <= 30:
+        parser.error("--batches must be 1..30")
+    if args.action == "plan":
+        if args.start_mode and args.serial:
+            parser.error("offline preview cannot select an ADB device")
+        if args.volume_count is not None and not (args.start_mode and args.all_volumes and args.volume_count > 0):
+            parser.error("--volume-count needs --start-mode, --all-volumes and a positive count")
+        if args.start_mode and args.all_volumes and args.volume_count is None:
+            parser.error("offline --all-volumes needs --volume-count")
+        if args.start_mode and args.device_path and args.mode not in ("auto", args.start_mode):
+            parser.error("device paths cannot be used across modes")
     if args.timeout < 1 or args.authorization_timeout < 1:
         parser.error("timeouts must be positive")
     if args.device_path is not None and (not args.device_path.strip() or args.mode == "both"):
@@ -86,6 +104,9 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
     try:
+        if args.action == "plan":
+            print(json.dumps(preview_plan(args), ensure_ascii=False, indent=2))
+            return 0
         if args.action == "inspect":
             client = AdbClient(args.serial)
             status = client.command("status")
