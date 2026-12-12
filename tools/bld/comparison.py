@@ -13,7 +13,7 @@ def _require(condition, reason):
         raise CliError(f"无法比较：{reason}")
 
 
-def _index(data):
+def index_experiment(data):
     meta = data["metadata"]
     app, settings = meta["app"], meta["settings"]
     _require(data["schema_version"] == 3 and data["state"] == "completed", "需要两份已完成的格式 3 报告")
@@ -93,6 +93,19 @@ def _layout(group):
     return sizes, offsets
 
 
+def check_storage_groups(groups):
+    """Require the same volume layout and read schedule, flag unavailable metadata."""
+    layout = _layout(groups[0])
+    _require(all(_layout(group) == layout for group in groups[1:]), "卷布局、块大小或读窗口不一致")
+    missing = set()
+    for field in ("filesystem", "cipher", "sector_size_bytes"):
+        values = {g.get("volume_info", {}).get(field) for g in groups}
+        if None in values:
+            missing.add(field)
+        _require(len(values - {None}) <= 1, f"卷信息 {field} 不一致")
+    return missing
+
+
 def _source(data):
     meta = data["metadata"]
     version, when = meta["app"].get("version", ""), meta.get("time", "")
@@ -102,9 +115,25 @@ def _source(data):
     return f"{version}（{when}，指纹 {digest[:12] if digest else '未知'}）"
 
 
+def condition_notes(data, prefix=""):
+    lines = []
+    meta = data["metadata"]
+    first, last = (meta.get(k, {}).get("sha256") for k in ("apk", "apk_end"))
+    _require(not first or not last or first == last, "同一实验首尾 APK 指纹不一致")
+    if not apk_digest(meta):
+        lines.append(f"- {prefix}报告缺少已核验的 APK 指纹。")
+    steps = meta.get("conditions", [])
+    snapshots = [step.get(side, {}) for step in steps for side in ("before", "after")]
+    if not steps or any(s.get("thermal_status") != 0 for s in snapshots):
+        lines.append(f"- {prefix}报告的分批热状态未知或非零。")
+    power = {s.get("power_save") for s in snapshots} | {meta.get("environment", {}).get("power_save")}
+    _require(len(power.intersection({"0", "1"})) <= 1, "实验中途省电模式变化")
+    return lines
+
+
 def _compare(before, after):
-    signature, left = _index(before)
-    other, right = _index(after)
+    signature, left = index_experiment(before)
+    other, right = index_experiment(after)
     _require(signature == other, "构建类型、批次数或测试参数不一致")
     _require(left.keys() == right.keys(), "卷 GUID、访问模式或加速条件不一致")
     build, batches, profile, warmup, samples, crypto = signature[:6]
@@ -129,27 +158,11 @@ def _compare(before, after):
     if any(env.get("thermal_status") != 0 for env in envs):
         lines.append("- 起始热状态未知或非零，需排查热节流。")
     for name, data in (("前", before), ("后", after)):
-        meta = data["metadata"]
-        first, last = (meta.get(k, {}).get("sha256") for k in ("apk", "apk_end"))
-        _require(not first or not last or first == last, "同一实验首尾 APK 指纹不一致")
-        if not apk_digest(meta):
-            lines.append(f"- {name}一份报告缺少已核验的 APK 指纹。")
-        steps = meta.get("conditions", [])
-        snapshots = [step.get(side, {}) for step in steps for side in ("before", "after")]
-        if not steps or any(s.get("thermal_status") != 0 for s in snapshots):
-            lines.append(f"- {name}一份报告的分批热状态未知或非零。")
-        power = {s.get("power_save") for s in snapshots} | {meta.get("environment", {}).get("power_save")}
-        _require(len(power.intersection({"0", "1"})) <= 1, "实验中途省电模式变化")
+        lines.extend(condition_notes(data, name + "一份"))
     if not crypto:
-        fields = ("filesystem", "cipher", "sector_size_bytes")
         missing = set()
         for key in left:
-            groups = [*left[key].values(), *right[key].values()]
-            for field in fields:
-                values = {g.get("volume_info", {}).get(field) for g in groups}
-                if None in values:
-                    missing.add(field)
-                _require(len(values - {None}) <= 1, f"卷信息 {field} 不一致")
+            missing.update(check_storage_groups([*left[key].values(), *right[key].values()]))
         if missing:
             lines.append("- 部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。")
     if batches < 3:
@@ -166,9 +179,6 @@ def _compare(before, after):
             number = numbers.setdefault(guid, len(numbers) + 1)
             title = (f"{number} · {_label(baseline[1]['volume'])} · {'Root' if mode == 'root' else '免 Root'}"
                      f" · AES {'开' if aes else '关'} · SHA-256 {'开' if sha else '关'}")
-            layout = _layout(baseline[1])
-            _require(all(_layout(g) == layout for side in (baseline, candidate) for g in side.values()),
-                     "卷布局、块大小或读窗口不一致")
         a, b = ([_metrics(side[i]) for i in range(1, batches + 1)] for side in (baseline, candidate))
         for metric in a[0]:
             x, y = (median(row[metric] for row in side) for side in (a, b))

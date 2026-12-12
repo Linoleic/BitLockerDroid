@@ -14,6 +14,7 @@ if __package__:
     from .bld.evaluation import environment, evaluate, preview_plan
     from .bld.identity import installed_apk
     from .bld.report import save_reports
+    from .bld.stability import stability
 else:
     from bld.benchmark import validate_report
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
@@ -21,6 +22,7 @@ else:
     from bld.evaluation import environment, evaluate, preview_plan
     from bld.identity import installed_apk
     from bld.report import save_reports
+    from bld.stability import stability
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "validation" / "perf"
 
@@ -33,6 +35,11 @@ def parse_args(argv):
     report = commands.add_parser("report", help="regenerate Markdown and CSV from results.json", allow_abbrev=False)
     report.add_argument("input", type=Path)
     report.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+
+    spread = commands.add_parser("stability", help="analyze variation within one multi-batch experiment",
+                                 allow_abbrev=False)
+    spread.add_argument("input", type=Path)
+    spread.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
 
     diff = commands.add_parser("compare", help="compare two completed results.json files offline", allow_abbrev=False)
     diff.add_argument("before", type=Path)
@@ -143,10 +150,11 @@ def main(argv=None):
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
         directory = args.output_dir / datetime.now(timezone.utc).strftime("bld_%Y%m%d_%H%M%S_%fZ")
-        if args.action == "compare":
-            markdown = compare(load_report(args.before), load_report(args.after))
+        if args.action in ("compare", "stability"):
+            markdown = (compare(load_report(args.before), load_report(args.after))
+                        if args.action == "compare" else stability(load_report(args.input)))
             directory.mkdir(parents=True, exist_ok=False)
-            output = directory / "comparison.md"
+            output = directory / ("comparison.md" if args.action == "compare" else "stability.md")
             output.write_text(markdown, encoding="utf-8")
             print(output)
             return 0

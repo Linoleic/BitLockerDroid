@@ -60,6 +60,8 @@ python tools/bld_bench.py run --mode both --all-volumes --profile standard
 python tools/bld_bench.py run --volume-label NC --compare-crypto
 python tools/bld_bench.py run --crypto-only
 python tools/bld_bench.py report '<RUN_DIR>/results.json'
+python tools/bld_bench.py run --volume-label NC --volume-label NX --profile standard --batches 3
+python tools/bld_bench.py stability '<RUN_DIR>/results.json'
 python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 ```
 
@@ -67,7 +69,7 @@ python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 - 上例共 36 组，预计逻辑写入约 34.20 GiB，含预热、随机写和各组初始化。读取量不含写后校验，均不计文件系统开销或设备内部写放大。`reauthorizations` 仅统计实验中途重新授权次数，结束恢复模式另见 `restore_mode`。
 - `--batches` 默认 1，可选 1–30。偶数批反转双模式和硬件加速对照顺序，保持卷序。相邻批次模式相同时沿用现有连接。每组单独预热，连续批次不自动冷却、重启或切换 APK，不能据此认定各批相互独立。
 - **默认只读**。两种模式均需明确传入 `--write` 并在平板授权才会写入。旧命令 `python tools/perf_eval.py --volume-label NC` 转发到 `bld_bench.py run`，也改为默认只读。默认使用 Quick 的 1+3 轮，原脚本的 1+10 轮需显式传入 `--warmup 1 --samples 10`，工作负载仍采用新版引擎。
-- 用 `--serial` 选择 ADB 设备。多卷环境须选择唯一卷标、当前模式的 `--device-path`，或用 `--all-volumes` 测试已授权设备上当前所有已解锁卷。切换模式前先结束其他存储操作。
+- 用 `--serial` 选择 ADB 设备。可重复使用 `--volume-label` 指定多个卷，每个卷标须唯一匹配一个已解锁卷。也可用当前模式的 `--device-path`，或用 `--all-volumes` 测试已授权设备上当前所有已解锁卷。切换模式前先结束其他存储操作。
 - `--mode both` 先测当前模式，再切到另一模式。切换会关闭卷并撤销授权。请在平板重新授权同一设备、勾选「修改应用设置或切换访问模式」及测试所需权限，并解锁原测试卷。默认等待 90 秒，可用 `--authorization-timeout` 调整。工具核对 GUID 后再运行，结束时尝试恢复初始模式。恢复模式也会撤销授权，脚本不会自动弹盘。
 - `--compare-crypto` 在硬件加速开、关两种条件下分别执行卷测试。`--crypto-only` 仅对照 SHA-256 密钥拉伸，每个样本为 1,048,576 次迭代。两者需要配置权限，测试结束后尝试恢复原开关。
 - 单组存储任务的 `--timeout` 默认为 900 秒。超时或 Ctrl+C 时，工具尝试取消已知任务并等待清理。若无法确认启动或停止，请先用 `python tools/bld_cli.py bench status` 核实，再恢复设置或重试。不要立即重复发起写入任务。
@@ -113,6 +115,15 @@ python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 - `inspect` 和 `run` 直接读取已安装 APK 的 SHA-256。单包可与本地 APK 文件核对。分包安装将所有 APK 的二进制 SHA-256 摘要排序拼接，再计算一次 SHA-256。实验首尾指纹不一致时记为失败，无法读取时标为未知。指纹能区分同版本号的不同二进制文件，不能代替构建来源和提交记录。
 - 每组存储任务前通过 `volume.info` 核对卷身份、解锁和只读状态，并记录文件系统、算法、扇区大小、容量及可用空间。应用仅提供缓存信息，未知项保留为空，不按卷标推断。
 - 每批每种访问模式开始和结束时记录时间、电量、电池温度、系统热状态和省电模式。采样在测速计时之外。电池温度不能代替 SoC 或硬盘温度，起止快照也无法排除中途短暂的热节流。
+
+### 同版本波动分析
+
+`stability` 离线分析一份已完成的多批次 `results.json`，在新目录输出 `stability.md`。至少需要两批，建议从三批起步。按卷、访问模式和加速条件分组，核对 APK 首尾指纹、卷布局和读取窗口。无法核实指纹时报告会提示。每批存储成绩取有效速率，密钥拉伸取正式轮耗时中位数。
+
+- **批次间波动**同时看每批原值、范围、相对极差及相对中位绝对偏差（MAD）。相对极差为极差除以批次中位数。相对 MAD 为绝对偏差的中位数除以批次中位数。三批中两批接近时，MAD 可能很小，仍要检查另一批的差异。
+- **预热**检查各预热轮相对本批正式成绩的偏差，以及首个正式轮相对其余正式轮的变化。预热不计入正式成绩。固定种子使各批复用相同读取窗口，首次接触和重复访问可能有不同表现。只有跨批变快不能证明某个预热轮数足够。
+- **采样长度**比较正式轮后半与前半、前半与全程的成绩。奇数轮时分段跳过中间轮，全程仍保留全部正式轮。Standard 默认可观察前 5 轮与全部 10 轮的差异。两个区间存在重叠，不可视为独立实验。
+- 不用单次实验的极差或 MAD 直接设定回归阈值。若批次顺序影响显著，先分别测量首次访问、重复访问，再复测相同条件下的波动。
 
 ### 离线对比
 
