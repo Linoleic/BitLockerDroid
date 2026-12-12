@@ -4,7 +4,7 @@ from statistics import median
 
 from .client import CliError
 from .comparison import check_storage_groups, condition_notes, index_experiment
-from .report import _TESTS, _label, _rate, apk_digest
+from .report import _TESTS, _label, _rate, apk_digest, partition_note
 
 
 def _effective(rows):
@@ -109,6 +109,10 @@ def stability(data):
                          if stats else "— | — | —")
                 lines.append(f"| {group['batch']} | {group['result']['seed']} | {cells} |")
             lines.extend(["", "分区计数包含预热、预读、并发访问及可能的校验读取。", ""])
+            for group in groups:
+                note = partition_note(group)
+                if note:
+                    lines.extend([f"**第 {group['batch']} 批**　{note}", ""])
         if missing:
             lines.extend(["部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。", ""])
         for metric, title in _TESTS.items():

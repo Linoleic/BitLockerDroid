@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools.bld.report import save_reports
+from tools.bld.report import partition_note, save_reports
 
 
 def sample(index, seconds, warmup=False):
@@ -97,6 +97,40 @@ class ReportTest(unittest.TestCase):
             self.assertIn("100.00 | — | 100.00", md)
             self.assertNotIn("随机写", md)
             self.assertEqual(rows[0]["seq_write_bytes"], "")
+
+    def test_root_partition_notes_include_warmup_and_leave_scores_intact(self):
+        data = example()
+        group = data["groups"][0]
+        result = group["result"]
+        result.update(write=False, verification="not_applicable")
+        del result["summary"]["measurements"]["rand_4k_write"]
+        for row in result["rounds"]:
+            del row["measurements"]["rand_4k_write"]
+        _, original = self.render(data)
+        total = 300 * 2**20
+        for ios, size, expected in ((0, 0, "分区读请求为零"), (1, total - 1, "分区读取量低于逻辑读取量"),
+                                    (1, total, ""), (1, total + 1, "")):
+            with self.subTest(ios=ios, size=size):
+                group["partition_io"] = dict(read_ios=ios, read_bytes=size, read_ms=0)
+                md, rows = self.render(data)
+                self.assertEqual(original, rows)
+                note = partition_note(group)
+                if expected:
+                    self.assertIn(expected, note)
+                    self.assertIn(note, md)
+                    self.assertNotIn("%", note)
+                else:
+                    self.assertEqual("", note)
+
+    def test_partition_notes_skip_write_non_root_and_missing_counters(self):
+        group = example()["groups"][0]
+        group["partition_io"] = dict(read_ios=0, read_bytes=0, read_ms=0)
+        self.assertEqual("", partition_note(group))
+        group["result"].update(write=False, verification="not_applicable")
+        self.assertEqual("", partition_note(dict(group, mode="non-root")))
+        self.assertEqual("", partition_note(dict(group, partition_io=None)))
+        del group["partition_io"]
+        self.assertEqual("", partition_note(group))
 
     def test_crypto_only_reports_separate_warmup_and_microsecond_values(self):
         data = example()

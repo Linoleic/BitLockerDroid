@@ -6,7 +6,7 @@ from statistics import mean, median
 
 from .benchmark import verify_rotation
 from .client import CliError, PROFILE_ROUNDS
-from .report import _TESTS, _label, _rate, apk_digest
+from .report import _TESTS, _label, _rate, apk_digest, partition_note
 
 
 def _require(condition, reason):
@@ -173,6 +173,10 @@ def _compare(before, after):
         missing = set()
         for key in left:
             missing.update(check_storage_groups([*left[key].values(), *right[key].values()], signature[-2]))
+        for name, data in (("前", before), ("后", after)):
+            suspect = sum(bool(partition_note(g)) for g in data["groups"])
+            if suspect:
+                lines.append(f"- {name}一份报告有 {suspect} 组分区读请求为零或读取量偏低，请核对缓存影响。")
         if missing:
             lines.append("- 部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。")
     if batches < 3:

@@ -67,6 +67,27 @@ def _context(lines, meta):
     lines.extend(["", "每项为该模式测试前 → 测试后。热状态 0 表示采样时系统未报告热限制。", ""])
 
 
+def _logical_reads(result):
+    return sum(m["bytes"] for row in result["rounds"]
+               for k, m in row["measurements"].items() if k.endswith("_read"))
+
+
+def partition_note(group):
+    """Flag possible cache effects without inferring a hit rate from partition counters."""
+    stats = group.get("partition_io")
+    if group.get("mode") != "root" or stats is None:
+        return ""
+    result = group["result"]
+    if result.get("write") or result.get("verification") != "not_applicable":
+        return ""
+    logical = _logical_reads(result)
+    if logical and stats["read_ios"] == 0:
+        return "分区读请求为零，读取可能由缓存满足。此组无法反映介质读取性能。"
+    if stats["read_bytes"] < logical:
+        return "分区读取量低于逻辑读取量，部分读取可能由缓存满足。"
+    return ""
+
+
 def _storage(lines, number, group):
     result = group["result"]
     mode = "Root" if group["mode"] == "root" else "免 Root"
@@ -94,11 +115,13 @@ def _storage(lines, number, group):
         if stats is None:
             lines.extend(["分区读取计数不可用。", ""])
         else:
-            logical = sum(m["bytes"] for row in result["rounds"]
-                          for k, m in row["measurements"].items() if k.endswith("_read"))
+            logical = _logical_reads(result)
             lines.extend([f"含预热的逻辑读 {logical / 2**20:.2f} MiB · "
                           f"分区读 {stats['read_bytes'] / 2**20:.2f} MiB · "
                           f"{stats['read_ios']} 次请求 · 累计读耗时 {stats['read_ms']} ms", ""])
+            note = partition_note(group)
+            if note:
+                lines.extend([f"**{note}**", ""])
     lines.extend([
         "| 项目 | 有效速率 | 预热各轮 | 中位数 | P25 | P75 | 四分位距 | 最小值 | 最大值 | 同步合计 (ms) |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
