@@ -426,10 +426,9 @@ class BitLockerSettingsActivity : FragmentActivity() {
         }
     }
 
-    /** Unified Refresh and Scan */
     private var recoveryScan: kotlinx.coroutines.Job? = null
 
-    private fun refreshAndScan(showToast: Boolean, allowRetry: Boolean = true) {
+    private fun refreshAndScan(showToast: Boolean, retry: com.bitlockerdroid.service.RootScanRecovery.Ticket? = null) {
         if (isRefreshingState.value) return
         recoveryScan?.cancel()
         recoveryScan = null
@@ -440,25 +439,27 @@ class BitLockerSettingsActivity : FragmentActivity() {
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
-            var found = 0
+            var result: BitLockerDetector.ScanResult? = null
             try {
-                if (showToast) {
-                    UnlockManager.clearManualLockSuppression()
+                if (retry == null) {
+                    if (showToast) {
+                        UnlockManager.clearManualLockSuppression()
+                    }
+                    com.bitlockerdroid.util.DeviceIdentity.clearCache()
+                    com.bitlockerdroid.smart.SmartHealthManager.clearCache()
+                    // FUSE daemon may have written to the volume behind our back:
+                    // drop every active session's block/FS caches so the refreshed
+                    // listing reflects the on-volume truth.
+                    UnlockManager.activeSessions.forEach { core ->
+                        try { core.invalidateCache() } catch (_: Throwable) {}
+                    }
+                    // And tell the daemons to rebuild their view in turn (SAF→FUSE).
+                    VirtualStorageMountManager.notifyAllDataChanged()
                 }
-                com.bitlockerdroid.util.DeviceIdentity.clearCache()
-                com.bitlockerdroid.smart.SmartHealthManager.clearCache()
-                // FUSE daemon may have written to the volume behind our back:
-                // drop every active session's block/FS caches so the refreshed
-                // listing reflects the on-volume truth.
-                UnlockManager.activeSessions.forEach { core ->
-                    try { core.invalidateCache() } catch (_: Throwable) {}
-                }
-                // And tell the daemons to rebuild their view in turn (SAF→FUSE).
-                VirtualStorageMountManager.notifyAllDataChanged()
-                found = BitLockerDetector.scanAndDetect(this@BitLockerSettingsActivity)
+                result = BitLockerDetector.scanForUi(this@BitLockerSettingsActivity, retry)
                 // If auto-unlock was triggered for any volume, wait up to 6s so UI immediately shows it
                 UnlockManager.awaitPendingUnlocks(6000)
-                LogFile.write("app", "manual refresh & scan result: found=$found")
+                LogFile.write("app", "refresh & scan result: found=${result.found}")
             } catch (e: Throwable) {
                 LogFile.write("app", "refreshAndScan error: ${e.message}")
             } finally {
@@ -467,7 +468,8 @@ class BitLockerSettingsActivity : FragmentActivity() {
                     refreshData()
                     refreshRememberedCredentials()
                     val unreadable = BitLockerDetector.rootScanIncomplete.value
-                    if (unreadable && allowRetry && UnlockManager.isEmpty) {
+                    val ticket = result?.retry
+                    if (unreadable && ticket != null && UnlockManager.isEmpty) {
                         // Give the kernel time to finish its SCSI error recovery. Never reset the USB bus.
                         recoveryScan = lifecycleScope.launch {
                             kotlinx.coroutines.delay(40_000)
@@ -475,14 +477,14 @@ class BitLockerSettingsActivity : FragmentActivity() {
                             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
                                 PreferenceHelper.useRootAccess && BitLockerDetector.rootScanIncomplete.value &&
                                 UnlockManager.isEmpty && ejectingPathsState.value.isEmpty()) {
-                                refreshAndScan(showToast = false, allowRetry = false)
+                                refreshAndScan(showToast = false, retry = ticket)
                             }
                         }
                     }
                     if (showToast && !unreadable) {
                         Toast.makeText(
                             this@BitLockerSettingsActivity,
-                            getString(R.string.scan_and_refresh_done, found),
+                            getString(R.string.scan_and_refresh_done, result?.found ?: 0),
                             Toast.LENGTH_SHORT
                         ).show()
                     }

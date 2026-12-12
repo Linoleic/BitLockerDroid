@@ -50,6 +50,9 @@ class BitLockerCoreService : Service() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
                 }
+                if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED && isMassStorageDevice(dev)) {
+                    BitLockerDetector.onUsbTopologyChanged()
+                }
                 if (dev != null) {
                     Thread({
                         com.bitlockerdroid.usb.UsbStorageManager.onDeviceDetached(dev)
@@ -60,7 +63,6 @@ class BitLockerCoreService : Service() {
                 val allGone = remainingStorage.isEmpty()
                 UnlockManager.onUsbDetached(allStorageGone = allGone)
                 if (allGone) {
-                    BitLockerDetector.clearScanWarning()
                     scanRunnable?.let { scanHandler.removeCallbacks(it) }
                     scanRunnable = null
                     return
@@ -91,6 +93,7 @@ class BitLockerCoreService : Service() {
                     LogFile.write("app", "usbReceiver: ignoring non-storage USB device (${dev.deviceName}, class=${dev.deviceClass})")
                     return
                 }
+                BitLockerDetector.onUsbTopologyChanged()
             }
             val delayMs = if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) 350L else 300L
             scanRunnable?.let { scanHandler.removeCallbacks(it) }

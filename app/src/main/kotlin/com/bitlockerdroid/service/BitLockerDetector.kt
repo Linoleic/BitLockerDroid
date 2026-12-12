@@ -13,12 +13,11 @@ import com.bitlockerdroid.util.RootAccess
  */
 object BitLockerDetector {
 
-    private val scanIncomplete = kotlinx.coroutines.flow.MutableStateFlow(false)
-    internal val rootScanIncomplete: kotlinx.coroutines.flow.StateFlow<Boolean> = scanIncomplete
+    private val recovery = RootScanRecovery()
+    internal val rootScanIncomplete = recovery.incomplete
+    internal fun onUsbTopologyChanged() = recovery.invalidate()
 
-    internal fun clearScanWarning() {
-        scanIncomplete.value = false
-    }
+    internal data class ScanResult(val found: Int, val retry: RootScanRecovery.Ticket? = null)
 
     private fun rootScan() = RootHeaderScan(
         read = { path, offset, count ->
@@ -57,20 +56,37 @@ object BitLockerDetector {
      * root, then triggers the unlock flow for BitLocker matches.
      * Returns the number of BitLocker volumes found.
      */
+    fun scanAndDetect(context: Context, allowAutomaticUnlock: Boolean = true): Int =
+        scan(context, allowAutomaticUnlock, foreground = false, retry = null).found
+
+    internal fun scanForUi(context: Context, retry: RootScanRecovery.Ticket? = null): ScanResult =
+        scan(context, allowAutomaticUnlock = true, foreground = true, retry = retry)
+
     @Synchronized
-    fun scanAndDetect(context: Context, allowAutomaticUnlock: Boolean = true): Int {
+    private fun scan(context: Context, allowAutomaticUnlock: Boolean, foreground: Boolean,
+                     retry: RootScanRecovery.Ticket?): ScanResult {
         return when (val admission = ProcessSessionTransition.gate.admit {
-            scanAndDetectAdmitted(context, allowAutomaticUnlock)
+            val epoch = recovery.generation()
+            val useRoot = com.bitlockerdroid.util.PreferenceHelper.useRootAccess && RootAccess.hasSu()
+            val devices = if (useRoot && foreground) {
+                // A failed USB inventory must disable delayed retries, not normal Root detection.
+                runCatching { storageDeviceIds(context) }.getOrDefault(emptySet())
+            } else null
+            if (retry != null && (devices == null || !UnlockManager.isEmpty ||
+                    !recovery.consume(retry, devices))) return@admit ScanResult(0)
+            if (!recovery.current(epoch)) return@admit ScanResult(0)
+            scanAndDetectAdmitted(context, allowAutomaticUnlock, useRoot, epoch, devices.takeIf { retry == null })
         }) {
             is SessionTransitionGate.Admission.Accepted -> admission.value
-            SessionTransitionGate.Admission.Rejected -> 0
+            SessionTransitionGate.Admission.Rejected -> ScanResult(0)
         }
     }
 
-    private fun scanAndDetectAdmitted(context: Context, allowAutomaticUnlock: Boolean): Int {
+    private fun scanAndDetectAdmitted(context: Context, allowAutomaticUnlock: Boolean, useRoot: Boolean,
+                                     epoch: Long, uiDevices: Set<String>?): ScanResult {
         var found = 0
         val presentBlockNodes = mutableListOf<String>()
-        val useRoot = com.bitlockerdroid.util.PreferenceHelper.useRootAccess && RootAccess.hasSu()
+        var ticket: RootScanRecovery.Ticket? = null
         val detectedGuids = mutableSetOf<String>()
 
         if (useRoot) {
@@ -80,28 +96,33 @@ object BitLockerDetector {
             LogFile.write("app", "scanAndDetect (Root): ${nodes.size} block nodes")
 
             val scan = rootScan()
-            for (node in nodes) scan.probe(node) { headerInfo ->
-                val signature = headerInfo?.signature
-                val guid = headerInfo?.guid
-                val recoveryKeyId = headerInfo?.recoveryKeyId
-                LogFile.write("app", "  node $node sig=$signature guid=$guid rkId=$recoveryKeyId verified=${headerInfo?.verifiedMetadata}")
-                if (signature == "-FVE-FS-" || (signature == "MSWIN4.1" && headerInfo.verifiedMetadata)) {
-                    if (!guid.isNullOrBlank() && !detectedGuids.add(guid.lowercase())) {
-                        LogFile.write("app", "  node $node duplicate GUID $guid, skipping duplicate registration")
-                        return@probe
+            for (node in nodes) {
+                if (!recovery.current(epoch)) return ScanResult(found)
+                scan.probe(node) { headerInfo ->
+                    if (!recovery.current(epoch)) return@probe
+                    val signature = headerInfo?.signature
+                    val guid = headerInfo?.guid
+                    val recoveryKeyId = headerInfo?.recoveryKeyId
+                    LogFile.write("app", "  node $node sig=$signature guid=$guid rkId=$recoveryKeyId verified=${headerInfo?.verifiedMetadata}")
+                    if (signature == "-FVE-FS-" || (signature == "MSWIN4.1" && headerInfo.verifiedMetadata)) {
+                        if (!guid.isNullOrBlank() && !detectedGuids.add(guid.lowercase())) {
+                            LogFile.write("app", "  node $node duplicate GUID $guid, skipping duplicate registration")
+                            return@probe
+                        }
+                        LogFile.write("app", "  >>> BitLocker DETECTED (Root): $node (guid=$guid, rkId=$recoveryKeyId)")
+                        found++
+                        StorageNotificationSuppressor.suppressForVolume(context, node)
+                        UnlockManager.onDeviceDetected(context, node, 0, guid, recoveryKeyId, allowAutomaticUnlock)
+                    } else {
+                        UnlockManager.forgetDetected(node)
+                        UnlockManager.closeSessionIfPresent(node)
                     }
-                    LogFile.write("app", "  >>> BitLocker DETECTED (Root): $node (guid=$guid, rkId=$recoveryKeyId)")
-                    found++
-                    StorageNotificationSuppressor.suppressForVolume(context, node)
-                    UnlockManager.onDeviceDetected(context, node, 0, guid, recoveryKeyId, allowAutomaticUnlock)
-                } else {
-                    UnlockManager.forgetDetected(node)
-                    UnlockManager.closeSessionIfPresent(node)
                 }
             }
-            scanIncomplete.value = scan.incomplete
+            if (!recovery.current(epoch)) return ScanResult(found)
+            ticket = recovery.finish(epoch, scan.incomplete, uiDevices)
         } else {
-            clearScanWarning()
+            recovery.finish(epoch, false, null)
             LogFile.write("app", "scanAndDetect: running in non-root USB Host mode (useRoot=$useRoot)")
         }
 
@@ -136,7 +157,7 @@ object BitLockerDetector {
         UnlockManager.updateUnencryptedVolumes(unencryptedVols)
 
         LogFile.write("app", "scanAndDetect done, BitLocker found=$found, unencrypted found=${unencryptedVols.size}")
-        return found
+        return ScanResult(found, ticket)
     }
 
     /** Lists partition nodes under /dev/block/vold and USB SCSI nodes as root. */

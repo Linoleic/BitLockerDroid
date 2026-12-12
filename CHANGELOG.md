@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### 修复
 
 - Root 扫描读取失败时保留已有会话并提示，避免同一磁盘连续超时。关闭卷日志新增各阶段耗时。
+- 切换至免 Root 时不再提前解绑所有 USB 存储设备。更换设备后，旧连接的延迟重试自动失效。
 - 修复单项重测显示旧成绩或清空其他成绩的问题，避免测速文件清理成功后关闭卷误报传输失败。
 - 修复跨模式测速时硬件加速设置丢失、读取区域规划偏差和写入任务被拒绝后无法续测的问题。
 - 离线分析会拒绝摘要不符或含重复任务的报告。
@@ -46,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Fixed
 
 - Preserve sessions on Root read errors, show scan warnings and skip further probes on a stalled drive. Volume close logs now include stage timings.
+- Switching to non-root mode no longer detaches all USB storage drivers in advance. Pending scan retries expire when storage devices change.
 - Clear only the metrics being rerun and avoid false transfer errors on close after successful benchmark cleanup.
 - Restore acceleration settings across mode switches, plan reads using raw volume size and allow resuming explicitly rejected writes.
 - Reject reports with inconsistent digests or duplicate jobs during offline analysis.

@@ -1,8 +1,6 @@
 package com.bitlockerdroid.service
 
 import android.content.Context
-import android.hardware.usb.UsbConstants
-import android.hardware.usb.UsbManager
 import com.bitlockerdroid.usb.UsbStorageManager
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.PreferenceHelper
@@ -193,11 +191,6 @@ internal object AdbCommandAccess {
     }
 
     private fun connection(context: Context): Connection {
-        val usb = context.getSystemService(UsbManager::class.java)
-        val devices = usb?.deviceList?.values.orEmpty().filter { device ->
-            device.deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
-                (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE }
-        }.map { "${it.deviceId}:${it.deviceName}:${it.vendorId}:${it.productId}" }.toSet()
-        return Connection(PreferenceHelper.useRootAccess, devices)
+        return Connection(PreferenceHelper.useRootAccess, storageDeviceIds(context))
     }
 }
