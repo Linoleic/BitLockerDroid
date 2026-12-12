@@ -60,6 +60,7 @@ class BitLockerCoreService : Service() {
                 val allGone = remainingStorage.isEmpty()
                 UnlockManager.onUsbDetached(allStorageGone = allGone)
                 if (allGone) {
+                    BitLockerDetector.clearScanWarning()
                     scanRunnable?.let { scanHandler.removeCallbacks(it) }
                     scanRunnable = null
                     return

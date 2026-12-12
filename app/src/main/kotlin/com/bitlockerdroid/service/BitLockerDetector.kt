@@ -13,6 +13,25 @@ import com.bitlockerdroid.util.RootAccess
  */
 object BitLockerDetector {
 
+    private val scanIncomplete = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val rootScanIncomplete: kotlinx.coroutines.flow.StateFlow<Boolean> = scanIncomplete
+
+    internal fun clearScanWarning() {
+        scanIncomplete.value = false
+    }
+
+    private fun rootScan() = RootHeaderScan(
+        read = { path, offset, count ->
+            // Never flush block buffers to probe a live partition.
+            val cmd = "dd if='$path' bs=512 skip=${offset / 512} count=${count / 512} 2>/dev/null"
+            RootAccess.execBytes(cmd, RootHeaderScan.TIMEOUT_MS)
+        },
+        clockMs = android.os.SystemClock::elapsedRealtime,
+        failed = { path, stage, ms ->
+            LogFile.write("app", "Root scan: $stage read failed on $path after ${ms}ms")
+        }
+    )
+
     private const val TAG = "BitLockerDetector"
 
     /**
@@ -60,8 +79,8 @@ object BitLockerDetector {
             presentBlockNodes.addAll(nodes)
             LogFile.write("app", "scanAndDetect (Root): ${nodes.size} block nodes")
 
-            for (node in nodes) {
-                val headerInfo = readHeaderInfo(node)
+            val scan = rootScan()
+            for (node in nodes) scan.probe(node) { headerInfo ->
                 val signature = headerInfo?.signature
                 val guid = headerInfo?.guid
                 val recoveryKeyId = headerInfo?.recoveryKeyId
@@ -69,7 +88,7 @@ object BitLockerDetector {
                 if (signature == "-FVE-FS-" || (signature == "MSWIN4.1" && headerInfo.verifiedMetadata)) {
                     if (!guid.isNullOrBlank() && !detectedGuids.add(guid.lowercase())) {
                         LogFile.write("app", "  node $node duplicate GUID $guid, skipping duplicate registration")
-                        continue
+                        return@probe
                     }
                     LogFile.write("app", "  >>> BitLocker DETECTED (Root): $node (guid=$guid, rkId=$recoveryKeyId)")
                     found++
@@ -80,7 +99,9 @@ object BitLockerDetector {
                     UnlockManager.closeSessionIfPresent(node)
                 }
             }
+            scanIncomplete.value = scan.incomplete
         } else {
+            clearScanWarning()
             LogFile.write("app", "scanAndDetect: running in non-root USB Host mode (useRoot=$useRoot)")
         }
 
@@ -182,20 +203,9 @@ object BitLockerDetector {
 
     /** Reads sector 0 (512 bytes) and extracts signature and true persistent Volume GUID and Recovery Key ID. */
     fun readHeaderInfo(path: String): BitLockerHeaderInfo? {
-        if (!com.bitlockerdroid.util.DevicePathSecurity.isValid(path)) {
-            LogFile.write("app", "readHeaderInfo rejected unsafe path: $path")
-            return null
-        }
-        // Direct read of sector 0. Never use blockdev --flushbufs as it can deadlock kernel SCSI ioctl on open partitions.
-        val cmd = "dd if='$path' bs=512 count=1 2>/dev/null"
-        val sector0 = RootAccess.execBytes(cmd, 2500) ?: return null
-        if (sector0.size < 512) return null
-
-        val sig = String(sector0, 3, 8, Charsets.US_ASCII)
-        if (sig != "-FVE-FS-" && sig != "MSWIN4.1") return null
-
-        val guids = extractMetadataGuids(path, sig, sector0)
-        return BitLockerHeaderInfo(sig, guids.volumeGuid, guids.recoveryKeyId, guids.verifiedMetadata)
+        var result: BitLockerHeaderInfo? = null
+        rootScan().probe(path) { result = it }
+        return result
     }
 
     /**
