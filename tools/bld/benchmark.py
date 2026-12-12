@@ -185,10 +185,10 @@ def _remaining(deadline):
 
 def _wait(client, job_id, status, deadline):
     while True:
-        state = status.get("state")
-        if status.get("job_id") != job_id or state not in _ACTIVE + _TERMINAL:
+        if (not isinstance(status, dict) or status.get("job_id") != job_id
+                or status.get("state") not in _ACTIVE + _TERMINAL):
             raise CliError(f"Unexpected benchmark status for {job_id}")
-        if state in _TERMINAL:
+        if status["state"] in _TERMINAL:
             return status
         time.sleep(min(1.0, _remaining(deadline)))
         status = client.command("bench.status", (f"job_id:s:{job_id}",), timeout=_remaining(deadline))
@@ -204,9 +204,36 @@ def _cancel(client, job_id):
         raise BenchmarkUncertain(f"Cannot confirm cancellation. Check bench status {job_id} before retrying.") from exc
     if final["state"] == "failed":
         raise CliError(f"Benchmark {job_id} failed during cancellation ({final.get('error')}). Check cleanup.")
+    return final["state"] == "cancelled"
 
 
-def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write, timeout):
+def _export(client, job_id, final, deadline, volume, **plan):
+    if final["state"] != "succeeded":
+        raise CliError(f"Benchmark {job_id} {final['state']} ({final.get('error', 'no details')})")
+    report = client.command("bench.export", (f"job_id:s:{job_id}",), timeout=_remaining(deadline))
+    return validate_report(report, volume, job_id=job_id, **plan)
+
+
+def recover_job(client, job_id, volume, *, mode, profile, warmup, samples, seed, write, timeout):
+    """Observe only this recorded job. None means the device confirmed cancellation."""
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise BenchmarkUncertain("Cannot confirm benchmark state without a job ID")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise CliError("Benchmark timeout must be positive and finite")
+    deadline = time.monotonic() + timeout
+    try:
+        status = client.command("bench.status", (f"job_id:s:{job_id}",), timeout=_remaining(deadline))
+        final = _wait(client, job_id, status, deadline)
+    except (CliError, OSError, KeyboardInterrupt) as exc:
+        raise BenchmarkUncertain(f"Cannot confirm benchmark {job_id} state ({exc}). Do not retry the job.") from exc
+    if final["state"] == "cancelled":
+        return None
+    return _export(client, job_id, final, deadline, volume, mode=mode, profile=profile,
+                   warmup=warmup, samples=samples, seed=seed, write=write)
+
+
+def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write, timeout,
+                  on_start=None, on_cancelled=None):
     """Submit exactly once. Only cancel a job for which we received an ID."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise CliError("Benchmark timeout must be positive and finite")
@@ -226,7 +253,7 @@ def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write
     deadline = time.monotonic() + timeout
     try:
         job = client.command("bench.run", extras, timeout=_remaining(deadline))
-        job_id = job.get("job_id")
+        job_id = job.get("job_id") if isinstance(job, dict) else None
         if not isinstance(job_id, str) or not job_id.strip():
             raise CliError("Missing job ID")
     except (CliError, OSError, KeyboardInterrupt) as exc:
@@ -235,12 +262,14 @@ def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write
         raise BenchmarkUncertain(f"Start not confirmed ({exc}). Check bench status before retrying.") from exc
 
     try:
+        if on_start is not None:
+            on_start(job_id)
         final = _wait(client, job_id, job, deadline)
-    except (CliError, OSError, KeyboardInterrupt):
-        _cancel(client, job_id)
+    except (Exception, KeyboardInterrupt):
+        # A checkpoint failure must not strand a running write. Completion
+        # can beat cancellation, in which case the ID must stay recoverable.
+        if _cancel(client, job_id) and on_cancelled is not None:
+            on_cancelled()
         raise
-    if final["state"] != "succeeded":
-        raise CliError(f"Benchmark {job_id} {final['state']} ({final.get('error', 'no details')})")
-    report = client.command("bench.export", (f"job_id:s:{job_id}",), timeout=_remaining(deadline))
-    return validate_report(report, volume, job_id=job_id, mode=mode, profile=profile,
-                           warmup=warmup, samples=samples, seed=seed, write=write)
+    return _export(client, job_id, final, deadline, volume, mode=mode, profile=profile,
+                   warmup=warmup, samples=samples, seed=seed, write=write)
