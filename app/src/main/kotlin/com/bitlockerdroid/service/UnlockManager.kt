@@ -941,8 +941,10 @@ object UnlockManager {
     }
 
     /** Quiesces sessions and shared USB state before changing connection mode. */
-    fun prepareForModeSwitch(targetRoot: Boolean): Result<Unit> = try {
+    fun prepareForModeSwitch(targetRoot: Boolean, beforeClose: () -> Unit = {}): Result<Unit> = try {
         ProcessSessionTransition.gate.prepare {
+            // Validate ADB scope after blocking new sessions, before closing any volume.
+            beforeClose()
             val handoffTarget = if (!PreferenceHelper.useRootAccess && targetRoot) {
                 com.bitlockerdroid.usb.UsbStorageManager.kernelHandoffResetTarget()
             } else null

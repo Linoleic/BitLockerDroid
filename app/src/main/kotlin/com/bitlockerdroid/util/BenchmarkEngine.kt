@@ -70,6 +70,16 @@ data class BenchmarkResult(
 object BenchmarkEngine {
     private val benchmarkLock = Mutex()
 
+    // Also exclude process-wide crypto changes and mode handoffs during UI benchmarks.
+    internal fun <T> whileIdle(block: () -> T): T {
+        check(benchmarkLock.tryLock()) { "A benchmark is already running" }
+        try {
+            return block()
+        } finally {
+            benchmarkLock.unlock()
+        }
+    }
+
     fun detectUsbSpeed(devicePath: String): Int? {
         return DeviceIdentity.detectUsbSpeed(devicePath)
     }
@@ -132,8 +142,7 @@ object BenchmarkEngine {
         core: DislockerCore, tests: Set<BenchmarkTestType>, context: Context?,
         plan: BenchmarkPlan, onProgress: (String, Float) -> Unit
     ): Report = withContext(Dispatchers.IO) {
-        check(benchmarkLock.tryLock()) { "A benchmark is already running" }
-        try {
+        whileIdle {
             val rounds = BenchmarkRunner(plan, tests, core.info.volumeSize, core.info.sectorSize,
                 { offset, size -> NativeBridge.nativeRead(core.handle, offset, size) },
                 core.pendingWrites, if (tests.any { it.isWrite }) core.writer else null,
@@ -156,8 +165,6 @@ object BenchmarkEngine {
             )
             onProgress(context?.getString(R.string.benchmark_done) ?: "Benchmark completed", 1f)
             Report(rounds, totals, summary)
-        } finally {
-            benchmarkLock.unlock()
         }
     }
 

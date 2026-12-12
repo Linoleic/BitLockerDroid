@@ -23,7 +23,7 @@ internal object AdbCommands {
     private val commands = listOf(
         "status", "device.list", "device.scan", "volume.list", "volume.unlock", "volume.close", "device.eject",
         "doctor", "auth.status", "device.info", "volume.info", "log.export",
-        "bench.run", "bench.status", "bench.cancel", "bench.export"
+        "config.get", "config.set", "bench.crypto", "bench.run", "bench.status", "bench.cancel", "bench.export"
     )
 
     private class CommandFailure(val code: String, message: String, val data: JSONObject? = null) : Exception(message)
@@ -38,9 +38,10 @@ internal object AdbCommands {
             try {
                 val data = when (operation) {
                     "status" -> status(context)
-                    "device.scan", "volume.close", "device.eject", "bench.run" -> synchronized(operationLock) {
-                        execute(context, operation, args ?: Bundle.EMPTY)
-                    }
+                    "device.scan", "volume.close", "device.eject", "bench.run", "config.set", "bench.crypto" ->
+                        synchronized(operationLock) {
+                            execute(context, operation, args ?: Bundle.EMPTY)
+                        }
                     else -> execute(context, operation, args ?: Bundle.EMPTY)
                 }
                 JSONObject().put("ok", true).put("data", data)
@@ -165,6 +166,25 @@ internal object AdbCommands {
                     .put("safe_to_remove", safe)
                 if (!safe) throw CommandFailure(result.status.name, "Disk stop was not confirmed. Keep the device connected.", data)
                 data
+            }
+            "config.get" -> {
+                val key = if (args.containsKey("key")) AdbConfiguration.Key.from(required(args, "key")) else null
+                AdbConfiguration.get(key)
+            }
+            "config.set" -> {
+                checkCapability(Capability.CONFIGURE_APP)
+                checkIdle()
+                val key = AdbConfiguration.Key.from(required(args, "key"))
+                AdbConfiguration.set(context, grant, key, required(args, "value"))
+            }
+            "bench.crypto" -> {
+                checkIdle()
+                val rounds = if (args.containsKey("rounds")) args.getInt("rounds", -1) else AdbConfiguration.STRETCH_ROUNDS
+                val result = AdbConfiguration.stretch(rounds)
+                requireCommand(AdbCommandAccess.current(context)?.id == owner,
+                    "AUTHORIZATION_REQUIRED", "ADB command access has ended")
+                JSONObject().put("rounds", result.rounds).put("us", result.us)
+                    .put("ms", result.ms).put("hw_enabled", result.hardware)
             }
             "bench.run" -> {
                 val write = args.getBoolean("write", false)

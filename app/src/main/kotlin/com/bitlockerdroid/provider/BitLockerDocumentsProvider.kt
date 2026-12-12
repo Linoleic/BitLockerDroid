@@ -22,6 +22,8 @@ import com.bitlockerdroid.ntfs.VolumeReader
 import com.bitlockerdroid.service.AdbCommandAccess
 import com.bitlockerdroid.service.AdbCommandAccess.Capability
 import com.bitlockerdroid.service.AdbCommands
+import com.bitlockerdroid.service.AdbConfiguration
+import com.bitlockerdroid.util.BenchmarkEngine
 import com.bitlockerdroid.service.DislockerCore
 import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.util.LogFile
@@ -279,7 +281,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
 
     private val adbScope = ThreadLocal<LegacyAdbScope>()
 
-    private inner class LegacyAdbScope(private val grant: AdbCommandAccess.Authorization) {
+    private inner class LegacyAdbScope(val grant: AdbCommandAccess.Authorization) {
         fun isCurrent(): Boolean = AdbCommandAccess.current(appContext)?.id == grant.id
 
         fun volumes(): List<AdbCommandAccess.VolumeTarget> {
@@ -591,99 +593,68 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             out.putBoolean("read_only", ro)
             return out
         }
+        fun booleanArgument(key: String): Boolean {
+            if (extras?.containsKey(key) != true) return requireNotNull(arg?.toBooleanStrictOrNull())
+            // Android's typed Bundle getter silently returns the default on a type mismatch.
+            require(extras.getBoolean(key, true) == extras.getBoolean(key, false))
+            return extras.getBoolean(key)
+        }
         if (method == "switch_mode_and_restart") {
-            val target = if (extras != null && extras.containsKey("target_root")) extras.getBoolean("target_root") else (arg == "true")
-            val preparation = UnlockManager.prepareForModeSwitch(target)
-            if (preparation.isFailure) return Bundle().apply {
-                putBoolean("success", false)
-                putString("error", preparation.exceptionOrNull()?.message)
+            val target = booleanArgument("target_root")
+            return try {
+                AdbConfiguration.switchMode(appContext, scope?.grant, target)
+                Bundle().apply { putBoolean("success", true) }
+            } catch (e: Exception) {
+                Bundle().apply {
+                    putBoolean("success", false)
+                    putString("error", e.message)
+                }
             }
-            AdbCommandAccess.disable()
-            if (!target) {
-                com.bitlockerdroid.service.VirtualStorageMountManager.unbindUsbStorage()
-            }
-            PreferenceHelper.useRootAccess = target
-            com.bitlockerdroid.util.RootAccess.invalidateCache()
-            com.bitlockerdroid.util.AppRestarter.restartApp(appContext)
-            val out = Bundle()
-            out.putBoolean("success", true)
-            return out
-        }
-        if (method == "get_hardware_crypto" || method == "get_hardware_accel") {
-            val aesSup = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesSupported()
-            val shaSup = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Supported()
-            val supported = aesSup && shaSup
-            val aesEn = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesEnabled()
-            val shaEn = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Enabled()
-            val enabled = aesEn && shaEn
-            val pref = PreferenceHelper.useHardwareCrypto
-            val out = Bundle()
-            out.putBoolean("supported", supported)
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("aes_supported", aesSup)
-            out.putBoolean("sha2_supported", shaSup)
-            out.putBoolean("aes_enabled", aesEn)
-            out.putBoolean("sha2_enabled", shaEn)
-            out.putBoolean("pref", pref)
-            return out
-        }
-        if (method == "set_hardware_crypto" || method == "set_hardware_accel") {
-            val target = if (extras != null && extras.containsKey("enabled")) extras.getBoolean("enabled") else (arg == "true")
-            PreferenceHelper.useHardwareCrypto = target
-            val enabled = com.bitlockerdroid.util.NativeBridge.isHardwareCryptoEnabled()
-            val out = Bundle()
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("pref", PreferenceHelper.useHardwareCrypto)
-            return out
-        }
-        if (method == "get_hardware_aes") {
-            val supported = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesSupported()
-            val enabled = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesEnabled()
-            val pref = PreferenceHelper.useHardwareAes
-            val out = Bundle()
-            out.putBoolean("supported", supported)
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("pref", pref)
-            return out
-        }
-        if (method == "set_hardware_aes") {
-            val target = if (extras != null && extras.containsKey("enabled")) extras.getBoolean("enabled") else (arg == "true")
-            PreferenceHelper.useHardwareAes = target
-            val enabled = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesEnabled()
-            val out = Bundle()
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("pref", PreferenceHelper.useHardwareAes)
-            return out
-        }
-        if (method == "get_hardware_sha2") {
-            val supported = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Supported()
-            val enabled = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Enabled()
-            val pref = PreferenceHelper.useHardwareSha2
-            val out = Bundle()
-            out.putBoolean("supported", supported)
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("pref", pref)
-            return out
-        }
-        if (method == "set_hardware_sha2") {
-            val target = if (extras != null && extras.containsKey("enabled")) extras.getBoolean("enabled") else (arg == "true")
-            PreferenceHelper.useHardwareSha2 = target
-            val enabled = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Enabled()
-            val out = Bundle()
-            out.putBoolean("enabled", enabled)
-            out.putBoolean("pref", PreferenceHelper.useHardwareSha2)
-            return out
         }
         if (method == "benchmark_key_stretching") {
-            val rounds = arg?.toIntOrNull() ?: extras?.getInt("rounds", 1048576) ?: 1048576
-            val us = com.bitlockerdroid.util.NativeBridge.nativeBenchmarkKeyStretching(rounds)
-            val hw = com.bitlockerdroid.util.NativeBridge.nativeIsHardwareSha2Enabled()
-            val out = Bundle()
-            out.putLong("us", us)
-            out.putDouble("ms", us / 1000.0)
-            out.putInt("rounds", rounds)
-            out.putBoolean("hw_enabled", hw)
-            return out
+            val rounds = when {
+                arg != null -> arg.toInt()
+                extras?.containsKey("rounds") == true -> extras.getInt("rounds", -1)
+                else -> AdbConfiguration.STRETCH_ROUNDS
+            }
+            val result = AdbConfiguration.stretch(rounds)
+            return Bundle().apply {
+                putLong("us", result.us)
+                putDouble("ms", result.ms)
+                putInt("rounds", result.rounds)
+                putBoolean("hw_enabled", result.hardware)
+            }
+        }
+        val hardware = when (method) {
+            "get_hardware_crypto", "get_hardware_accel", "set_hardware_crypto", "set_hardware_accel" ->
+                listOf(AdbConfiguration.Key.AES, AdbConfiguration.Key.SHA)
+            "get_hardware_aes", "set_hardware_aes" -> listOf(AdbConfiguration.Key.AES)
+            "get_hardware_sha2", "set_hardware_sha2" -> listOf(AdbConfiguration.Key.SHA)
+            else -> null
+        }
+        if (hardware != null) {
+            val setting = method.startsWith("set_")
+            if (setting) {
+                val target = booleanArgument("enabled")
+                BenchmarkEngine.whileIdle {
+                    check(scope == null || scope.isCurrent())
+                    hardware.forEach { AdbConfiguration.setHardware(it, target) }
+                }
+            }
+            val enabled = hardware.all { it.enabled() }
+            return Bundle().apply {
+                putBoolean("enabled", enabled)
+                putBoolean("pref", enabled)
+                if (!setting) {
+                    putBoolean("supported", hardware.all { it.supported() })
+                    if (hardware.size == 2) {
+                        putBoolean("aes_supported", AdbConfiguration.Key.AES.supported())
+                        putBoolean("sha2_supported", AdbConfiguration.Key.SHA.supported())
+                        putBoolean("aes_enabled", AdbConfiguration.Key.AES.enabled())
+                        putBoolean("sha2_enabled", AdbConfiguration.Key.SHA.enabled())
+                    }
+                }
+            }
         }
         try {
             val res = super.call(method, arg, extras)
