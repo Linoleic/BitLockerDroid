@@ -107,7 +107,8 @@ internal object AdbConfiguration {
             }.getOrThrow()
             AdbCommandAccess.disable()
             try {
-                if (!root) VirtualStorageMountManager.unbindUsbStorage()
+                // As in the UI, let USB Host claim the selected interface after
+                // checking system mounts and USB permission. Never unbind every disk.
                 check(PreferenceHelper.setUseRootAccess(context, root)) { "Could not save access mode" }
                 RootAccess.invalidateCache()
             } finally {
