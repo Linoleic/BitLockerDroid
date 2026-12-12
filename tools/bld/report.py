@@ -170,6 +170,12 @@ def _markdown(report):
     if report["groups"]:
         windows = meta.get("settings", {}).get("windows", "repeat")
         lines.extend([f"跨批读取窗口策略 `{windows}`。每组列出实际种子。", ""])
+        plan = meta.get("plan", {})
+        if plan.get("split_modes"):
+            lines.extend(["Root 和免 Root 分配不同的读取窗口。", ""])
+        if plan.get("avoid_reports"):
+            lines.extend([f"避开 {plan['avoid_reports']} 份历史报告及其继承的 {plan['avoid_ranges']} 个窗口。"
+                          f"起始种子 {plan['requested_seed']} → {plan['seed']}。", ""])
         if any(g.get("partition_io") is not None for g in report["groups"]):
             lines.extend(["分区计数包括预读、并发访问和可能的校验读取，不能直接推算缓存命中率。", ""])
         if meta.get("settings", {}).get("drop_page_cache"):

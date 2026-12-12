@@ -7,9 +7,9 @@ import sys
 import time
 
 from .benchmark import (BenchmarkUncertain, rotation_offsets, run_benchmark, storage_bytes,
-                        verify_rotation, window_seed)
+                        verify_rotation, window_seed, window_slot)
 from .client import AdbClient, CliError, PROFILE_ROUNDS
-from . import diskstats
+from . import diskstats, regions
 from .identity import installed_apk
 from .report import save_reports
 
@@ -95,7 +95,7 @@ def select_volumes(rows, args):
 def guid_map(volumes):
     result = {(v.get("guid") or "").casefold(): v for v in volumes}
     if "" in result or len(result) != len(volumes):
-        raise CliError("Mode changes require a unique GUID for each selected volume")
+        raise CliError("A unique GUID is required for each selected volume")
     return result
 
 
@@ -228,7 +228,7 @@ def storage_group(client, args, mode, volume, config, seed):
             "started": started, "finished": finished, "partition_io": counters}
 
 
-def schedule(args, original, volume_count):
+def schedule(args, original, volume_count, *, seed=None):
     """Use the same ordered steps for preview and execution, including mode transitions."""
     modes = [original] if args.mode == "auto" else [args.mode]
     if args.mode == "both":
@@ -249,11 +249,16 @@ def schedule(args, original, volume_count):
     default_warmup, default_samples = PROFILE_ROUNDS[args.profile]
     warmup = args.warmup if args.warmup is not None else default_warmup
     samples = args.samples if args.samples is not None else default_samples
+    seed = args.seed if seed is None else seed
+    split = args.mode == "both" and args.windows == "rotate"
+    layout = dict(mode=args.mode, batches=args.batches, split_modes=split)
     for step in steps:
-        step["seed"] = window_seed(args.seed, args.windows, step["batch"], warmup + samples)
+        slot, slots = window_slot(layout, step["batch"], step["mode"])
+        step["seed"] = window_seed(seed, args.windows, slot, warmup + samples)
     groups = len(steps) * len(targets) * (1 if args.crypto_only else volume_count)
     payload = storage_bytes(args.profile, warmup + samples, args.write)
     return dict(modes=modes, steps=steps, windows=args.windows, volume_count=volume_count, groups=groups,
+                seed=seed, requested_seed=args.seed, split_modes=split, window_slots=slots,
                 warmup=warmup, samples=samples, required=sorted(required),
                 reauthorizations=changes, restore_mode=current != original,
                 cache_drops=groups if args.drop_page_cache else 0,
@@ -268,12 +273,26 @@ def prepare(client, args, *, preview=False):
     volumes = [] if args.crypto_only else select_volumes(client.command("volume.list")["volumes"], args)
     plan = schedule(args, original, len(volumes))
     if args.windows == "rotate":
-        # Cached capacity may differ from the core. Always verify exact exports too.
-        for volume in volumes:
-            info = volume_info(client, volume)
-            if info["size_bytes"] and info["sector_size_bytes"]:
-                rotation_offsets(args.profile, args.seed, plan["warmup"] + plan["samples"],
-                                 args.batches, info["size_bytes"], info["sector_size_bytes"])
+        rounds = plan["warmup"] + plan["samples"]
+        if args.avoid:
+            targets = guid_map(volumes)
+            prior = regions.history(args.avoid, targets)
+            sizes = {}
+            for guid, volume in targets.items():
+                info = volume_info(client, volume)
+                sizes[guid] = (info["size_bytes"], info["sector_size_bytes"])
+            seed = regions.allocate(args.profile, args.seed, rounds, plan["window_slots"], sizes, prior)
+            plan = schedule(args, original, len(volumes), seed=seed)
+            plan["avoid_reports"] = len(args.avoid)
+            plan["avoid_ranges"] = sum(map(len, prior.values()))
+            if not preview:
+                plan["excluded"] = prior
+        else:
+            for volume in volumes:
+                info = volume_info(client, volume)
+                if info["size_bytes"] and info["sector_size_bytes"]:
+                    rotation_offsets(args.profile, args.seed, rounds, plan["window_slots"],
+                                     info["size_bytes"], info["sector_size_bytes"])
     if plan["reauthorizations"]:
         if args.device_path:
             raise CliError("Use --volume-label instead of a device path when switching modes")
@@ -293,7 +312,6 @@ def preview_plan(args):
         plan["labels"] = [v["label"] for v in volumes]
         plan["missing_permissions"] = sorted(set(plan["required"]).difference(status["capabilities"]))
         plan["offline"] = False
-    plan["seed"] = args.seed
     plan["write"] = args.write
     plan["profile"] = args.profile
     plan["workload"] = "key_stretch" if args.crypto_only else "storage"
@@ -309,6 +327,7 @@ def evaluate(client, args, directory):
     expected = guid_map(volumes) if plan["reauthorizations"] else None
     settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "windows", "seed", "samples", "warmup", "write",
                                                "crypto_only", "compare_crypto", "drop_page_cache")}
+    settings.update(seed=plan["seed"], split_modes=plan["split_modes"])
     report = {"schema_version": 3, "state": "running", "groups": [], "crypto_microbenchmark": [],
               "metadata": {"time": now(), "app": status, "apk": installed_apk(client),
                            "environment": environment(client), "settings": settings, "plan": plan,
@@ -316,6 +335,7 @@ def evaluate(client, args, directory):
     meta = report["metadata"]
     save_reports(directory, report)
     attempted = False
+    layouts = {}
     try:
         for step in plan["steps"]:
             batch, mode = step["batch"], step["mode"]
@@ -337,6 +357,9 @@ def evaluate(client, args, directory):
                         print(f"Batch {batch}/{args.batches}: {mode} / {volume['label']} / {args.profile}", flush=True)
                         group = storage_group(client, args, mode, volume, config, step["seed"])
                         verify_rotation(group["result"], settings, batch)
+                        regions.check_layout(group["result"], settings, layouts)
+                        if "excluded" in plan:
+                            regions.verify_history(group["result"], plan["excluded"])
                         report["groups"].append(dict(group, batch=batch))
                         save_reports(directory, report)
             sample["after"] = conditions(client)

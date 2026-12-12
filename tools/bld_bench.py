@@ -8,19 +8,21 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from .bld.benchmark import validate_report, verify_rotation, window_seed
+    from .bld.benchmark import window_seed
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from .bld.comparison import compare
     from .bld.evaluation import environment, evaluate, preview_plan
     from .bld.identity import installed_apk
+    from .bld.regions import load_report
     from .bld.report import save_reports
     from .bld.stability import stability
 else:
-    from bld.benchmark import validate_report, verify_rotation, window_seed
+    from bld.benchmark import window_seed
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from bld.comparison import compare
     from bld.evaluation import environment, evaluate, preview_plan
     from bld.identity import installed_apk
+    from bld.regions import load_report
     from bld.report import save_reports
     from bld.stability import stability
 
@@ -58,8 +60,10 @@ def parse_args(argv):
     warmup = run.add_mutually_exclusive_group()
     warmup.add_argument("--warmup", type=int, help="warmup rounds, 0..8")
     warmup.add_argument("--skip-warmup", dest="warmup", action="store_const", const=0, help=argparse.SUPPRESS)
-    run.add_argument("--windows", choices=("repeat", "rotate"), default="repeat",
-                     help="reuse read windows or advance the seed by a full job each batch")
+    run.add_argument("--windows", choices=("repeat", "rotate"),
+                     help="rotate by default for multi-batch storage runs; repeat for cache tests")
+    run.add_argument("--avoid", type=Path, action="append", default=[], metavar="RESULTS_JSON",
+                     help="avoid read regions from a previous report by volume GUID (repeatable, online)")
     run.add_argument("--seed", type=int, default=42)
     cache = run.add_mutually_exclusive_group()
     cache.add_argument("--drop-page-cache", action="store_true",
@@ -111,6 +115,11 @@ def parse_args(argv):
     if args.crypto_only and (args.device_path or args.volume_label or args.all_volumes or
                              args.write or args.drop_page_cache or args.mode != "auto"):
         parser.error("--crypto-only cannot be combined with volume, mode, cache or write options")
+    if args.windows is None:
+        rotate = bool(args.avoid) or (args.batches > 1 and not args.crypto_only and not args.drop_page_cache)
+        args.windows = "rotate" if rotate else "repeat"
+    if args.avoid and (args.windows != "rotate" or getattr(args, "start_mode", None)):
+        parser.error("--avoid requires online planning with rotating windows")
     if args.windows == "rotate" and (args.crypto_only or args.drop_page_cache):
         parser.error("--windows rotate requires a storage job with preserved page cache")
     if args.drop_page_cache:
@@ -120,28 +129,11 @@ def parse_args(argv):
     try:
         warm, samples = PROFILE_ROUNDS[args.profile]
         rounds = (args.warmup if args.warmup is not None else warm) + (args.samples or samples)
-        window_seed(args.seed, args.windows, args.batches, rounds)
+        window_seed(args.seed, args.windows, args.batches * (2 if args.mode == "both" else 1), rounds)
         benchmark_extras("validation", warmup=args.warmup, samples=args.samples, seed=args.seed)
     except CliError as exc:
         parser.error(str(exc))
     return args
-
-
-def load_report(path):
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or data.get("schema_version") != 3:
-        raise CliError("Use a bld_bench results.json (schema 3), not a single bench export")
-    for group in data["groups"]:
-        plan = data["metadata"]["settings"]
-        result = group["result"]
-        batch = group.get("batch", 1)
-        seed = window_seed(plan["seed"], plan.get("windows", "repeat"), batch,
-                           result["warmup_rounds"] + result["samples"])
-        validate_report(result, group["volume"], job_id=result["job_id"], mode=group["mode"],
-                        profile=plan["profile"], warmup=plan["warmup"], samples=plan["samples"],
-                        seed=seed, write=plan["write"])
-        verify_rotation(result, plan, batch)
-    return data
 
 
 def main(argv=None):

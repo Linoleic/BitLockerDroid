@@ -83,7 +83,7 @@ class EvaluationTests(unittest.TestCase):
         args = bld_bench.parse_args(["plan", "--write", "--mode", "both", "--batches", "3"])
         with patch.object(ev, "AdbClient", return_value=self.client):
             plan = ev.preview_plan(args)
-        self.assertEqual(["status", "volume.list"], self.client.commands)
+        self.assertEqual(["status", "volume.list", "volume.info"], self.client.commands)
         self.assertEqual(["WRITE_BENCHMARK"], plan["missing_permissions"])
         self.assertEqual(6, plan["groups"])
         self.assertEqual(6 * (16 * 2**20 + 4 * (16 * 2**20 + 50 * 4096)), plan["write_bytes"])
@@ -127,7 +127,7 @@ class EvaluationTests(unittest.TestCase):
             ev.select_volumes([volume(), volume("NX", "cd"), volume("NX", "ef")], args)
 
     def test_batches_alternate_without_unnecessary_mode_switches(self):
-        report = self.evaluate("--mode", "both", "--batches", "2", "--compare-crypto")
+        report = self.evaluate("--mode", "both", "--batches", "2", "--compare-crypto", "--windows", "repeat")
         self.assertEqual(["non-root", "root"], self.client.switches)
         self.assertEqual([(1, "root"), (1, "non-root"), (2, "non-root"), (2, "root")],
                          [(g["batch"], g["mode"]) for g in report["groups"][::2]])

@@ -28,11 +28,11 @@ def rotating():
 
 
 class WindowTests(unittest.TestCase):
-    def test_preview_pairs_modes_and_includes_warmup(self):
+    def test_preview_separates_modes_and_includes_warmup(self):
         args = bld_bench.parse_args(["plan", "--start-mode", "root", "--mode", "both", "--batches", "3",
                                      "--profile", "standard", "--windows", "rotate"])
         steps = preview_plan(args)["steps"]
-        self.assertEqual([42, 42, 55, 55, 68, 68], [s["seed"] for s in steps])
+        self.assertEqual([42, 81, 94, 55, 68, 107], [s["seed"] for s in steps])
         args.windows = "repeat"
         self.assertEqual([42] * 6, [s["seed"] for s in preview_plan(args)["steps"]])
 

@@ -35,14 +35,23 @@ def window_seed(seed, policy, batch, rounds):
     return value
 
 
+def window_slot(settings, batch, mode):
+    batches = settings.get("batches", 1)
+    if type(batches) is not int or type(batch) is not int or not 1 <= batch <= batches <= 30:
+        raise CliError("Invalid rotation batch count")
+    if settings.get("split_modes"):
+        if settings["mode"] != "both" or mode not in ("root", "non-root"):
+            raise CliError("Invalid split-mode window plan")
+        return batch + (batches if mode == "non-root" else 0), batches * 2
+    return batch, batches
+
+
 def verify_rotation(result, settings, batch):
     """Mirror BenchmarkPlan.window, checking the entire plan against the real volume."""
     if settings.get("windows", "repeat") != "rotate":
         return
     rounds = result["warmup_rounds"] + result["samples"]
-    batches = settings["batches"]
-    if type(batches) is not int or not 1 <= batch <= batches <= 30:
-        raise CliError("Invalid rotation batch count")
+    batch, batches = window_slot(settings, batch, result.get("mode"))
     seed = settings["seed"]
     expected = window_seed(seed, "rotate", batch, rounds)
     _expect(result, seed=expected)
@@ -54,11 +63,14 @@ def verify_rotation(result, settings, batch):
             _expect(row["measurements"][key], offset_bytes=offset)
 
 
+class WindowOverlap(CliError):
+    """This candidate seed would reuse a window."""
+
+
 def rotation_offsets(profile, seed, rounds, batches, volume_size, sector):
     start = 64 * max(sector, 512)
     read_mb, _, _, _, region_mb = _WORKLOADS[profile]
     offsets = {}
-    ranges = []
     for key, size in (("seq_read", read_mb * _MIB), ("rand_4k_read", region_mb * _MIB)):
         count = (volume_size - start) // size
         offsets[key] = []
@@ -67,12 +79,18 @@ def rotation_offsets(profile, seed, rounds, batches, volume_size, sector):
         shift = count // 2 if key == "rand_4k_read" else 0
         for n in range(batches * rounds):
             offset = start + (seed + n + shift) % count * size
-            ranges.append((offset, offset + size))
             offsets[key].append(offset)
-    ranges.sort()
+    ranges = planned_ranges(profile, offsets)
     if any(end > next_start for (_, end), (next_start, _) in zip(ranges, ranges[1:])):
-        raise CliError("Sequential and random read windows overlap. Change seed or reduce the workload.")
+        raise WindowOverlap("Sequential and random read windows overlap. Change seed or reduce the workload.")
     return offsets
+
+
+def planned_ranges(profile, offsets):
+    read_mb, _, _, _, region_mb = _WORKLOADS[profile]
+    return sorted((start, start + size * _MIB)
+                  for key, size in (("seq_read", read_mb), ("rand_4k_read", region_mb))
+                  for start in offsets[key])
 
 
 def _require(condition, field):

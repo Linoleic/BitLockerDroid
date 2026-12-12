@@ -60,7 +60,8 @@ python tools/bld_bench.py run --mode both --all-volumes --profile standard
 python tools/bld_bench.py run --volume-label NC --compare-crypto
 python tools/bld_bench.py run --crypto-only
 python tools/bld_bench.py report '<RUN_DIR>/results.json'
-python tools/bld_bench.py run --volume-label NC --volume-label NX --profile standard --batches 3 --windows rotate
+python tools/bld_bench.py run --volume-label NC --volume-label NX --profile standard --batches 3
+python tools/bld_bench.py plan --volume-label NC --profile standard --batches 3 --avoid '<PREVIOUS>/results.json'
 python tools/bld_bench.py stability '<RUN_DIR>/results.json'
 python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 ```
@@ -118,10 +119,20 @@ python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 
 ### 跨批次读取窗口与分区计数
 
-- 正式存储回归建议显式使用 `--windows rotate`。第 *b* 批的种子为 `基础种子 + (b − 1) × (预热轮数 + 正式轮数)`，例如 Standard 默认三批为 42、55、68。相同实验配置在不同版本上生成相同计划。Benchmark v2 的种子同时影响随机块顺序和写入载荷，比较时须保持策略与基础种子一致。
-- `rotate` 在同一卷、模式及加速条件内检查全部顺序读窗口和随机读区域互不重叠。在线预览与执行前会用可用的卷容量缓存预检，离线预览只计算种子。每组完成后再按引擎返回的容量、扇区大小和实际偏移核验，若窗口冲突或卷太小则停止。可减少批次、轮数或更换种子。不同模式、加速条件及多次独立运行仍会复用同一计划，需另行控制缓存。
+- 多批存储实验默认使用 `--windows rotate`，单批默认使用 `repeat`。第 *b* 批的种子为 `基础种子 + (b − 1) × (预热轮数 + 正式轮数)`，例如 Standard 默认三批为 42、55、68。相同实验配置在不同版本上生成相同计划。Benchmark v2 的种子同时影响随机块顺序和写入载荷，比较时须保持策略与基础种子一致。
+- `rotate` 在同一卷、模式及加速条件内检查全部顺序读窗口和随机读区域互不重叠。在线预览与执行前会用可用的卷容量缓存预检，离线预览只计算种子。每组完成后再按引擎返回的容量、扇区大小和实际偏移核验，若窗口冲突或卷太小则停止。可减少批次、轮数或更换种子。双模式轮换时，Root 使用前半组窗口，免 Root 使用后半组，与启动模式无关。Standard 三批的种子分别为 42、55、68 和 81、94、107。单批双模式也可显式传入 `--windows rotate`。同批硬件加速开关对照仍共用窗口。
 - `--windows repeat` 保留旧版默认行为，各批重复同一组窗口，适合测量重复访问。无策略字段的旧报告按 `repeat` 解析。`--drop-page-cache` 仍是独立的冷缓存专项，仅允许 `repeat`、只读、0+1。轮换窗口不能保证冷缓存。
 - Root 模式在任务前后读取目标分区的 Linux 块设备统计，不主动提权。报告记录读请求、读取量和累计读耗时。无权限、分区身份变化或计数器回退时显示不可用。统计包括预读和同分区其他进程的活动，读写测试还会包含回读校验。它反映分区层请求，不能直接推算缓存命中率或介质物理读取量。免 Root 跳过此项。
+
+### 避开历史读取区域
+
+在线 `plan` 和 `run` 可重复传入 `--avoid <旧实验>/results.json`。该选项启用轮换，按卷 GUID 排除历史报告中的顺序读取区域和完整随机窗口，包含预热及报告继承的排除区域。每份输入至少要匹配一个所选卷。若报告未完成，只能避开已经保存的组。工具不会扫描未指定的报告。没有历史记录的卷仍按当前计划分配。
+
+从 `--seed` 开始依次尝试最多 4096 个候选种子，为所有目标卷选择同一个可用起始种子。预览显示 `requested_seed`、实际 `seed` 和去重后的 `avoid_ranges`。运行时重新计算计划并在本地 JSON 保存排除区域。若找不到可行计划，请减少批次或更换起始种子。离线预览缺少卷身份和容量，不能与 `--avoid` 组合。
+
+需要复现同一组窗口时，使用记录的实际种子及相同参数，省略 `--avoid`。跨版本配对时请给两边传入同一套排除记录，或共同使用已确定的种子。若仅在后一次实验中避开前一次实验，读取范围将不同，`compare` 会拒绝配对。
+
+Root 只读报告会标记分区读请求为零或读取量低于逻辑读取量的组，并保留全部原始成绩。零请求表示本次未观察到该分区的读请求。即使观察到足量分区读取，预读和其他进程也可能掩盖缓存影响。
 
 ### 同版本波动分析
 
