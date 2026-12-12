@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="volume_more_actions">More volume actions</string>
+    <string name="volume_free_space_unknown">%1$s total · Free space unknown</string>
+    <string name="volume_capacity_unknown">Capacity unknown</string>
+</resources>

@@ -110,10 +110,10 @@ Representative benchmarks measured on Qualcomm Snapdragon 8 Gen 2 (Android 16, L
 2. **Connect & Authorize**: Plug in your USB OTG drive. In Non-Root mode, approve the system USB permission prompt; in Root mode, grant superuser access in KernelSU / Magisk / APatch.
 3. **Unlock**: Tap **Unlock** on the volume card and enter your password or 48-digit recovery key (verify the displayed Recovery Key ID; optionally enable "Remember credential").
 4. **Access & Safe Eject**:
-   - Tap **Open** to browse and manage files in the system "Files" app.
-   - In Root mode, tap **Virtual mount to real directory** to expose `/storage/XXXX-XXXX` to third-party apps.
+   - Tap **Open files** to browse and manage files in the system "Files" app.
+   - In Root mode, choose **Mount to system folder** from the volume menu to expose `/storage/XXXX-XXXX` to third-party apps.
    - **Close volume** and **Close all volumes** flush and close active encrypted sessions while keeping the USB device connected.
-   - Before unplugging, tap **Eject device** in the device header and wait for completion.
+   - Before unplugging, tap **Safely eject** in the device header and wait for completion.
 
 ---
 
@@ -148,8 +148,8 @@ For environment setup, NDK CMake build options, and Linux host verification tool
 
 ## FAQ
 
-- **Q: How do "Close volume" and "Eject device" differ?**  
-  **A**: **Close volume** and **Close all volumes** wait for active writes to finish, flush the filesystem, and close the encrypted session while keeping the physical device connected. Before unplugging, use **Eject device**, which closes all volumes on that device, checks for active users, and issues SCSI cache sync and spin-down commands.
+- **Q: How do "Close volume" and "Safely eject" differ?**\
+  **A**: **Close volume** and **Close all volumes** wait for active writes to finish, flush the filesystem, and close the encrypted session while keeping the physical device connected. Before unplugging, use **Safely eject**, which closes all volumes on that device, checks for active users, and issues SCSI cache sync and spin-down commands.
 - **Q: What is the Recovery Key ID used for?**  
   **A**: A drive may have multiple historical recovery keys. The unlock dialog displays the volume's Recovery Key ID so you can match it against your Microsoft account ([account.microsoft.com/devices/recoverykey](https://account.microsoft.com/devices/recoverykey)).
 - **Q: Why do some apps not see `/storage/XXXX-XXXX` after virtual mounting?**  

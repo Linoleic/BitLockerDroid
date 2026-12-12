@@ -3,8 +3,6 @@ package com.bitlockerdroid.ui.volumes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,9 +12,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -66,7 +65,8 @@ fun DeviceGroupCard(
 ) {
     val canEjectDevice = (group.hasUnlocked || group.hasDetected) && !group.physicalDiskPath.startsWith("storage:")
     val ejectLabel = stringResource(R.string.eject_device)
-    var isExpanded by remember { mutableStateOf(true) }
+    var isExpanded by rememberSaveable(group.physicalDiskPath) { mutableStateOf(true) }
+    var selectedId by rememberSaveable(group.physicalDiskPath) { mutableStateOf<String?>(null) }
     var showCloseVolumesConfirm by remember(group.deviceKey) { mutableStateOf(false) }
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -111,7 +111,7 @@ fun DeviceGroupCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
                 .border(1.dp, outlineColor.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
         ) {
-            val useCompactHeader = isCompact || maxWidth < 680.dp
+            val useCompactHeader = isCompact || maxWidth < 680.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -226,7 +226,7 @@ fun DeviceGroupCard(
                                 } else {
                                     Icon(
                                         painter = painterResource(id = R.drawable.ic_eject),
-                                        contentDescription = ejectLabel,
+                                        contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -267,11 +267,14 @@ fun DeviceGroupCard(
                         // Expand / Collapse Chevron
                         AppIconButton(
                             onClick = { isExpanded = !isExpanded },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = null,
+                                contentDescription = stringResource(
+                                    if (isExpanded) R.string.hide_device_partitions else R.string.show_device_partitions,
+                                    group.deviceName
+                                ),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -335,11 +338,14 @@ fun DeviceGroupCard(
                         // Expand / Collapse Chevron
                         AppIconButton(
                             onClick = { isExpanded = !isExpanded },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = null,
+                                contentDescription = stringResource(
+                                    if (isExpanded) R.string.hide_device_partitions else R.string.show_device_partitions,
+                                    group.deviceName
+                                ),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -406,7 +412,7 @@ fun DeviceGroupCard(
                                     } else {
                                         Icon(
                                             painter = painterResource(id = R.drawable.ic_eject),
-                                            contentDescription = ejectLabel,
+                                            contentDescription = null,
                                             modifier = Modifier.size(15.dp),
                                             tint = MaterialTheme.colorScheme.onErrorContainer
                                         )
@@ -455,13 +461,16 @@ fun DeviceGroupCard(
 
         // Child Partitions List
         AnimatedVisibility(visible = isExpanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            VolumePanels(
+                group = group,
+                activeMounts = activeMounts,
+                shareStates = shareStates,
+                selectedId = selectedId,
+                onSelect = { selectedId = it }
+            ) { selection, compactPane ->
                 // 1. Detected Locked BitLocker Volumes
                 if (group.hasDetected) {
-                    if (group.hasUnlocked || group.hasUnencrypted) {
+                    if (selection == null && (group.hasUnlocked || group.hasUnencrypted)) {
                         SectionHeader(
                             title = stringResource(R.string.device_group_locked_header),
                             count = group.detectedVolumes.size,
@@ -469,26 +478,21 @@ fun DeviceGroupCard(
                         )
                     }
                     group.detectedVolumes.forEach { detected ->
+                        if (selection != null && selection != detected.devicePath) return@forEach
                         key(detected.devicePath) {
                             val hasSavedCredential = remember(detected.guid, savedCredentialGuids) {
                                 !detected.guid.isNullOrBlank() && detected.guid.lowercase() in savedCredentialGuids
                             }
-                            val onUnlock = remember(detected.devicePath, onUnlockDetected) { { onUnlockDetected(detected.devicePath) } }
-                            val onBiometricUnlock = remember(detected.devicePath, onBiometricUnlockDetected) {
-                                if (onBiometricUnlockDetected != null) { { onBiometricUnlockDetected(detected.devicePath) } } else null
-                            }
-                            val onDisaster = remember(detected.devicePath) { { onDisasterDetectedClick(detected) } }
-
                             DetectedVolumeCard(
                                 volume = detected,
                                 hasSavedCredential = hasSavedCredential,
                                 canBiometric = canBiometric,
                                 painters = painters,
                                 onMountReadOnlyChange = onMountReadOnlyChange,
-                                onUnlock = onUnlock,
-                                onBiometricUnlock = onBiometricUnlock,
-                                onDisasterClick = onDisaster,
-                                isCompact = isCompact
+                                onUnlock = { onUnlockDetected(detected.devicePath) },
+                                onBiometricUnlock = onBiometricUnlockDetected?.let { unlock -> { unlock(detected.devicePath) } },
+                                onDisasterClick = { onDisasterDetectedClick(detected) },
+                                isCompact = isCompact || compactPane
                             )
                         }
                     }
@@ -496,7 +500,7 @@ fun DeviceGroupCard(
 
                 // 2. Unlocked Volumes
                 if (group.hasUnlocked) {
-                    if (group.hasDetected || group.hasUnencrypted) {
+                    if (selection == null && (group.hasDetected || group.hasUnencrypted)) {
                         SectionHeader(
                             title = stringResource(R.string.device_group_unlocked_header),
                             count = group.unlockedVolumes.size,
@@ -504,18 +508,11 @@ fun DeviceGroupCard(
                         )
                     }
                     group.unlockedVolumes.forEach { volume ->
+                        if (selection != null && selection != volume.devicePath) return@forEach
                         key(volume.devicePath) {
-                            val vMount = activeMounts[volume.devicePath]
-                                ?: activeMounts.values.firstOrNull { !volume.guid.isNullOrBlank() && it.volumeGuid.equals(volume.guid, ignoreCase = true) }
+                            val vMount = volume.findMount(activeMounts)
                             val effectiveShareGuid = volume.guid ?: volume.devicePath
                             val shareState = shareStates[effectiveShareGuid]
-                            val onOpen = remember(volume.devicePath, onOpenVolume) { { onOpenVolume(volume.devicePath) } }
-                            val onClose = remember(volume.devicePath, onCloseVolume) { { onCloseVolume(volume.devicePath) } }
-                            val onBenchmark = remember(volume.devicePath) { { onBenchmarkClick(volume.devicePath) } }
-                            val onLanShare = remember(volume.devicePath) { { onLanShareClick(volume) } }
-                            val onRepair = remember(volume.devicePath) { { onRepairClick(volume) } }
-                            val onDiagnostic = remember(volume.devicePath) { { onDiagnosticClick(volume) } }
-                            val onDisaster = remember(volume.devicePath) { { onDisasterUnlockedClick(volume) } }
 
                             UnlockedVolumeCard(
                                 volume = volume,
@@ -524,16 +521,16 @@ fun DeviceGroupCard(
                                 painters = painters,
                                 isVirtualMountSupported = isVirtualMountSupported,
                                 onMountReadOnlyChange = onMountReadOnlyChange,
-                                onOpen = onOpen,
-                                onClose = onClose,
-                                onBenchmarkClick = onBenchmark,
-                                onLanShareClick = onLanShare,
-                                onRepairClick = onRepair,
-                                onDiagnosticClick = onDiagnostic,
-                                onDisasterClick = onDisaster,
+                                onOpen = { onOpenVolume(volume.devicePath) },
+                                onClose = { onCloseVolume(volume.devicePath) },
+                                onBenchmarkClick = { onBenchmarkClick(volume.devicePath) },
+                                onLanShareClick = { onLanShareClick(volume) },
+                                onRepairClick = { onRepairClick(volume) },
+                                onDiagnosticClick = { onDiagnosticClick(volume) },
+                                onDisasterClick = { onDisasterUnlockedClick(volume) },
                                 isEjecting = ejectingPaths.contains(volume.devicePath) || operationStates[volume.devicePath]?.outcome == VolumeOperationOutcome.RUNNING,
                                 operation = operationStates[volume.devicePath]?.takeIf { it.outcome == VolumeOperationOutcome.RUNNING },
-                                isCompact = isCompact
+                                isCompact = isCompact || compactPane
                             )
                         }
                     }
@@ -541,7 +538,7 @@ fun DeviceGroupCard(
 
                 // 3. Unencrypted Volumes
                 if (group.hasUnencrypted) {
-                    if (group.hasDetected || group.hasUnlocked) {
+                    if (selection == null && (group.hasDetected || group.hasUnlocked)) {
                         SectionHeader(
                             title = stringResource(R.string.device_group_unencrypted_header),
                             count = group.unencryptedVolumes.size,
@@ -549,12 +546,12 @@ fun DeviceGroupCard(
                         )
                     }
                     group.unencryptedVolumes.forEach { unenc ->
+                        if (selection != null && selection != unenc.id) return@forEach
                         key(unenc.id) {
-                            val onOpen = remember(unenc.id, onOpenUnencrypted) { { onOpenUnencrypted(unenc) } }
                             UnencryptedVolumeCard(
                                 volume = unenc,
-                                onOpen = onOpen,
-                                isCompact = isCompact
+                                onOpen = { onOpenUnencrypted(unenc) },
+                                isCompact = isCompact || compactPane
                             )
                         }
                     }

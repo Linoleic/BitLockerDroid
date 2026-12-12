@@ -13,7 +13,7 @@
     <string name="invalid_recovery_key">Recovery key must be 48 digits in 8 groups of 6</string>
     <string name="unlock_success">Drive unlocked</string>
     <string name="unlock_failed">Wrong password or recovery key</string>
-    <string name="no_volumes">No mounted BitLocker volumes.\n\nConnect an encrypted drive or tap Scan.</string>
+    <string name="no_volumes">Connect a USB drive, then scan for volumes.</string>
     <string name="detected_volumes_header">Locked volumes detected</string>
     <string name="detected_unlock">Unlock</string>
     <string name="detected_hint">BitLocker drive detected. Tap Unlock to enter credentials.</string>
@@ -24,12 +24,12 @@
     <string name="unencrypted_hint">This device is not encrypted and is managed natively by Android.</string>
     <string name="refresh">Refresh</string>
     <string name="lock">Lock</string>
-    <string name="open">Open</string>
+    <string name="open">Open files</string>
     <string name="open_failed">Cannot open this volume</string>
     <string name="locked">Volume locked</string>
     <string name="scan">Scan</string>
     <string name="use_password">Use password</string>
-    <string name="unlocked_volumes_header">Mounted Volumes</string>
+    <string name="unlocked_volumes_header">Unlocked volumes</string>
     <string name="scanning">Scanning devices…</string>
     <string name="scan_completed">Scan completed, %1$d BitLocker volumes found</string>
     <string name="log_title">Diagnostic Log</string>
@@ -44,7 +44,7 @@
     <string name="log_export_privacy_note">The export includes an environment summary, app logs, and recent crash records. Recognized sensitive fields are hidden.</string>
     <string name="log_cleared">Log cleared</string>
     <string name="close">Close</string>
-    <string name="mounted">Mounted</string>
+    <string name="mounted">Unlocked</string>
     <string name="writable">Read / Write</string>
     <string name="read_only">Read-Only</string>
     <string name="tab_drives">Drives</string>
@@ -95,8 +95,8 @@
     <string name="notification_listener_label">BitUnlocker Drive Notification Filter</string>
     <string name="settings_hide_svi">Hide System Metadata Folder (SVI)</string>
     <string name="settings_hide_svi_desc">Hide Windows-generated SVI folders in the file manager</string>
-    <string name="eject_device">Eject device</string>
-    <string name="closed_device_eject_hint">The device remains connected. Use Eject device before unplugging.</string>
+    <string name="eject_device">Safely eject</string>
+    <string name="closed_device_eject_hint">The device remains connected. Use Safely eject before unplugging.</string>
     <string name="safe_eject">Safe Eject</string>
     <string name="safe_ejecting">Ejecting…</string>
     <string name="safe_eject_success">Drive \"%1$s\" write synchronization and stop completed.</string>
@@ -109,8 +109,8 @@
     <string name="volume_close_confirm_title">Close all volumes on this device?</string>
     <string name="volume_close_confirm_message">This syncs pending writes, stops sharing and virtual mounts, and closes the unlocked volumes. This action does not request a device disconnect; you must unlock the volumes again to access them. This does not make the device safe to unplug.</string>
     <string name="volume_close_confirm_action">Close all volumes</string>
-    <string name="volume_close_success">Closed %1$d volume(s); the device remains connected. Use Eject device before unplugging, or unlock again to access files.</string>
-    <string name="volume_close_none">No open volumes remained. Use Eject device before unplugging.</string>
+    <string name="volume_close_success">Closed %1$d volume(s). Choose Safely eject before unplugging.</string>
+    <string name="volume_close_none">No open volumes remained. Use Safely eject before unplugging.</string>
     <string name="volume_close_failed">Could not close volumes: %1$s</string>
     <string name="volume_close_in_progress">A volume operation is already running for this device.</string>
     <string name="volume_operation_close">Closing volumes</string>
@@ -181,7 +181,7 @@
     <string name="device_connected">Connected</string>
     <string name="locked_status">Locked</string>
     <string name="locked_status_with_size">%1$s · Locked</string>
-    <string name="no_unlocked_volumes_empty">No mounted encrypted volumes</string>
+    <string name="no_unlocked_volumes_empty">No volumes found</string>
     <string name="credential_cleared_toast">Credential cleared for this device</string>
     <string name="read_log_failed">Failed to read log: %1$s</string>
     <string name="no_app_log">(No app logs yet)</string>
@@ -219,7 +219,7 @@
     <string name="mount_path_copied">Mount path copied</string>
     <string name="copy_mount_path">Copy Mount Path</string>
     <string name="mount_failed_toast">Mount failed: %1$s</string>
-    <string name="virtual_mount_to_storage">Mount to Real Directory</string>
+    <string name="virtual_mount_to_storage">Mount to system folder</string>
     <string name="unmount_virtual_mount">Unmount</string>
     <string name="mount_success_toast">Mounted to %1$s</string>
     <string name="unmount_success_toast">Unmounted</string>
@@ -248,7 +248,7 @@
     <string name="diagnostic_overall_healthy">Filesystem structure is healthy and clean</string>
     <string name="diagnostic_overall_dirty_only">Structure is intact; unclean unmount flag only</string>
     <string name="diagnostic_overall_corrupt">Structural errors found; PC repair recommended</string>
-    <string name="hardware_details_title">Hardware &amp; Volume Details</string>
+    <string name="hardware_details_title">Volume details</string>
     <string name="collapse">Collapse ▲</string>
     <string name="expand">Expand ▼</string>
     <string name="device_node">Block Device Node</string>
@@ -276,11 +276,9 @@
     <string name="volume_health">Volume Health</string>
     <string name="health_dirty">Dirty</string>
     <string name="health_clean">Clean</string>
-    <string name="readonly_mode_title">Read-Only Protection</string>
+    <string name="readonly_mode_title">Read-only protection</string>
     <string name="readonly_mode_on">Read-Only</string>
     <string name="readonly_mode_off">Read / Write</string>
-    <string name="readonly_mode_desc_on">Write and modification prohibited</string>
-    <string name="readonly_mode_desc_off">Full read and write access allowed</string>
     <string name="benchmark_btn">Benchmark</string>
     <string name="copy_field_format">Copy %1$s</string>
 
@@ -394,7 +392,7 @@
     <!-- Mode Switching Strings -->
     <string name="cancel">Cancel</string>
     <string name="switch_mode_title">Switch Working Mode</string>
-    <string name="switch_mode_msg_with_volumes">There are %1$d mounted encrypted volume(s). Switching modes will finish writes, flush caches, close all volumes, and restart the app. The disk stays online.\n\nClose all volumes and restart now?</string>
+    <string name="switch_mode_msg_with_volumes">There are %1$d unlocked encrypted volume(s). Switching modes will finish writes, flush caches, close all volumes, and restart the app. The disk stays online.\n\nClose all volumes and restart now?</string>
     <string name="switch_mode_msg_idle">Switching working mode requires restarting the app to apply the new driver architecture.\n\nRestart now?</string>
     <string name="switch_mode_confirm_eject_restart">Close Volumes &amp; Restart</string>
     <string name="switch_mode_confirm_restart">Restart Now</string>
@@ -457,7 +455,7 @@
     <string name="dump_cancelled">Export cancelled</string>
 
     <!-- LAN Wireless Sharing -->
-    <string name="lan_share_title">LAN Wireless Sharing</string>
+    <string name="lan_share_title">LAN sharing</string>
     <string name="lan_share_channel_name">LAN File Sharing Service</string>
     <string name="lan_share_channel_desc">Shows status and quick stop action for LAN file sharing</string>
     <string name="lan_share_notif_title">Sharing: %1$s</string>
@@ -561,7 +559,7 @@
     <string name="device_group_partitions_count">%1$d Partitions</string>
     <string name="device_group_partition_single">1 Partition</string>
     <string name="device_group_locked_header">BitLocker Locked Partitions</string>
-    <string name="device_group_unlocked_header">Mounted Partitions</string>
+    <string name="device_group_unlocked_header">Unlocked partitions</string>
     <string name="device_group_unencrypted_header">Native Storage Partitions</string>
     <string name="device_smart_telemetry_btn">Disk Health</string>
     <string name="partition_number_format">Partition %1$d</string>

@@ -14,8 +14,8 @@
     <string name="invalid_recovery_key">恢复密钥必须为 8 组各 6 位的有效数字 (共 48 位)</string>
     <string name="unlock_success">驱动器解锁成功</string>
     <string name="unlock_failed">解锁失败：密码或恢复密钥错误</string>
-    <string name="no_volumes">暂无已挂载的 BitLocker 卷。\n\n请连接外接加密设备或点击扫描。</string>
-    <string name="unlocked_volumes_header">已挂载卷</string>
+    <string name="no_volumes">连接 USB 存储设备后，点击下方按钮扫描分区。</string>
+    <string name="unlocked_volumes_header">已解锁卷</string>
     <string name="detected_volumes_header">已识别但未解锁的卷</string>
     <string name="detected_unlock">解锁</string>
     <string name="detected_hint">检测到加密特征，点击解锁输入凭据。</string>
@@ -26,7 +26,7 @@
     <string name="unencrypted_hint">该存储设备未加密，由 Android 系统原生管理。</string>
     <string name="refresh">刷新</string>
     <string name="lock">安全锁定</string>
-    <string name="open">打开</string>
+    <string name="open">打开文件</string>
     <string name="open_failed">无法在文件管理器中定位该卷</string>
     <string name="locked">卷已锁定并释放句柄</string>
     <string name="scan">扫描设备</string>
@@ -44,7 +44,7 @@
     <string name="log_export_privacy_note">导出内容包含环境摘要、应用日志和最近崩溃记录，已识别的敏感字段会被隐藏。</string>
     <string name="log_cleared">日志已清空</string>
     <string name="close">关闭</string>
-    <string name="mounted">已挂载</string>
+    <string name="mounted">已解锁</string>
     <string name="writable">可读写</string>
     <string name="read_only">只读</string>
     <string name="tab_drives">驱动器</string>
@@ -96,8 +96,8 @@
     <string name="settings_hide_svi">隐藏系统元数据文件夹 (SVI)</string>
     <string name="settings_hide_svi_desc">在文件管理器中隐藏 Windows 自动生成的 SVI 目录</string>
     <string name="safe_eject">安全弹出</string>
-    <string name="eject_device">弹出设备</string>
-    <string name="closed_device_eject_hint">设备仍保持连接。拔盘前请先点击“弹出设备”。</string>
+    <string name="eject_device">安全弹出</string>
+    <string name="closed_device_eject_hint">设备仍保持连接。拔盘前请先点击“安全弹出”。</string>
     <string name="safe_ejecting">正在安全同步与弹出…</string>
     <string name="safe_eject_success">【%1$s】写入同步与停盘已完成。</string>
     <string name="safe_eject_part_success">【%1$s】已安全关闭。同盘仍有其他分区在使用，请勿拔出设备</string>
@@ -109,8 +109,8 @@
     <string name="volume_close_confirm_title">关闭此设备的全部卷？</string>
     <string name="volume_close_confirm_message">此操作会同步待写入数据、停止共享和虚拟挂载，并关闭已解锁的卷。此操作不会主动断开磁盘；再次访问需要手动重新解锁。本操作不表示设备可以拔出。</string>
     <string name="volume_close_confirm_action">关闭全部卷</string>
-    <string name="volume_close_success">已关闭 %1$d 个卷，设备仍连接。拔盘前请先点击“弹出设备”；访问卷需重新解锁。</string>
-    <string name="volume_close_none">没有仍处于打开状态的卷。拔盘前请先点击“弹出设备”。</string>
+    <string name="volume_close_success">已关闭 %1$d 个卷。拔盘前请点击“安全弹出”。</string>
+    <string name="volume_close_none">没有仍处于打开状态的卷。拔盘前请先点击“安全弹出”。</string>
     <string name="volume_close_failed">关闭卷失败：%1$s</string>
     <string name="volume_close_in_progress">此设备已有卷操作正在进行。</string>
     <string name="volume_operation_close">正在关闭卷</string>
@@ -181,7 +181,7 @@
     <string name="device_connected">已连接</string>
     <string name="locked_status">未解锁</string>
     <string name="locked_status_with_size">%1$s · 未解锁</string>
-    <string name="no_unlocked_volumes_empty">暂无已挂载的加密盘</string>
+    <string name="no_unlocked_volumes_empty">未发现可用卷</string>
     <string name="credential_cleared_toast">已清除该设备凭据</string>
     <string name="read_log_failed">读取日志失败: %1$s</string>
     <string name="no_app_log">(暂无应用日志)</string>
@@ -219,7 +219,7 @@
     <string name="mount_path_copied">挂载路径已复制</string>
     <string name="copy_mount_path">复制挂载路径</string>
     <string name="mount_failed_toast">挂载失败: %1$s</string>
-    <string name="virtual_mount_to_storage">虚拟挂载至真实目录</string>
+    <string name="virtual_mount_to_storage">挂载到系统目录</string>
     <string name="unmount_virtual_mount">卸载</string>
     <string name="mount_success_toast">已虚拟挂载至 %1$s</string>
     <string name="unmount_success_toast">已卸载虚拟挂载</string>
@@ -248,7 +248,7 @@
     <string name="diagnostic_overall_healthy">文件系统结构完好且处于干净状态</string>
     <string name="diagnostic_overall_dirty_only">结构完好，仅存在未安全弹出的软标记</string>
     <string name="diagnostic_overall_corrupt">检测到结构性异常，建议电脑端修复</string>
-    <string name="hardware_details_title">详细硬件与卷参数</string>
+    <string name="hardware_details_title">卷详情</string>
     <string name="collapse">收起 ▲</string>
     <string name="expand">展开 ▼</string>
     <string name="device_node">底层设备节点</string>
@@ -276,11 +276,9 @@
     <string name="volume_health">卷健康状态</string>
     <string name="health_dirty">异常 (Dirty)</string>
     <string name="health_clean">正常 (Clean)</string>
-    <string name="readonly_mode_title">只读保护模式</string>
+    <string name="readonly_mode_title">只读保护</string>
     <string name="readonly_mode_on">只读</string>
     <string name="readonly_mode_off">读写</string>
-    <string name="readonly_mode_desc_on">禁止写入与修改文件</string>
-    <string name="readonly_mode_desc_off">允许完整读写与修改</string>
     <string name="benchmark_btn">基准测速</string>
     <string name="copy_field_format">复制 %1$s</string>
 
@@ -394,7 +392,7 @@
     <!-- 模式切换相关文本 -->
     <string name="cancel">取消</string>
     <string name="switch_mode_title">切换工作模式</string>
-    <string name="switch_mode_msg_with_volumes">当前有 %1$d 个已挂载的加密卷。切换模式将先完成写入、同步缓存并关闭所有卷，再重启应用。磁盘会保持在线。\n\n是否关闭所有卷并重启应用？</string>
+    <string name="switch_mode_msg_with_volumes">当前有 %1$d 个已解锁的加密卷。切换模式将先完成写入、同步缓存并关闭所有卷，再重启应用。磁盘会保持在线。\n\n是否关闭所有卷并重启应用？</string>
     <string name="switch_mode_msg_idle">切换工作模式需要重启应用以生效新的底层驱动架构。\n\n是否立即重启应用？</string>
     <string name="switch_mode_confirm_eject_restart">关闭卷并重启</string>
     <string name="switch_mode_confirm_restart">立即重启</string>
@@ -457,7 +455,7 @@
     <string name="dump_cancelled">已取消导出</string>
 
     <!-- 局域网无线共享 -->
-    <string name="lan_share_title">局域网无线共享</string>
+    <string name="lan_share_title">局域网共享</string>
     <string name="lan_share_channel_name">局域网文件共享服务</string>
     <string name="lan_share_channel_desc">显示局域网共享服务的运行状态与快速停止操作</string>
     <string name="lan_share_notif_title">正在共享: %1$s</string>
@@ -561,7 +559,7 @@
     <string name="device_group_partitions_count">%1$d 个分区</string>
     <string name="device_group_partition_single">1 个分区</string>
     <string name="device_group_locked_header">待解锁加密分区</string>
-    <string name="device_group_unlocked_header">已挂载分区</string>
+    <string name="device_group_unlocked_header">已解锁分区</string>
     <string name="device_group_unencrypted_header">原生存储分区</string>
     <string name="device_smart_telemetry_btn">磁盘健康</string>
     <string name="partition_number_format">分区 %1$d</string>

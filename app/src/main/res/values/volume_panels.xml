@@ -1,0 +1,6 @@
+<resources>
+    <string name="show_device_partitions">Show partitions on %1$s</string>
+    <string name="hide_device_partitions">Hide partitions on %1$s</string>
+    <string name="partition_system_mounted">System mount active</string>
+    <string name="partition_shared">Sharing on LAN</string>
+</resources>

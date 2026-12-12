@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bitlockerdroid.R
@@ -75,14 +74,6 @@ fun VolumesTabContent(
     var diagnosticTarget by remember { mutableStateOf<UnlockedVolume?>(null) }
     var smartHealthTarget by remember { mutableStateOf<String?>(null) }
 
-    val isCompact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
-    val cardModifier = remember {
-        Modifier
-            .fillMaxWidth()
-            .widthIn(max = 720.dp)
-            .graphicsLayer { }
-    }
-
     val painters = rememberVolumeCardPainters()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -113,50 +104,49 @@ fun VolumesTabContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                latestTerminalOperations.forEach { operation ->
-                    VolumeOperationStatus(operation, terminal = true) {
-                        UnlockManager.volumeOperations.dismiss(operation.devicePath, operation.id)
+                    latestTerminalOperations.forEach { operation ->
+                        VolumeOperationStatus(operation, terminal = true) {
+                            UnlockManager.volumeOperations.dismiss(operation.devicePath, operation.id)
+                        }
                     }
-                }
-                val deviceGroups = remember(unlockedVolumes, detectedVolumes, unencryptedVolumes) {
-                    DeviceGroupBuilder.buildGroups(unlockedVolumes, detectedVolumes, unencryptedVolumes)
-                }
+                    val deviceGroups = remember(unlockedVolumes, detectedVolumes, unencryptedVolumes) {
+                        DeviceGroupBuilder.buildGroups(unlockedVolumes, detectedVolumes, unencryptedVolumes)
+                    }
 
-                deviceGroups.forEach { group ->
-                    androidx.compose.runtime.key(group.deviceKey) {
-                        DeviceGroupCard(
-                            group = group,
-                            isVirtualMountSupported = isVirtualMountSupported,
-                            canBiometric = canBiometric,
-                            savedCredentialGuids = savedCredentialGuids,
-                            ejectingPaths = ejectingPaths,
-                            painters = painters,
-                            activeMounts = activeMounts,
-                            shareStates = shareStates,
-                            operationStates = operationStates,
-                            isCompact = isCompact,
-                            onMountReadOnlyChange = onMountReadOnlyChange,
-                            onOpenVolume = onOpenVolume,
-                            onCloseVolume = onCloseVolume,
-                            onUnlockDetected = onUnlockDetected,
-                            onBiometricUnlockDetected = onBiometricUnlockDetected,
-                            onOpenUnencrypted = onOpenUnencrypted,
-                            onBenchmarkClick = { path -> benchmarkTarget = path },
-                            onLanShareClick = { vol -> lanShareTarget = vol },
-                            onRepairClick = { vol -> repairTarget = vol },
-                            onDiagnosticClick = { vol -> diagnosticTarget = vol },
-                            onDisasterUnlockedClick = { vol -> disasterUnlockedTarget = vol },
-                            onDisasterDetectedClick = { det -> disasterDetectedTarget = det },
-                            onSmartHealthClick = { diskPath -> smartHealthTarget = diskPath },
-                            onEjectGroup = onEjectGroup,
-                            onCloseGroup = onCloseGroup,
-                            modifier = cardModifier
-                        )
+                    deviceGroups.forEach { group ->
+                        androidx.compose.runtime.key(group.physicalDiskPath) {
+                            DeviceGroupCard(
+                                group = group,
+                                isVirtualMountSupported = isVirtualMountSupported,
+                                canBiometric = canBiometric,
+                                savedCredentialGuids = savedCredentialGuids,
+                                ejectingPaths = ejectingPaths,
+                                painters = painters,
+                                activeMounts = activeMounts,
+                                shareStates = shareStates,
+                                operationStates = operationStates,
+                                onMountReadOnlyChange = onMountReadOnlyChange,
+                                onOpenVolume = onOpenVolume,
+                                onCloseVolume = onCloseVolume,
+                                onUnlockDetected = onUnlockDetected,
+                                onBiometricUnlockDetected = onBiometricUnlockDetected,
+                                onOpenUnencrypted = onOpenUnencrypted,
+                                onBenchmarkClick = { path -> benchmarkTarget = path },
+                                onLanShareClick = { vol -> lanShareTarget = vol },
+                                onRepairClick = { vol -> repairTarget = vol },
+                                onDiagnosticClick = { vol -> diagnosticTarget = vol },
+                                onDisasterUnlockedClick = { vol -> disasterUnlockedTarget = vol },
+                                onDisasterDetectedClick = { det -> disasterDetectedTarget = det },
+                                onSmartHealthClick = { diskPath -> smartHealthTarget = diskPath },
+                                onEjectGroup = onEjectGroup,
+                                onCloseGroup = onCloseGroup,
+                                modifier = Modifier.widthIn(max = 1200.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-    }
     }
 
     // Hoisted Dialogs

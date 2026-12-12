@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="volume_more_actions">更多卷操作</string>
+    <string name="volume_free_space_unknown">共 %1$s · 剩余空间未知</string>
+    <string name="volume_capacity_unknown">容量未知</string>
+</resources>
