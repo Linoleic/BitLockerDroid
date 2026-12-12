@@ -38,6 +38,35 @@ def _warmup(values):
     return "、".join(f"{v:.3f}" for v in values) or "—"
 
 
+def apk_digest(meta):
+    start = meta.get("apk", {}).get("sha256")
+    end = meta.get("apk_end", {}).get("sha256")
+    if start and start == end and re.fullmatch("[a-f0-9]{64}", start):
+        return start
+    return None
+
+
+def _context(lines, meta):
+    digest = apk_digest(meta)
+    if digest:
+        title = "分包组合指纹" if meta["apk"].get("split_count") else "APK SHA-256"
+        lines.extend([f"{title} `{digest}`", ""])
+    else:
+        lines.extend(["APK 指纹未知或未完成首尾核验。", ""])
+    if not meta.get("conditions"):
+        return
+    lines.extend(["| 批次 | 模式 | 电量 (%) | 电池温度 (°C) | 热状态 | 省电模式 |",
+                  "| ---: | --- | --- | --- | --- | --- |"])
+    for step in meta["conditions"]:
+        cells = []
+        for key in ("battery_percent", "battery_temperature_c", "thermal_status", "power_save"):
+            values = [step.get(side, {}).get(key) for side in ("before", "after")]
+            cells.append(" → ".join(str(v) if v is not None else "—" for v in values))
+        mode = "Root" if step["mode"] == "root" else "免 Root"
+        lines.append(f"| {step['batch']} | {mode} | " + " | ".join(cells) + " |")
+    lines.extend(["", "每项为该模式测试前 → 测试后。热状态 0 表示采样时系统未报告热限制。", ""])
+
+
 def _storage(lines, number, group):
     result = group["result"]
     mode = "Root" if group["mode"] == "root" else "免 Root"
@@ -49,6 +78,18 @@ def _storage(lines, number, group):
         f"{result['profile']}，种子 {result['seed']}，预热 {result['warmup_rounds']} 轮，"
         f"正式 {result['samples']} 轮。AES 加速{switches[config.get('aes_enabled')]}，"
         f"SHA-256 加速{switches[config.get('sha2_enabled')]}。写入校验（{verification}）。", "",
+    ])
+    if "volume_info" in group:
+        info = group["volume_info"]
+
+        def gib(key):
+            value = info.get(key)
+            return f"{value / 2**30:.2f} GiB" if value is not None else "未知"
+
+        lines.extend([f"{info.get('filesystem') or '未知文件系统'} · {info.get('cipher') or '未知算法'} · "
+                        f"扇区 {info.get('sector_size_bytes') or '未知'} B · "
+                        f"容量 {gib('size_bytes')} · 可用 {gib('free_bytes')}", ""])
+    lines.extend([
         "| 项目 | 有效速率 | 预热各轮 | 中位数 | P25 | P75 | 四分位距 | 最小值 | 最大值 | 同步合计 (ms) |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
@@ -90,6 +131,7 @@ def _markdown(report):
     details = [f"{label} {env[key]}" for key, label in fields.items() if env.get(key) is not None]
     if details:
         lines.extend([" · ".join(details), ""])
+    _context(lines, meta)
     if report["state"] != "completed":
         lines.extend(["**仅含已记录的结果，不能作为完整基线。**", ""])
     if report["groups"]:

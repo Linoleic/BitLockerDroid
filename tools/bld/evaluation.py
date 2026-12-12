@@ -8,6 +8,7 @@ import time
 
 from .benchmark import BenchmarkUncertain, run_benchmark, storage_bytes
 from .client import AdbClient, CliError, PROFILE_ROUNDS
+from .identity import installed_apk
 from .report import save_reports
 
 STRETCH_ROUNDS = 1_048_576
@@ -18,11 +19,21 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def environment(client):
+def conditions(client):
     battery = client.shell("dumpsys battery")
     level = re.search(r"^\s*level: (\d+)", battery, re.M)
     temperature = re.search(r"^\s*temperature: (-?\d+)", battery, re.M)
     thermal = re.search(r"Thermal Status:\s*(\d+)", client.shell("dumpsys thermalservice"))
+    return {
+        "time": now(),
+        "battery_percent": int(level[1]) if level else None,
+        "battery_temperature_c": int(temperature[1]) / 10 if temperature else None,
+        "thermal_status": int(thermal[1]) if thermal else None,
+        "power_save": client.shell("settings get global low_power"),
+    }
+
+
+def environment(client):
     return {
         "model": client.shell("getprop ro.product.model"),
         "android": client.shell("getprop ro.build.version.release"),
@@ -30,11 +41,18 @@ def environment(client):
         "soc": client.shell("getprop ro.soc.model"),
         "abi": client.shell("getprop ro.product.cpu.abi"),
         "kernel": client.shell("uname -r"),
-        "battery_percent": int(level[1]) if level else None,
-        "battery_temperature_c": int(temperature[1]) / 10 if temperature else None,
-        "thermal_status": int(thermal[1]) if thermal else None,
-        "power_save": client.shell("settings get global low_power"),
+        **conditions(client),
     }
+
+
+def volume_info(client, volume):
+    info = client.command("volume.info", ("target:s:" + volume["id"],))
+    if (info["id"] != volume["id"] or info.get("unlocked") is not True
+            or (info.get("guid") or "").casefold() != (volume.get("guid") or "").casefold()
+            or info.get("read_only") != volume.get("read_only")):
+        raise CliError("Volume identity, lock or write protection changed before benchmark")
+    return {k: info.get(k) for k in ("filesystem", "cipher", "sector_size_bytes", "size_bytes",
+                                     "free_bytes", "partition_size_bytes", "partition_offset_bytes")}
 
 
 def check_access(status, required):
@@ -183,6 +201,7 @@ def crypto_group(client, args, hardware):
 def storage_group(client, args, mode, volume, config):
     if config.get("mode") != mode:
         raise CliError("Access mode changed before benchmark")
+    info = volume_info(client, volume)
     if args.drop_page_cache:
         command = shlex.join(["su", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches && echo dropped"])
         if client.shell(command) != "dropped":
@@ -192,7 +211,7 @@ def storage_group(client, args, mode, volume, config):
                            samples=args.samples, seed=args.seed, write=args.write, timeout=args.timeout)
     if client.command("config.get") != config:
         raise CliError("Hardware configuration or access mode changed during benchmark")
-    return {"mode": mode, "volume": volume, "crypto": config, "result": result,
+    return {"mode": mode, "volume": volume, "volume_info": info, "crypto": config, "result": result,
             "started": started, "finished": now()}
 
 
@@ -266,7 +285,10 @@ def evaluate(client, args, directory):
     settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "seed", "samples", "warmup", "write",
                                                "crypto_only", "compare_crypto", "drop_page_cache")}
     report = {"schema_version": 3, "state": "running", "groups": [], "crypto_microbenchmark": [],
-              "metadata": {"time": now(), "app": status, "environment": environment(client), "settings": settings, "plan": plan}}
+              "metadata": {"time": now(), "app": status, "apk": installed_apk(client),
+                           "environment": environment(client), "settings": settings, "plan": plan,
+                           "conditions": []}}
+    meta = report["metadata"]
     save_reports(directory, report)
     attempted = False
     try:
@@ -277,6 +299,8 @@ def evaluate(client, args, directory):
                 switch(client, mode)
                 current = mode
                 volumes = reacquire(client, mode, expected, args, required)
+            sample = {"batch": batch, "mode": mode, "before": conditions(client)}
+            meta["conditions"].append(sample)
             for target in step["targets"]:
                 if args.crypto_only:
                     group = crypto_group(client, args, target)
@@ -289,6 +313,12 @@ def evaluate(client, args, directory):
                         group = storage_group(client, args, mode, volume, config)
                         report["groups"].append(dict(group, batch=batch))
                         save_reports(directory, report)
+            sample["after"] = conditions(client)
+            save_reports(directory, report)
+        meta["apk_end"] = installed_apk(client)
+        if (meta["apk"].get("sha256") and meta["apk_end"].get("sha256")
+                and meta["apk"] != meta["apk_end"]):
+            raise CliError("Installed APK changed during the experiment")
         report["state"] = "completed"
     except BenchmarkUncertain:
         if attempted:

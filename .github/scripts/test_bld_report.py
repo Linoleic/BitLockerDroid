@@ -53,6 +53,18 @@ class ReportTest(unittest.TestCase):
         with csv_path.open(encoding="utf-8-sig", newline="") as stream:
             return (self.directory / "report.md").read_text(encoding="utf-8"), list(csv.DictReader(stream))
 
+    def test_context_preserves_zero_and_unknown_values(self):
+        data = example()
+        apk = {"sha256": "a" * 64}
+        step = dict(batch=1, mode="root", before={"thermal_status": 0}, after={"thermal_status": 1})
+        data["metadata"].update(apk=apk, apk_end=apk, conditions=[step])
+        data["groups"][0]["volume_info"] = dict(filesystem="NTFS", cipher="AES-128",
+                                               sector_size_bytes=512, size_bytes=2**30, free_bytes=None)
+        md, _ = self.render(data)
+        self.assertIn("a" * 64, md)
+        self.assertIn("0 → 1", md)
+        self.assertIn("NTFS · AES-128 · 扇区 512 B · 容量 1.00 GiB · 可用 未知", md)
+
     def test_warmup_excluded_and_rates_weighted_by_time(self):
         md, rows = self.render(example())
         self.assertIn("18.18 | 25.000 | 55.00 | 32.50 | 77.50 | 45.00", md)

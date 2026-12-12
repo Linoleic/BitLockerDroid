@@ -5,7 +5,7 @@ import re
 from statistics import mean, median
 
 from .client import CliError, PROFILE_ROUNDS
-from .report import _TESTS, _label, _rate
+from .report import _TESTS, _label, _rate, apk_digest
 
 
 def _require(condition, reason):
@@ -98,7 +98,8 @@ def _source(data):
     version, when = meta["app"].get("version", ""), meta.get("time", "")
     version = version if re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,39}", version) else "未知版本"
     when = when if re.fullmatch(r"[0-9T:Z.+-]{10,40}", when) else "未知时间"
-    return f"{version}（{when}）"
+    digest = apk_digest(meta)
+    return f"{version}（{when}，指纹 {digest[:12] if digest else '未知'}）"
 
 
 def _compare(before, after):
@@ -127,6 +128,30 @@ def _compare(before, after):
             _require(a == b, f"运行环境 {field} 不一致")
     if any(env.get("thermal_status") != 0 for env in envs):
         lines.append("- 起始热状态未知或非零，需排查热节流。")
+    for name, data in (("前", before), ("后", after)):
+        meta = data["metadata"]
+        first, last = (meta.get(k, {}).get("sha256") for k in ("apk", "apk_end"))
+        _require(not first or not last or first == last, "同一实验首尾 APK 指纹不一致")
+        if not apk_digest(meta):
+            lines.append(f"- {name}一份报告缺少已核验的 APK 指纹。")
+        steps = meta.get("conditions", [])
+        snapshots = [step.get(side, {}) for step in steps for side in ("before", "after")]
+        if not steps or any(s.get("thermal_status") != 0 for s in snapshots):
+            lines.append(f"- {name}一份报告的分批热状态未知或非零。")
+        power = {s.get("power_save") for s in snapshots} | {meta.get("environment", {}).get("power_save")}
+        _require(len(power.intersection({"0", "1"})) <= 1, "实验中途省电模式变化")
+    if not crypto:
+        fields = ("filesystem", "cipher", "sector_size_bytes")
+        missing = set()
+        for key in left:
+            groups = [*left[key].values(), *right[key].values()]
+            for field in fields:
+                values = {g.get("volume_info", {}).get(field) for g in groups}
+                if None in values:
+                    missing.add(field)
+                _require(len(values - {None}) <= 1, f"卷信息 {field} 不一致")
+        if missing:
+            lines.append("- 部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。")
     if batches < 3:
         lines.append("- 少于三批，仅供初步观察。")
     lines.extend(["- 尚未核实构建来源、实际设备、传输路径、批次独立性与全程温控。单次对比不能判定版本回归。",

@@ -32,6 +32,8 @@ class Tablet:
                         mode=self.mode, benchmark_version=2)
         if name == "volume.list":
             return {"volumes": [volume(mode=self.mode)]}
+        if name == "volume.info":
+            return dict(volume(mode=self.mode), filesystem="NTFS", cipher="AES-128", sector_size_bytes=512)
         if name == "config.get":
             return dict(mode=self.mode, aes_enabled=self.aes, sha2_enabled=self.sha,
                         aes_supported=True, sha2_supported=True)
@@ -51,7 +53,7 @@ class Tablet:
 class EvaluationTests(unittest.TestCase):
     def setUp(self):
         self.client = Tablet()
-        for key in ("environment", "save_reports", "run_benchmark"):
+        for key in ("environment", "save_reports", "run_benchmark", "conditions", "installed_apk"):
             patcher = patch.object(ev, key, return_value={})
             setattr(self, key, patcher.start())
             self.addCleanup(patcher.stop)
@@ -107,6 +109,28 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual([True, False, True, False, False, True, False, True],
                          [g["crypto"]["aes_enabled"] for g in report["groups"]])
         self.assertTrue(self.client.aes and self.client.sha)
+
+    def test_trace_conditions_and_apk_per_experiment(self):
+        self.installed_apk.return_value = {"sha256": "a" * 64}
+        self.conditions.side_effect = [{"thermal_status": i} for i in range(4)]
+        report = self.evaluate("--mode", "both")
+        meta = report["metadata"]
+        self.assertEqual(meta["apk"], meta["apk_end"])
+        self.assertEqual([0, 2], [step["before"]["thermal_status"] for step in meta["conditions"]])
+        self.assertEqual([1, 3], [step["after"]["thermal_status"] for step in meta["conditions"]])
+        self.assertEqual(["NTFS", "NTFS"], [g["volume_info"]["filesystem"] for g in report["groups"]])
+
+    def test_apk_change_invalidates_completed_jobs(self):
+        self.installed_apk.side_effect = [{"sha256": "a" * 64}, {"sha256": "b" * 64}]
+        with self.assertRaisesRegex(CliError, "APK changed"):
+            self.evaluate("--mode", "both")
+        self.assertEqual("failed", self.save_reports.call_args.args[1]["state"])
+        self.assertEqual("root", self.client.mode)
+
+    def test_volume_mismatch_stops_before_job(self):
+        with self.assertRaisesRegex(CliError, "Volume identity"):
+            ev.volume_info(self.client, volume(guid="cd"))
+        self.run_benchmark.assert_not_called()
 
     def test_crypto_batches(self):
         report = self.evaluate("--crypto-only", "--batches", "2")
@@ -194,3 +218,14 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(0, bld_bench.main(["report", str(source), "--output-dir", tmp]))
             self.assertEqual(1, len(list(Path(tmp).glob("*/report.md"))))
             adb.assert_not_called()
+
+
+class ConditionsTest(unittest.TestCase):
+    def test_android_units_and_unknowns(self):
+        with patch("tools.bld.evaluation.AdbClient") as client:
+            client.shell.side_effect = ["  level: 70\n  temperature: 325", "Thermal Status: 2", "0",
+                                        "", "", "1"]
+            values = ev.conditions(client)
+            self.assertEqual((70, 32.5, 2), (values["battery_percent"], values["battery_temperature_c"],
+                                            values["thermal_status"]))
+            self.assertIsNone(ev.conditions(client)["thermal_status"])

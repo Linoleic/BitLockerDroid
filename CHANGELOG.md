@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 新增
 
-- 性能评估支持预览读写量、分批交替测试和离线对比报告。
+- 性能评估支持预览读写量、分批交替测试和离线对比报告。报告记录 APK 指纹、卷信息和各批次的温度与热状态。
 - APK 内置 `bld` 命令行客户端，可直接在 ADB Shell 中使用。支持切换访问模式、调整硬件加速和测试密钥拉伸。
 
 #### 变更
@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
-- Preview benchmark I/O, alternate test order across batches and compare reports offline.
+- Preview benchmark I/O, alternate test order across batches and compare reports offline. Reports include APK fingerprints, volume details and per-batch thermal readings.
 - Run the bundled `bld` client from ADB Shell. Both clients can switch access modes, configure hardware acceleration and benchmark key stretching.
 
 #### Changed

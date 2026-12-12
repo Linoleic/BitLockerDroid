@@ -57,6 +57,25 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual([output], list(root.glob("*/comparison.md")))
             adb.assert_not_called()
 
+    def test_trace_conflicts_and_different_builds(self):
+        old = fixture()
+        old["groups"][0]["volume_info"] = {"filesystem": "NTFS", "cipher": "AES-128"}
+        old["metadata"].update(apk={"sha256": "a" * 64}, apk_end={"sha256": "a" * 64})
+        new = deepcopy(old)
+        new["metadata"].update(apk={"sha256": "b" * 64}, apk_end={"sha256": "b" * 64})
+        self.assertIn("b" * 12, compare(old, new))
+        for change in (
+            lambda d: d["groups"][0]["volume_info"].update(cipher="AES-XTS-128"),
+            lambda d: d["groups"][0]["volume_info"].update(filesystem="FAT32"),
+            lambda d: d["metadata"]["apk_end"].update(sha256="c" * 64),
+            lambda d: d["metadata"].update(conditions=[{"before": {"power_save": "0"},
+                                                        "after": {"power_save": "1"}}]),
+        ):
+            altered = deepcopy(new)
+            change(altered)
+            with self.assertRaises(CliError):
+                compare(old, altered)
+
     def test_legacy_default_rounds_and_label_change(self):
         old, new = fixture(), fixture()
         del old["metadata"]["plan"], old["metadata"]["settings"]["batches"], old["groups"][0]["batch"]
