@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
 
-from tools import bitlockerdroid
+from tools import bitlockerdroid, bld_cli
+from tools.bld import client as transport
 
 
 SERIAL = "tablet.example:5555"
@@ -23,17 +24,48 @@ def bundle(envelope):
     return f"Result: Bundle[{{json_base64={encoded.decode('ascii').rstrip('=')}}}]"
 
 
+class SharedClientTest(unittest.TestCase):
+    def test_legacy_entry_point_reuses_client_and_cli(self):
+        self.assertIs(bitlockerdroid.AdbClient, transport.AdbClient)
+        self.assertIs(bitlockerdroid.CliError, transport.CliError)
+        self.assertIs(bitlockerdroid.decode_bundle, transport.decode_bundle)
+        self.assertIs(bitlockerdroid.main, bld_cli.main)
+        self.assertIs(bitlockerdroid.dispatch, bld_cli.dispatch)
+
+    def test_selected_serial_and_deadlines_apply_to_both_call_paths(self):
+        with patch.object(transport.AdbClient, "_run") as run:
+            run.side_effect = [
+                f"List of devices attached\n{SERIAL}\tdevice\nother\toffline",
+                "16",
+                bundle({"ok": True, "data": {"authorized": False}}),
+            ]
+            client = transport.AdbClient()
+            self.assertEqual(client.serial, SERIAL)
+            self.assertEqual(client.shell("getprop ro.build.version.release", timeout=3), "16")
+            self.assertEqual(client.command("status", timeout=2), {"authorized": False})
+        prefix = ["adb", "-s", SERIAL, "shell", "-T"]
+        self.assertEqual(run.call_args_list[1], call([*prefix, "getprop ro.build.version.release"], timeout=3))
+        self.assertEqual(run.call_args_list[2].kwargs, {"timeout": 2})
+        self.assertEqual(run.call_args_list[2].args[0][:-1], prefix)
+
+    def test_batch_benchmark_rejects_invalid_types_and_never_defaults_to_write(self):
+        self.assertEqual(transport.benchmark_extras(ROOT_VOLUME), (f"target:s:{ROOT_VOLUME}",))
+        for options in ({"write": "false"}, {"samples": True}, {"warmup": 2.5}, {"profile": "other"}):
+            with self.subTest(options=options), self.assertRaises(transport.CliError):
+                transport.benchmark_extras(ROOT_VOLUME, **options)
+
+
 class BitLockerDroidCommandTest(unittest.TestCase):
     def invoke(self, arguments, envelope):
         devices = f"List of devices attached\n{SERIAL}\tdevice\n"
         stdout, stderr = StringIO(), StringIO()
-        with patch.object(bitlockerdroid.subprocess, "run") as run:
+        with patch.object(transport.subprocess, "run") as run:
             run.side_effect = [
                 subprocess.CompletedProcess([], 0, devices, ""),
                 subprocess.CompletedProcess([], 0, bundle(envelope), ""),
             ]
             with redirect_stdout(stdout), redirect_stderr(stderr):
-                exit_code = bitlockerdroid.main(["--serial", SERIAL, *arguments])
+                exit_code = bld_cli.main(["--serial", SERIAL, *arguments])
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args_list[0].args[0], ["adb", "devices"])
         *prefix, shell = run.call_args.args[0]
@@ -112,14 +144,14 @@ class BitLockerDroidCommandTest(unittest.TestCase):
             "config set hardware-sha non-root", "config set other off", "bench crypto --rounds 0",
             "bench crypto --rounds 1048577", "bench crypto --rounds 1.5", "bench crypto --write",
         ):
-            with self.subTest(arguments=arguments), patch.object(bitlockerdroid, "AdbClient") as client:
+            with self.subTest(arguments=arguments), patch.object(bld_cli, "AdbClient") as client:
                 with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
-                    bitlockerdroid.main(arguments.split())
+                    bld_cli.main(arguments.split())
                 self.assertEqual(error.exception.code, 2)
                 client.assert_not_called()
 
     def test_log_export_writes_complete_snapshot_without_printing_logs(self):
-        with TemporaryDirectory() as directory, patch.object(bitlockerdroid, "AdbClient") as client:
+        with TemporaryDirectory() as directory, patch.object(bld_cli, "AdbClient") as client:
             output = Path(directory) / "example.log"
             command = client.return_value.command
             command.side_effect = [
@@ -128,7 +160,7 @@ class BitLockerDroidCommandTest(unittest.TestCase):
             ]
             stdout = StringIO()
             with redirect_stdout(stdout):
-                code = bitlockerdroid.main(["log", "export", "--output", str(output)])
+                code = bld_cli.main(["log", "export", "--output", str(output)])
             self.assertEqual(code, 0)
             self.assertEqual(command.call_args_list, [
                 call("log.export", ("offset:i:0",)),
@@ -139,7 +171,7 @@ class BitLockerDroidCommandTest(unittest.TestCase):
             self.assertEqual(json.loads(stdout.getvalue()), {"output": str(output), "bytes": len(expected)})
 
     def test_invalid_log_continuation_preserves_old_file(self):
-        with TemporaryDirectory() as directory, patch.object(bitlockerdroid, "AdbClient") as client:
+        with TemporaryDirectory() as directory, patch.object(bld_cli, "AdbClient") as client:
             output = Path(directory) / "existing.log"
             output.write_bytes(b"previous log")
             client.return_value.command.side_effect = [
@@ -147,7 +179,7 @@ class BitLockerDroidCommandTest(unittest.TestCase):
                 {"text": "b", "next_offset": 1, "snapshot_id": "abc"},
             ]
             with redirect_stderr(StringIO()):
-                code = bitlockerdroid.main(["log", "export", "--output", str(output)])
+                code = bld_cli.main(["log", "export", "--output", str(output)])
             self.assertEqual(code, 1)
             self.assertEqual(output.read_bytes(), b"previous log")
             self.assertEqual(list(Path(directory).iterdir()), [output])
@@ -182,10 +214,10 @@ class BitLockerDroidCommandTest(unittest.TestCase):
                 ])
 
     def test_benchmark_profile_leaves_omitted_overrides_to_device(self):
-        with patch.object(bitlockerdroid, "AdbClient") as client, redirect_stdout(StringIO()):
+        with patch.object(bld_cli, "AdbClient") as client, redirect_stdout(StringIO()):
             command = client.return_value.command
             command.side_effect = [{"benchmark_version": 2}, {"job_id": "test-job"}]
-            code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, "--profile", "standard"])
+            code = bld_cli.main(["bench", "run", ROOT_VOLUME, "--profile", "standard"])
             self.assertEqual(code, 0)
             self.assertEqual(command.call_args_list, [
                 call("status"),
@@ -194,11 +226,11 @@ class BitLockerDroidCommandTest(unittest.TestCase):
 
     def test_benchmark_integer_overrides_include_zero_and_upper_limits(self):
         for warmup, samples, seed in ((0, 1, 0), (8, 30, 2147483647)):
-            with self.subTest(warmup=warmup), patch.object(bitlockerdroid, "AdbClient") as client:
+            with self.subTest(warmup=warmup), patch.object(bld_cli, "AdbClient") as client:
                 command = client.return_value.command
                 command.side_effect = [{"benchmark_version": 2}, {"job_id": "test-job"}]
                 with redirect_stdout(StringIO()):
-                    code = bitlockerdroid.main([
+                    code = bld_cli.main([
                         "bench", "run", ROOT_VOLUME, "--warmup", str(warmup), "--write",
                         "--samples", str(samples), "--seed", str(seed),
                     ])
@@ -211,21 +243,21 @@ class BitLockerDroidCommandTest(unittest.TestCase):
     def test_benchmark_rejects_out_of_range_before_dispatch(self):
         for option, value in (("--warmup", -1), ("--warmup", 9), ("--samples", 0),
                               ("--samples", 31), ("--seed", -1), ("--seed", 2147483648)):
-            with self.subTest(option=option, value=value), patch.object(bitlockerdroid, "AdbClient") as client:
+            with self.subTest(option=option, value=value), patch.object(bld_cli, "AdbClient") as client:
                 stderr = StringIO()
                 with redirect_stderr(stderr):
-                    code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, option, str(value)])
+                    code = bld_cli.main(["bench", "run", ROOT_VOLUME, option, str(value)])
                 self.assertEqual(code, 1)
                 self.assertIn(option, stderr.getvalue())
                 client.return_value.command.assert_not_called()
 
     def test_legacy_device_cannot_silently_ignore_new_benchmark_options(self):
         for option, value in (("--profile", "quick"), ("--warmup", "0"), ("--seed", "0")):
-            with self.subTest(option=option), patch.object(bitlockerdroid, "AdbClient") as client:
+            with self.subTest(option=option), patch.object(bld_cli, "AdbClient") as client:
                 command = client.return_value.command
                 command.return_value = {"api_version": 1}
                 with redirect_stderr(StringIO()):
-                    code = bitlockerdroid.main(["bench", "run", ROOT_VOLUME, "--write", option, value])
+                    code = bld_cli.main(["bench", "run", ROOT_VOLUME, "--write", option, value])
                 self.assertEqual(code, 1)
                 command.assert_called_once_with("status")
 

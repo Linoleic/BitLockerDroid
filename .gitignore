@@ -7,6 +7,11 @@ local.properties
 /tools/*
 !/tools/perf_eval.py
 !/tools/bitlockerdroid.py
+!/tools/bld_cli.py
+!/tools/bld_bench.py
+!/tools/bld/
+/tools/bld/*
+!/tools/bld/*.py
 /docs/
 
 # ============================================================
