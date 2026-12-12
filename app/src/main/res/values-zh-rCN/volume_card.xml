@@ -3,4 +3,8 @@
     <string name="volume_more_actions">更多卷操作</string>
     <string name="volume_free_space_unknown">共 %1$s · 剩余空间未知</string>
     <string name="volume_capacity_unknown">容量未知</string>
+    <string name="compact_volume_cards">紧凑卷卡片</string>
+    <string name="compact_volume_cards_desc">单列布局下，将卷标识收进详情，挂载、共享和测速移至更多菜单。</string>
+    <string name="protection_enabled">已禁止修改文件</string>
+    <string name="protection_disabled">读写权限取决于文件系统支持</string>
 </resources>

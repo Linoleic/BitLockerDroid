@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
-- 精简卷卡片，宽屏可在分区列表中切换查看卷详情。
+- 卷卡片直接显示标识和常用操作，单列可切换紧凑视图，宽屏支持分区列表与详情双栏。
 - 主页增加授权异常提示，ADB 权限支持分组查看、修改和撤销。
 
 #### 修复
@@ -35,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
-- Compact volume cards and a two-pane layout for browsing partitions on wide screens.
+- Show identifiers and common actions on volume cards, with optional compact cards in single-column layouts and a two-pane view on wide screens.
 - Show permission issues on the home screen and let users review, edit or revoke grouped ADB permissions.
 
 #### Fixed

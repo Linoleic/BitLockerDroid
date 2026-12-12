@@ -202,6 +202,21 @@ fun SettingsTabContent(
 
             // Group 3: Personalization (Theme & Language)
             SettingsGroup(title = stringResource(R.string.settings_header_appearance)) {
+                val context = LocalContext.current
+                var compactCards by remember { mutableStateOf(PreferenceHelper.compactVolumeCards(context)) }
+                SettingsSwitchItem(
+                    title = stringResource(R.string.compact_volume_cards),
+                    description = stringResource(R.string.compact_volume_cards_desc),
+                    checked = compactCards,
+                    onCheckedChange = {
+                        compactCards = it
+                        PreferenceHelper.setCompactVolumeCards(context, it)
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
                 var showThemeDialog by remember { mutableStateOf(false) }
                 var showLanguageDialog by remember { mutableStateOf(false) }
 

@@ -31,6 +31,7 @@ import com.bitlockerdroid.service.VolumeOperationOutcome
 import com.bitlockerdroid.service.VolumeOperationProgress
 import com.bitlockerdroid.service.VirtualStorageMountManager.VirtualMountInfo
 import com.bitlockerdroid.share.LanShareState
+import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.DeviceIdentity
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -70,6 +71,7 @@ fun DeviceGroupCard(
     var showCloseVolumesConfirm by remember(group.deviceKey) { mutableStateOf(false) }
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     val context = androidx.compose.ui.platform.LocalContext.current
+    val compactCards = remember(context) { PreferenceHelper.compactVolumeCards(context) }
     val diskOperation = remember(operationStates, group.physicalDiskPath) {
         operationStates.values
             .filter { it.diskPath == group.physicalDiskPath && it.outcome == VolumeOperationOutcome.RUNNING }
@@ -515,6 +517,7 @@ fun DeviceGroupCard(
                             val shareState = shareStates[effectiveShareGuid]
 
                             UnlockedVolumeCard(
+                                condensed = selection == null && compactCards,
                                 volume = volume,
                                 vMount = vMount,
                                 shareState = shareState,

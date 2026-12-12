@@ -339,6 +339,13 @@ object PreferenceHelper {
     /** The narrowly scoped repair-prompt filter is automatic only in Root mode. */
     fun isSuppressCorruptNotification(context: Context): Boolean = isUseRootAccess(context)
 
+    fun compactVolumeCards(context: Context): Boolean =
+        prefs(context).getBoolean("compact_volume_cards", false)
+
+    fun setCompactVolumeCards(context: Context, compact: Boolean) {
+        prefs(context).edit().putBoolean("compact_volume_cards", compact).apply()
+    }
+
     fun isHideSviFolder(context: Context): Boolean =
         prefs(context).getBoolean("hide_svi_folder", true)
 

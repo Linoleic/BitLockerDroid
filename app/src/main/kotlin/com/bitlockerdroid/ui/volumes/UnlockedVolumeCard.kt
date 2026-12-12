@@ -5,6 +5,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -73,6 +75,7 @@ fun UnlockedVolumeCard(
     onDisasterClick: () -> Unit,
     isEjecting: Boolean = false,
     operation: VolumeOperationProgress? = null,
+    condensed: Boolean = false,
     isCompact: Boolean = false
 ) {
     val context = LocalContext.current
@@ -94,12 +97,18 @@ fun UnlockedVolumeCard(
         )
     }
 
-    val subtitle = listOfNotNull(
+    val protection = PreferenceHelper.isVolumeReadOnly(context, volume.guid, volume.devicePath)
+    var readOnly by remember(volume.devicePath, volume.guid, protection) { mutableStateOf(protection) }
+    val setReadOnly: (Boolean) -> Unit = { enabled ->
+        PreferenceHelper.setVolumeReadOnly(context, volume.guid, volume.devicePath, enabled)
+        readOnly = enabled
+        onMountReadOnlyChange(enabled)
+    }
+    val partition = listOfNotNull(
         if (volume.partitionIndex > 0) stringResource(R.string.partition_number_format, volume.partitionIndex) else null,
-        volume.fsType.takeIf { it.isNotBlank() },
-        volume.cipher.takeIf { it.isNotBlank() },
-        stringResource(if (volume.canWrite) R.string.writable else R.string.read_only)
+        volume.partitionName.takeIf { it.isNotBlank() }
     ).joinToString(" · ")
+    val access = stringResource(if (volume.canWrite && !readOnly) R.string.writable else R.string.read_only)
 
     Column(
         modifier = modifier
@@ -140,40 +149,40 @@ fun UnlockedVolumeCard(
                 }
                 if (showMenu && !isEjecting) {
                     DropdownMenu(expanded = true, onDismissRequest = { showMenu = false }) {
-                        if (isVirtualMountSupported && vMount == null) {
+                        if (condensed) {
+                            if (isVirtualMountSupported && vMount == null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.virtual_mount_to_storage)) },
+                                    onClick = {
+                                        showMenu = false
+                                        mountVolume(context, volume)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.virtual_mount_to_storage)) },
+                                text = { Text(stringResource(R.string.lan_share_title)) },
                                 onClick = {
                                     showMenu = false
-                                    mountVolume(context, volume)
+                                    onLanShareClick()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.readonly_mode_title)) },
+                                trailingIcon = { Switch(checked = readOnly, onCheckedChange = null) },
+                                onClick = {
+                                    showMenu = false
+                                    setReadOnly(!readOnly)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.benchmark_btn)) },
+                                onClick = {
+                                    showMenu = false
+                                    onBenchmarkClick()
+                                }
+                            )
+                            HorizontalDivider()
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.lan_share_title)) },
-                            onClick = {
-                                showMenu = false
-                                onLanShareClick()
-                            }
-                        )
-                        val readOnly = PreferenceHelper.isVolumeReadOnly(context, volume.guid, volume.devicePath)
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.readonly_mode_title)) },
-                            trailingIcon = { Switch(checked = readOnly, onCheckedChange = null) },
-                            onClick = {
-                                showMenu = false
-                                PreferenceHelper.setVolumeReadOnly(context, volume.guid, volume.devicePath, !readOnly)
-                                onMountReadOnlyChange(!readOnly)
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.benchmark_btn)) },
-                            onClick = {
-                                showMenu = false
-                                onBenchmarkClick()
-                            }
-                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.diagnostic_action_btn)) },
                             onClick = {
@@ -192,8 +201,21 @@ fun UnlockedVolumeCard(
                 }
             }
         }
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        VolumeUsage(volume)
+        if (condensed) {
+            val summary = listOf(partition, volume.fsType, volume.cipher, access)
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (partition.isNotBlank()) MetaChip(partition)
+                if (volume.fsType.isNotBlank()) MetaChip(volume.fsType)
+                if (volume.cipher.isNotBlank()) MetaChip(volume.cipher)
+                if (volume.size > 0) MetaChip(DeviceIdentity.formatSize(volume.size))
+                MetaChip(access, MaterialTheme.colorScheme.primary)
+            }
+            VolumeIdentifiers(volume)
+        }
+        VolumeUsage(volume, showUnknown = condensed || detailsExpanded || volume.size <= 0L)
         operation?.let { VolumeOperationStatus(it) }
         SafWriteStatus(pendingWrites)
 
@@ -215,6 +237,48 @@ fun UnlockedVolumeCard(
             }
         }
 
+        if (!condensed) {
+            val canMount = isVirtualMountSupported && vMount == null
+            val canShare = shareState?.isRunning != true
+            if (canMount || canShare) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = if (isCompact) 1 else 2
+                ) {
+                    if (canMount) {
+                        FilledTonalButton(
+                            onClick = { mountVolume(context, volume) },
+                            enabled = !isEjecting,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(stringResource(R.string.virtual_mount_to_storage)) }
+                    }
+                    if (canShare) {
+                        FilledTonalButton(
+                            onClick = onLanShareClick,
+                            enabled = !isEjecting,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(stringResource(R.string.lan_share_title)) }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = readOnly, enabled = !isEjecting, role = Role.Switch, onValueChange = setReadOnly
+                ).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.readonly_mode_title), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(if (readOnly) R.string.protection_enabled else R.string.protection_disabled),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = readOnly, onCheckedChange = null, enabled = !isEjecting)
+            }
+        }
         if (vMount != null) {
             ActiveService(
                 title = stringResource(R.string.posix_mount_path),
@@ -247,8 +311,10 @@ fun UnlockedVolumeCard(
             )
         }
 
+        HorizontalDivider(color = outlineColor.copy(alpha = 0.6f))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (isCompact && !condensed) 2 else 4,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -262,6 +328,11 @@ fun UnlockedVolumeCard(
                     contentDescription = stringResource(if (detailsExpanded) R.string.collapse else R.string.expand),
                     modifier = Modifier.size(18.dp)
                 )
+            }
+            if (!condensed) {
+                TextButton(onClick = onBenchmarkClick, enabled = !isEjecting) {
+                    Text(stringResource(R.string.benchmark_btn))
+                }
             }
             AppButton(
                 onClick = onClose,
@@ -289,13 +360,16 @@ fun UnlockedVolumeCard(
                 Text(stringResource(R.string.open))
             }
         }
-        if (detailsExpanded) VolumeDetails(volume)
+        if (detailsExpanded) {
+            if (condensed) VolumeIdentifiers(volume)
+            VolumeDetails(volume)
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VolumeUsage(volume: UnlockedVolume) {
+private fun VolumeUsage(volume: UnlockedVolume, showUnknown: Boolean) {
     val capacityStats = remember(volume.usedBytes, volume.size, volume.freeBytes) {
         if (volume.size > 0L && volume.freeBytes in 0L..volume.size && volume.usedBytes in 0L..volume.size) {
             val usedFraction = (volume.usedBytes.toFloat() / volume.size.toFloat()).coerceIn(0f, 1f)
@@ -308,6 +382,7 @@ private fun VolumeUsage(volume: UnlockedVolume) {
     }
 
     if (capacityStats == null) {
+        if (!showUnknown) return
         val summary = if (volume.size > 0) {
             stringResource(R.string.volume_free_space_unknown, DeviceIdentity.formatSize(volume.size))
         } else {
@@ -407,14 +482,15 @@ private fun ActiveService(
 }
 
 @Composable
-private fun VolumeDetails(volume: UnlockedVolume) {
+private fun VolumeIdentifiers(volume: UnlockedVolume) {
+    if (volume.guid.isNullOrBlank() && volume.recoveryKeyId.isNullOrBlank()) return
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     Column(
         modifier = Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (!volume.guid.isNullOrBlank()) {
             VolumeDetailRow(stringResource(R.string.volume_guid), volume.guid, isMonospace = true) {
@@ -428,6 +504,19 @@ private fun VolumeDetails(volume: UnlockedVolume) {
                 Toast.makeText(context, R.string.recovery_id_copied, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+}
+
+@Composable
+private fun VolumeDetails(volume: UnlockedVolume) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         // 1. 底层块设备节点路径
         VolumeDetailRow(
             label = stringResource(R.string.device_node),

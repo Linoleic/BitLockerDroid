@@ -3,4 +3,8 @@
     <string name="volume_more_actions">More volume actions</string>
     <string name="volume_free_space_unknown">%1$s total · Free space unknown</string>
     <string name="volume_capacity_unknown">Capacity unknown</string>
+    <string name="compact_volume_cards">Compact volume cards</string>
+    <string name="compact_volume_cards_desc">In single-column view, move identifiers to details and extra actions to the menu.</string>
+    <string name="protection_enabled">File changes are blocked</string>
+    <string name="protection_disabled">Writes depend on filesystem support</string>
 </resources>

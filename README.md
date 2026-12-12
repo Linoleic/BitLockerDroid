@@ -111,7 +111,7 @@ Representative benchmarks measured on Qualcomm Snapdragon 8 Gen 2 (Android 16, L
 3. **Unlock**: Tap **Unlock** on the volume card and enter your password or 48-digit recovery key (verify the displayed Recovery Key ID; optionally enable "Remember credential").
 4. **Access & Safe Eject**:
    - Tap **Open files** to browse and manage files in the system "Files" app.
-   - In Root mode, choose **Mount to system folder** from the volume menu to expose `/storage/XXXX-XXXX` to third-party apps.
+   - In Root mode, choose **Mount to system folder** on the card or in its compact menu to expose `/storage/XXXX-XXXX` to third-party apps.
    - **Close volume** and **Close all volumes** flush and close active encrypted sessions while keeping the USB device connected.
    - Before unplugging, tap **Safely eject** in the device header and wait for completion.
 
