@@ -480,17 +480,26 @@ class DislockerCore private constructor(
      * [close] so no decrypted-and-re-encrypted sector is left in flight.
      */
     @Synchronized
-    fun flush() {
+    fun flush() = timing("flush").record { flush(it) }
+
+    private fun timing(operation: String) = VolumeCloseTiming { summary ->
+        val mode = if (usbSession == null) "root" else "usb"
+        LogFile.write("app", "Volume $operation mode=$mode $summary")
+    }
+
+    private fun flush(timing: VolumeCloseTiming) {
         if (closed) throw java.io.IOException("Volume session is already closed")
         if (usbSession?.isTransportHealthy == false) throw java.io.IOException("USB transport failed; reconnect required before safe eject")
         if (writerDelegate.isInitialized()) {
             val mountedWriter = writer
-            if (mountedWriter?.isMounted == true && !mountedWriter.sync()) {
-                throw java.io.IOException("Could not flush filesystem data")
+            if (mountedWriter?.isMounted == true) {
+                timing.stage("filesystem_sync") {
+                    if (!mountedWriter.sync()) throw java.io.IOException("Could not flush filesystem data")
+                }
             }
         }
-        if (NativeBridge.nativeSync(handle) != 0) {
-            throw java.io.IOException("Could not flush drive data")
+        timing.stage("device_sync") {
+            if (NativeBridge.nativeSync(handle) != 0) throw java.io.IOException("Could not flush drive data")
         }
     }
 
@@ -500,9 +509,11 @@ class DislockerCore private constructor(
     @Synchronized
     fun closeChecked(onFlushed: () -> Unit = {}) {
         if (closed) return
-        flush()
-        onFlushed()
-        closeInternal(true)
+        timing("closeChecked").record {
+            flush(it)
+            onFlushed()
+            closeInternal(true, it)
+        }
     }
 
     override fun close() {
@@ -510,11 +521,11 @@ class DislockerCore private constructor(
         // writer twice and call nativeClose on an already-freed handle.
         synchronized(this) {
             if (closed) return
-            closeInternal(false)
+            timing("close").record { closeInternal(false, it) }
         }
     }
 
-    private fun closeInternal(reportFailure: Boolean) {
+    private fun closeInternal(reportFailure: Boolean, timing: VolumeCloseTiming) {
         var failure: Throwable? = null
         fun cleanup(action: () -> Unit) {
             try { action() } catch (e: Throwable) {
@@ -522,23 +533,27 @@ class DislockerCore private constructor(
                 Log.w(TAG, "Volume cleanup failed", e)
             }
         }
-        if (!reportFailure) cleanup { flush() }
+        if (!reportFailure) cleanup { flush(timing) }
         closed = true
         if (writerDelegate.isInitialized()) {
-            cleanup { writerDelegate.value?.close() }
+            cleanup {
+                writerDelegate.value?.let { writer -> timing.stage("writer_close") { writer.close() } }
+            }
         }
         cachedSource.clear()
         createdEntries.clear()
         pathCache.clear()
         parentCache.clear()
         cleanup {
-            if (NativeBridge.nativeSync(handle) != 0) throw java.io.IOException("Could not flush drive data during close")
+            timing.stage("final_device_sync") {
+                if (NativeBridge.nativeSync(handle) != 0) throw java.io.IOException("Could not flush drive data during close")
+            }
         }
-        cleanup { NativeBridge.nativeClose(handle) }
+        cleanup { timing.stage("native_close") { NativeBridge.nativeClose(handle) } }
         // Close only this core's worker. Its identity-based callback removes
         // itself from the manager without touching a newer session at this path.
         try {
-            usbSession?.close()
+            if (usbSession != null) timing.stage("usb_close") { usbSession.close() }
         } catch (e: Throwable) {
             Log.w(TAG, "usbSession close failed", e)
         }
