@@ -108,13 +108,20 @@ internal object AdbCommandAccess {
         return found.values.toList()
     }
 
-    fun enable(context: Context, device: DeviceTarget, capabilities: Set<Capability>): Boolean {
+    fun enable(
+        context: Context,
+        device: DeviceTarget,
+        capabilities: Set<Capability>,
+        expectedGrantId: String?
+    ): Boolean {
         val captured = device.connection ?: return false
         if (device !in targets(context) || captured != connection(context)) return false
         val grant = Authorization(UUID.randomUUID().toString(), device.id, device.label,
             capabilities.toSet(), captured)
         val previous = synchronized(lock) {
             val old = mutableAuthorization.value
+            // A revoke or a replacement while the device list was loading invalidates this edit.
+            if (old?.id != expectedGrantId) return false
             mutablePendingUnlock.value = null
             mutableAuthorization.value = grant
             old
@@ -127,7 +134,7 @@ internal object AdbCommandAccess {
         mutableAuthorization.value?.let { disableIfCurrent(it.id) }
     }
 
-    private fun disableIfCurrent(id: String) {
+    internal fun disableIfCurrent(id: String) {
         val revoked = synchronized(lock) {
             if (mutableAuthorization.value?.id != id) return@synchronized false
             mutableAuthorization.value = null

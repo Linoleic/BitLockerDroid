@@ -2,7 +2,7 @@
 
 ## Debug 和 Release 共用的命令工具
 
-使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Debug 与 Release 都默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，选择设备与允许的操作后点击「启用访问」。Release 在同一界面显示警告。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
+使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Debug 与 Release 都默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，选择设备与允许的操作后点击「启用访问」。再次点击「ADB 命令访问」可查看已选权限、保存更改或撤销授权。修改权限后请重新发起未完成的命令。Release 在同一界面显示警告。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
 
 ```bash
 python tools/bitlockerdroid.py status

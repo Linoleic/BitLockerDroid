@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_diag_desc">View SELinux status, system details and diagnostic logs</string>
+    <string name="adb_access_volumes">Volume management</string>
+    <string name="adb_access_files">Files and benchmarks</string>
+    <string name="adb_access_app">App-wide access</string>
+    <string name="adb_access_save">Save changes</string>
+    <string name="adb_access_revoke">Revoke access</string>
+    <string name="adb_access_duration">Access ends when USB storage changes, you switch modes or the app process restarts.</string>
+</resources>

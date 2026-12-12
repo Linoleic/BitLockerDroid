@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_diag_desc">查看 SELinux 状态、系统信息和诊断日志</string>
+    <string name="adb_access_volumes">卷管理</string>
+    <string name="adb_access_files">文件与测速</string>
+    <string name="adb_access_app">整个应用</string>
+    <string name="adb_access_save">保存更改</string>
+    <string name="adb_access_revoke">撤销授权</string>
+    <string name="adb_access_duration">USB 存储连接变化、切换访问模式或应用进程重启后，授权自动失效。</string>
+</resources>

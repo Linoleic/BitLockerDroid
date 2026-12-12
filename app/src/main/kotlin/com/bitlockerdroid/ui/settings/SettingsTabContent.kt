@@ -4,20 +4,28 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import android.widget.Toast
 import com.bitlockerdroid.BuildConfig
@@ -32,6 +40,10 @@ import com.bitlockerdroid.ui.theme.ThemeMode
 import com.bitlockerdroid.util.BiometricAuthHelper
 import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.findFragmentActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Content for Tab 1: Comprehensive standardized settings */
 @Composable
@@ -260,7 +272,7 @@ fun SettingsTabContent(
 
                 SettingsClickableItem(
                     title = stringResource(R.string.settings_header_diag),
-                    description = "SELinux: $selinuxStatus · " + stringResource(R.string.log_title),
+                    description = stringResource(R.string.settings_diag_desc),
                     badgeText = selinuxStatus,
                     badgeColor = if (selinuxStatus == "Enforcing") SuccessGreen else MaterialTheme.colorScheme.tertiary,
                     onClick = onOpenSystemDiagnostics
@@ -284,101 +296,198 @@ fun SettingsTabContent(
 }
 }
 
-private val adbPermissionLabels = listOf(
-    Capability.UNLOCK to R.string.adb_access_unlock,
-    Capability.CLOSE to R.string.adb_access_close,
-    Capability.EJECT to R.string.adb_access_eject,
-    Capability.WRITE_BENCHMARK to R.string.adb_access_write_benchmark,
-    Capability.UNLOCK_WITH_CREDENTIAL to R.string.adb_access_unlock_with_credential,
-    Capability.FILE_WRITE to R.string.adb_access_file_write,
-    Capability.CONFIGURE_APP to R.string.adb_access_configure_app,
-    Capability.EXPORT_LOG to R.string.adb_access_export_log
+private val adbPermissionGroups = listOf(
+    R.string.adb_access_volumes to listOf(
+        Capability.UNLOCK to R.string.adb_access_unlock,
+        Capability.CLOSE to R.string.adb_access_close,
+        Capability.EJECT to R.string.adb_access_eject,
+        Capability.UNLOCK_WITH_CREDENTIAL to R.string.adb_access_unlock_with_credential
+    ),
+    R.string.adb_access_files to listOf(
+        Capability.FILE_WRITE to R.string.adb_access_file_write,
+        Capability.WRITE_BENCHMARK to R.string.adb_access_write_benchmark
+    ),
+    R.string.adb_access_app to listOf(
+        Capability.CONFIGURE_APP to R.string.adb_access_configure_app,
+        Capability.EXPORT_LOG to R.string.adb_access_export_log
+    )
 )
 
 @Composable
 private fun AdbCommandAccessSettings() {
-    val context = LocalContext.current
     val authorization by AdbCommandAccess.authorization.collectAsState()
-    var showSetup by remember { mutableStateOf(false) }
-    var targets by remember { mutableStateOf(emptyList<AdbCommandAccess.DeviceTarget>()) }
-    var selectedDeviceId by remember { mutableStateOf("") }
-    var requestedCapabilities by remember { mutableStateOf(emptySet<Capability>()) }
-
+    // An editor belongs to the exact grant it was opened for.
+    var showSetup by remember(authorization?.id) { mutableStateOf(false) }
     SettingsClickableItem(
         title = stringResource(R.string.adb_access_title),
         description = if (authorization == null) stringResource(R.string.adb_access_disabled_desc)
             else stringResource(R.string.adb_access_enabled_desc, authorization?.deviceLabel.orEmpty()),
         badgeText = stringResource(if (authorization == null) R.string.adb_access_disabled else R.string.adb_access_enabled),
         badgeColor = if (authorization == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-        onClick = {
-            if (authorization != null) {
-                AdbCommandAccess.disable()
-            } else {
-                targets = AdbCommandAccess.targets(context)
-                selectedDeviceId = targets.firstOrNull()?.id.orEmpty()
-                requestedCapabilities = emptySet()
-                showSetup = true
-            }
-        }
+        onClick = { showSetup = true }
     )
-
     if (showSetup) {
-        AlertDialog(
-            onDismissRequest = { showSetup = false },
-            title = { Text(stringResource(R.string.adb_access_title)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (!BuildConfig.DEBUG) {
-                        Text(stringResource(R.string.adb_access_warning))
-                    }
-                    if (targets.isEmpty()) {
-                        Text(stringResource(R.string.adb_access_no_devices))
-                    } else {
-                        Text(stringResource(R.string.adb_access_choose_device), fontWeight = FontWeight.SemiBold)
-                        targets.forEach { target ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = selectedDeviceId == target.id, onClick = { selectedDeviceId = target.id })
-                                Text(target.label, modifier = Modifier.padding(start = 4.dp))
-                            }
-                        }
-                        Text(stringResource(R.string.adb_access_permissions), fontWeight = FontWeight.SemiBold)
-                        adbPermissionLabels.forEach { (capability, label) ->
-                            AdbPermissionToggle(stringResource(label), capability in requestedCapabilities) { checked ->
-                                requestedCapabilities = if (checked) {
-                                    requestedCapabilities + capability
-                                } else {
-                                    requestedCapabilities - capability
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = selectedDeviceId.isNotBlank(),
-                    onClick = {
-                        val selectedTarget = targets.singleOrNull { it.id == selectedDeviceId } ?: return@TextButton
-                        if (AdbCommandAccess.enable(context, selectedTarget, requestedCapabilities)) {
-                            showSetup = false
-                        } else {
-                            Toast.makeText(context, R.string.adb_access_enable_failed, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                ) { Text(stringResource(R.string.adb_access_enable)) }
-            },
-            dismissButton = { TextButton(onClick = { showSetup = false }) { Text(stringResource(R.string.cancel)) } }
-        )
+        AdbAccessDialog(authorization, onDismiss = { showSetup = false })
     }
 }
 
 @Composable
-private fun AdbPermissionToggle(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Text(label)
+private fun AdbAccessDialog(authorization: AdbCommandAccess.Authorization?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val targets by produceState<List<AdbCommandAccess.DeviceTarget>?>(null) {
+        value = try {
+            withContext(Dispatchers.IO) {
+                AdbCommandAccess.current(context)
+                AdbCommandAccess.targets(context)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.adb_access_enable_failed, Toast.LENGTH_LONG).show()
+            emptyList()
+        }
     }
+    val devices = targets.orEmpty()
+    var selectedId by remember(targets) {
+        mutableStateOf(authorization?.deviceId ?: devices.firstOrNull()?.id)
+    }
+    val selected = devices.singleOrNull { it.id == selectedId }
+    // Never carry an unsaved set of additional permissions over to another disk.
+    var permissions by remember(selectedId) {
+        mutableStateOf(authorization?.takeIf { it.deviceId == selectedId }?.capabilities.orEmpty())
+    }
+    var saving by remember { mutableStateOf(false) }
+    val changed = authorization == null || selectedId != authorization.deviceId ||
+        permissions != authorization.capabilities
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.adb_access_title), modifier = Modifier.weight(1f))
+                if (authorization != null) {
+                    IconButton(onClick = onDismiss, enabled = !saving) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                    }
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (targets == null || saving) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (targets != null && devices.isEmpty()) {
+                    Text(stringResource(R.string.adb_access_no_devices))
+                } else if (devices.isNotEmpty()) {
+                    if (!BuildConfig.DEBUG) {
+                        Text(
+                            stringResource(R.string.adb_access_warning),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    AdbSectionTitle(stringResource(R.string.adb_access_choose_device))
+                    Column(modifier = Modifier.selectableGroup()) {
+                        devices.forEach { device ->
+                            val checked = selectedId == device.id
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .selectable(checked, enabled = !saving, role = Role.RadioButton) {
+                                        selectedId = device.id
+                                    }
+                                    .heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = checked, onClick = null, enabled = !saving)
+                                Column(modifier = Modifier.padding(start = 12.dp)) {
+                                    Text(device.label, fontWeight = FontWeight.Medium)
+                                    if (devices.size > 1 && device.label != device.id) {
+                                        Text(device.id, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(stringResource(R.string.adb_access_permissions), style = MaterialTheme.typography.bodySmall)
+                    if (selected != null) {
+                        adbPermissionGroups.forEach { (title, items) ->
+                            AdbSectionTitle(stringResource(title))
+                            items.forEach { (capability, label) ->
+                                val checked = capability in permissions
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .toggleable(checked, enabled = !saving, role = Role.Checkbox) { allow ->
+                                            permissions = if (allow) permissions + capability else permissions - capability
+                                        }
+                                        .heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(checked = checked, onCheckedChange = null, enabled = !saving)
+                                    Text(stringResource(label), modifier = Modifier.padding(start = 12.dp))
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.adb_access_duration),
+                        modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selected != null && changed && !saving,
+                onClick = {
+                    val target = selected ?: return@TextButton
+                    val requested = permissions
+                    saving = true
+                    scope.launch {
+                        val saved = try {
+                            withContext(Dispatchers.IO) {
+                                AdbCommandAccess.enable(context, target, requested, authorization?.id)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!saved) {
+                            Toast.makeText(context, R.string.adb_access_enable_failed, Toast.LENGTH_LONG).show()
+                        }
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(stringResource(if (authorization == null) R.string.adb_access_enable else R.string.adb_access_save))
+            }
+        },
+        dismissButton = {
+            if (authorization == null) {
+                TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+            } else {
+                TextButton(
+                    enabled = !saving,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        AdbCommandAccess.disableIfCurrent(authorization.id)
+                        onDismiss()
+                    }
+                ) { Text(stringResource(R.string.adb_access_revoke)) }
+            }
+        }
+    )
+}
+
+@Composable
+private fun AdbSectionTitle(title: String) {
+    Text(
+        title,
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall
+    )
 }
