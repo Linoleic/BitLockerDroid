@@ -49,22 +49,14 @@ data class BenchmarkResult(
     val usbLinkSpeedMbps: Int? = null,
     val usbSpeedDesc: String = "",
     val assessment: String = ""
-) {
-    fun mergeWith(newer: BenchmarkResult): BenchmarkResult {
-        return BenchmarkResult(
-            sequentialReadMbPerSec = newer.sequentialReadMbPerSec ?: this.sequentialReadMbPerSec,
-            peakReadMbPerSec = newer.peakReadMbPerSec ?: this.peakReadMbPerSec,
-            sequentialWriteMbPerSec = newer.sequentialWriteMbPerSec ?: this.sequentialWriteMbPerSec,
-            peakWriteMbPerSec = newer.peakWriteMbPerSec ?: this.peakWriteMbPerSec,
-            random4kLatencyMs = newer.random4kLatencyMs ?: this.random4kLatencyMs,
-            random4kIops = newer.random4kIops ?: this.random4kIops,
-            random4kWriteLatencyMs = newer.random4kWriteLatencyMs ?: this.random4kWriteLatencyMs,
-            random4kWriteIops = newer.random4kWriteIops ?: this.random4kWriteIops,
-            usbLinkSpeedMbps = newer.usbLinkSpeedMbps ?: this.usbLinkSpeedMbps,
-            usbSpeedDesc = if (newer.usbSpeedDesc.isNotEmpty()) newer.usbSpeedDesc else this.usbSpeedDesc,
-            assessment = if (newer.assessment.isNotEmpty()) newer.assessment else this.assessment
-        )
-    }
+)
+
+/** A rerun invalidates its own rows immediately, even if it later fails or is cancelled. */
+internal data class BenchmarkRows(private val results: Map<BenchmarkTestType, BenchmarkResult> = emptyMap()) {
+    operator fun get(test: BenchmarkTestType) = results[test]
+    fun starting(tests: Set<BenchmarkTestType>) = BenchmarkRows(results - tests)
+    fun completed(tests: Set<BenchmarkTestType>, result: BenchmarkResult) =
+        BenchmarkRows(results + tests.associateWith { result })
 }
 
 object BenchmarkEngine {
@@ -118,7 +110,9 @@ object BenchmarkEngine {
                 if (failure == null) throw error
                 failure.addSuppressed(error)
             } finally {
-                writes.finish(ticket, cleanupFailure ?: failure?.takeUnless { it is CancellationException })
+                // Once removal is synced, measurement errors belong only to the benchmark.
+                val pendingError = if (created) cleanupFailure else failure?.takeUnless { it is CancellationException }
+                writes.finish(ticket, pendingError)
             }
         }
     }

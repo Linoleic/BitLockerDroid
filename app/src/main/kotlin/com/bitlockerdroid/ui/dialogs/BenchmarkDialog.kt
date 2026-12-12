@@ -25,6 +25,7 @@ import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.util.BenchmarkEngine
 import com.bitlockerdroid.util.BenchmarkPlan
 import com.bitlockerdroid.util.BenchmarkResult
+import com.bitlockerdroid.util.BenchmarkRows
 import com.bitlockerdroid.util.BenchmarkTestType
 import com.bitlockerdroid.util.PreferenceHelper
 import kotlinx.coroutines.CancellationException
@@ -58,7 +59,7 @@ fun BenchmarkDialog(
     var cancelled by remember { mutableStateOf(false) }
     var currentPhase by remember { mutableStateOf("") }
     var currentProgress by remember { mutableStateOf(0f) }
-    var result by remember(profile) { mutableStateOf<BenchmarkResult?>(null) }
+    var rows by remember(devicePath, profile) { mutableStateOf(BenchmarkRows()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isRunning, cancelled, errorMessage) {
@@ -66,17 +67,16 @@ fun BenchmarkDialog(
     }
 
     fun runTests(testsToRun: Set<BenchmarkTestType>) {
-        if (job != null) return
+        if (job != null || testsToRun.isEmpty()) return
+        rows = rows.starting(testsToRun)
+        cancelled = false
         if (core == null) {
             errorMessage = context.getString(R.string.benchmark_session_lost)
             return
         }
-        if (testsToRun.isEmpty()) return
 
         cancelling = false
-        cancelled = false
         errorMessage = null
-        if (testsToRun == selectedTests) result = null
         currentProgress = 0f
         currentPhase = context.getString(R.string.benchmark_preparing)
 
@@ -86,7 +86,7 @@ fun BenchmarkDialog(
                     currentPhase = phase
                     currentProgress = progress
                 }
-                result = result?.mergeWith(newRes) ?: newRes
+                rows = rows.completed(testsToRun, newRes)
             } catch (e: CancellationException) {
                 if (e.suppressed.isEmpty()) {
                     cancelled = true
@@ -276,7 +276,7 @@ fun BenchmarkDialog(
                         isSelected = test in selectedTests,
                         isReadOnlyRestricted = test !in available,
                         isRunning = isRunning,
-                        valueText = result?.metric(test),
+                        valueText = rows[test]?.metric(test),
                         onToggleSelect = {
                             selectedTests = if (test in selectedTests) selectedTests - test else selectedTests + test
                         },
@@ -293,7 +293,7 @@ fun BenchmarkDialog(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(
-                        imageVector = if (result != null) Icons.Default.Refresh else Icons.Default.PlayArrow,
+                        imageVector = if (selectedTests.any { rows[it] != null }) Icons.Default.Refresh else Icons.Default.PlayArrow,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )

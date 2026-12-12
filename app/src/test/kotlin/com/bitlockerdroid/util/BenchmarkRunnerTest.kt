@@ -123,6 +123,37 @@ class BenchmarkRunnerTest {
         assertEquals(0, file.created)
     }
 
+    @Test fun shortReadDuringRandomWriteSetupDoesNotBlockClosingAfterCleanup() {
+        val file = MemoryFile()
+        val writes = VolumeWriteState()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            BenchmarkRunner(plan, setOf(SEQ_READ, RAND_4K_WRITE), 128L * MIB, 512,
+                { _, _ -> ByteArray(1) }, writes, file, { file }, {}, {}) { _, _, _ -> }.run()
+        }
+        assertEquals("Short sequential read", failure.message)
+        assertEquals(1, file.created)
+        assertNull(file.name)
+        assertEquals(VolumeWriteState.Snapshot(), writes.state.value)
+        writes.pauseAndDrain(timeoutMs = 0)
+    }
+
+    @Test fun rerunClearsOnlyRequestedRowsUntilSuccess() {
+        val previous = BenchmarkResult(sequentialReadMbPerSec = 10.0, sequentialWriteMbPerSec = 12.0)
+        val rows = BenchmarkRows().completed(BenchmarkTestType.ALL, previous)
+        val interrupted = rows.starting(setOf(SEQ_READ))
+        assertNull(interrupted[SEQ_READ])
+        assertSame(previous, interrupted[SEQ_WRITE])
+        val updated = BenchmarkResult(sequentialReadMbPerSec = 20.0)
+        val completed = interrupted.completed(setOf(SEQ_READ), updated)
+        assertSame(updated, completed[SEQ_READ])
+        assertSame(previous, completed[SEQ_WRITE])
+        val writeRerun = completed.starting(BenchmarkTestType.WRITE_ONLY)
+        assertNull(writeRerun[SEQ_WRITE])
+        assertNull(writeRerun[RAND_4K_WRITE])
+        assertSame(updated, writeRerun[SEQ_READ])
+        assertEquals(BenchmarkRows(), writeRerun.starting(BenchmarkTestType.ALL))
+    }
+
     @Test fun cancelDuringAllocationCleansUp() {
         val file = MemoryFile()
         assertThrows(CancellationException::class.java) {
