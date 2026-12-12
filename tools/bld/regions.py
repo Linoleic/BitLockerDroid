@@ -2,6 +2,7 @@
 
 import json
 
+from . import checkpoint
 from .benchmark import (WindowOverlap, planned_ranges, rotation_offsets, validate_report,
                         verify_rotation, window_seed, window_slot)
 from .client import CliError
@@ -11,6 +12,10 @@ def load_report(path):
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or data.get("schema_version") != 3:
         raise CliError("Use a bld_bench results.json (schema 3), not a single bench export")
+    # Older schema 3 reports predate checkpoints and have neither field.
+    if "checkpoint_sha256" in data or "checkpoint_version" in data["metadata"]:
+        if data.get("checkpoint_sha256") != checkpoint.digest(data):
+            raise CliError("Missing or modified checkpoint digest. Use the original results.json")
     manifest = data["metadata"].get("plan", {})
     excluded = manifest.get("excluded", {})
     if manifest.get("avoid_reports"):
@@ -21,14 +26,19 @@ def load_report(path):
                                                   for a, b in ranges):
                 raise CliError("Invalid historical read ranges")
     layouts = {}
+    jobs = set()
     for group in data["groups"]:
         plan = data["metadata"]["settings"]
         result = group["result"]
+        job_id = result.get("job_id")
+        if not isinstance(job_id, str) or not job_id.strip() or job_id in jobs:
+            raise CliError("Invalid or duplicate benchmark job ID")
+        jobs.add(job_id)
         batch = group.get("batch", 1)
         slot, _ = window_slot(plan, batch, group["mode"])
         seed = window_seed(plan["seed"], plan.get("windows", "repeat"), slot,
                            result["warmup_rounds"] + result["samples"])
-        validate_report(result, group["volume"], job_id=result["job_id"], mode=group["mode"],
+        validate_report(result, group["volume"], job_id=job_id, mode=group["mode"],
                         profile=plan["profile"], warmup=plan["warmup"], samples=plan["samples"],
                         seed=seed, write=plan["write"])
         verify_rotation(result, plan, batch)

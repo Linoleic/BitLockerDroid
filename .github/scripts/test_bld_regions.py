@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tools import bld_bench
-from tools.bld import regions
+from tools.bld import checkpoint, regions
 from tools.bld.benchmark import rotation_offsets, planned_ranges, window_slot
 from tools.bld.client import CliError
 from tools.bld.evaluation import preview_plan
@@ -70,6 +70,39 @@ class RegionTests(unittest.TestCase):
             regions.verify_history(trial(), prior)
         regions.verify_history(trial(), {"ab": [(0, 32768)]})
 
+    def test_offline_digest_and_legacy_reports(self):
+        data = dict(schema_version=3, metadata=dict(settings=OPTIONS),
+                    groups=[dict(mode="non-root", result=example(), volume=VOLUME)])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            path.write_text(json.dumps(data))
+            self.assertEqual(data, regions.load_report(path))
+            data["metadata"]["checkpoint_version"] = 1
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(CliError, "digest"):
+                regions.load_report(path)
+            data["checkpoint_sha256"] = checkpoint.digest(data)
+            path.write_text(json.dumps(data))
+            self.assertEqual(data, regions.load_report(path))
+            data["groups"][0]["partition_io"] = None
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(CliError, "digest"):
+                regions.history([path], ["abc"])
+
+    def test_offline_job_id_must_be_unique_across_batches(self):
+        settings = dict(OPTIONS, batches=2, windows="repeat")
+        data = dict(schema_version=3, metadata=dict(settings=settings),
+                    groups=[dict(mode="non-root", batch=i, result=example(), volume=VOLUME)
+                            for i in (1, 2)])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            for job in ("job1", None, "  ", 2):
+                data["groups"][1]["result"]["job_id"] = job
+                data["checkpoint_sha256"] = checkpoint.digest(data)
+                path.write_text(json.dumps(data))
+                with self.subTest(job=job), self.assertRaisesRegex(CliError, "job ID"):
+                    regions.load_report(path)
+
     def test_saved_dual_mode_manifest_and_history_revalidated(self):
         settings = dict(OPTIONS, mode="both", batches=2, split_modes=True, windows="rotate", write=False)
         plan = dict(avoid_reports=1, avoid_ranges=1, excluded={"abc": [[0, 32768]]})
@@ -77,7 +110,8 @@ class RegionTests(unittest.TestCase):
         slots = rotation_offsets("quick", 42, 3, 4, SIZE, 512)
         for mode, slot in (("root", 0), ("non-root", 2), ("non-root", 3), ("root", 1)):
             result = example(write=False)
-            result.update(seed=42 + 3 * slot, mode=mode, volume_size_bytes=SIZE, sector_bytes=512)
+            result.update(job_id=f"job-{slot}", seed=42 + 3 * slot, mode=mode,
+                          volume_size_bytes=SIZE, sector_bytes=512)
             for index, row in enumerate(result["rounds"]):
                 for key, series in slots.items():
                     row["measurements"][key]["offset_bytes"] = series[3 * slot + index]
