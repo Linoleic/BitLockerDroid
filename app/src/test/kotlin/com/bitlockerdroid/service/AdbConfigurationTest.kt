@@ -9,6 +9,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdbConfigurationTest {
+    @Test fun onlyLegacySwitchRestartsWhenTheModeIsUnchanged() {
+        for (root in listOf(true, false)) {
+            assertFalse(AdbConfiguration.shouldRestart(root, root, forceRestart = false))
+            assertTrue(AdbConfiguration.shouldRestart(root, root, forceRestart = true))
+            assertTrue(AdbConfiguration.shouldRestart(root, !root, forceRestart = false))
+            assertTrue(AdbConfiguration.shouldRestart(root, !root, forceRestart = true))
+        }
+    }
+
     @Test fun modeAcceptsOnlyExplicitAccessModeNames() {
         assertTrue(Key.from("mode").parse("root"))
         assertFalse(Key.MODE.parse("non-root"))

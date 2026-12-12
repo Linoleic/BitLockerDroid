@@ -602,7 +602,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         if (method == "switch_mode_and_restart") {
             val target = booleanArgument("target_root")
             return try {
-                AdbConfiguration.switchMode(appContext, scope?.grant, target)
+                AdbConfiguration.switchMode(appContext, scope?.grant, target, forceRestart = true)
                 Bundle().apply { putBoolean("success", true) }
             } catch (e: Exception) {
                 Bundle().apply {

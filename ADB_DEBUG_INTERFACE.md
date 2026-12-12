@@ -296,7 +296,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method set_
 
 ### 5.2 切换 Root / 非 Root 模式并热重启 (`switch_mode_and_restart`)
 
-需要勾选「修改应用设置或切换访问模式」。模式切换涉及所有卷。应用重启后，需要重新选择设备并授权。
+需要勾选「修改应用设置或切换访问模式」。即使目标模式与当前相同，此接口也会关闭所有卷、撤销授权并重启应用。重启后硬件加速恢复默认设置，需要重新选择设备并授权。如需在模式相同时保留会话，请使用 `config set mode`。
 
 ```bash
 # 切换至纯非 Root 模式 (USB Host 模式) 并重启应用

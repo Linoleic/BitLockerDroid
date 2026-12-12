@@ -68,24 +68,30 @@ internal object AdbConfiguration {
 
     fun set(context: Context, grant: AdbCommandAccess.Authorization, key: Key, value: String): JSONObject {
         val target = key.parse(value)
+        if (key == Key.MODE) {
+            val changed = switchMode(context, grant, target)
+            return get(key).put("changed", changed).put("restarting", changed)
+        }
         val changed = key.enabled() != target
         if (changed) {
-            if (key == Key.MODE) {
-                switchMode(context, grant, target)
-            } else {
-                check(!target || key.supported()) { "Hardware acceleration is unavailable" }
-                BenchmarkEngine.whileIdle {
-                    check(AdbCommandAccess.current(context)?.id == grant.id)
-                    setHardware(key, target)
-                    check(key.enabled() == target) { "Hardware switch was not applied" }
-                }
+            check(!target || key.supported()) { "Hardware acceleration is unavailable" }
+            BenchmarkEngine.whileIdle {
+                check(AdbCommandAccess.current(context)?.id == grant.id)
+                setHardware(key, target)
+                check(key.enabled() == target) { "Hardware switch was not applied" }
             }
         }
-        return get(key).put("changed", changed).put("restarting", changed && key == Key.MODE)
+        return get(key).put("changed", changed).put("restarting", false)
     }
 
-    fun switchMode(context: Context, grant: AdbCommandAccess.Authorization?, root: Boolean) {
-        if (root == PreferenceHelper.useRootAccess) return
+    fun shouldRestart(currentRoot: Boolean, targetRoot: Boolean, forceRestart: Boolean): Boolean =
+        forceRestart || currentRoot != targetRoot
+
+    /** Returns whether a restart was scheduled. Only switch_mode_and_restart forces a restart. */
+    fun switchMode(
+        context: Context, grant: AdbCommandAccess.Authorization?, root: Boolean, forceRestart: Boolean = false
+    ): Boolean {
+        if (!shouldRestart(PreferenceHelper.useRootAccess, root, forceRestart)) return false
         BenchmarkEngine.whileIdle {
             UnlockManager.prepareForModeSwitch(root) {
                 if (grant != null) {
@@ -109,6 +115,7 @@ internal object AdbConfiguration {
                 Handler(Looper.getMainLooper()).postDelayed({ AppRestarter.restartApp(context) }, 300L)
             }
         }
+        return true
     }
 
     data class StretchResult(val rounds: Int, val us: Long, val hardware: Boolean) {
