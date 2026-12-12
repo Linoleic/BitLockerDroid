@@ -68,12 +68,20 @@ def check_access(status, required):
 def select_volumes(rows, args):
     volumes = [v for v in rows if v.get("unlocked") is True]
     if args.volume_label:
-        volumes = [v for v in volumes if v["label"] == args.volume_label]
+        selected = []
+        for label in args.volume_label:
+            matches = [v for v in volumes if v["label"] == label]
+            if not matches:
+                raise CliError(f"No matching unlocked volume for label {label!r}")
+            if len(matches) != 1:
+                raise CliError(f"Ambiguous volume label {label!r}")
+            selected.append(matches[0])
+        volumes = selected
     elif args.device_path:
         volumes = [v for v in volumes if args.device_path in (v["id"], v["id"].split("#")[0])]
     if not volumes:
         raise CliError("No matching unlocked volume")
-    if len(volumes) != 1 and not args.all_volumes:
+    if len(volumes) != 1 and not args.all_volumes and not args.volume_label:
         raise CliError("Ambiguous selection. Specify a unique volume or --all-volumes")
     if len({v["id"] for v in volumes}) != len(volumes):
         raise CliError("Duplicate volume ID")
@@ -261,7 +269,10 @@ def prepare(client, args, *, preview=False):
 
 def preview_plan(args):
     if args.start_mode:
-        plan = schedule(args, args.start_mode, 0 if args.crypto_only else args.volume_count or 1)
+        count = args.volume_count or len(args.volume_label) or 1
+        plan = schedule(args, args.start_mode, 0 if args.crypto_only else count)
+        if args.volume_label:
+            plan["labels"] = sorted(args.volume_label)
         plan["offline"] = True
     else:
         status, volumes, plan = prepare(AdbClient(args.serial), args, preview=True)

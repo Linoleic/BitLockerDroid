@@ -67,7 +67,8 @@ def parse_args(argv):
     run.set_defaults(write=False, drop_page_cache=False, compare_crypto=False)
     volume = run.add_mutually_exclusive_group()
     volume.add_argument("--device-path", help="exact path or ID in the current mode")
-    volume.add_argument("--volume-label", help="exact label of one unlocked volume")
+    volume.add_argument("--volume-label", action="append", default=[],
+                        help="exact label of an unlocked volume; repeat for multiple volumes")
     volume.add_argument("--all-volumes", action="store_true", help="select all currently unlocked test volumes")
     plan = commands.add_parser("plan", parents=[run], allow_abbrev=False,
                                help="preview workload and permissions without running jobs")
@@ -94,8 +95,10 @@ def parse_args(argv):
         parser.error("timeouts must be positive")
     if args.device_path is not None and (not args.device_path.strip() or args.mode == "both"):
         parser.error("--device-path requires a nonempty target in --mode auto")
-    if args.volume_label is not None and not args.volume_label.strip():
+    if any(not label.strip() for label in args.volume_label):
         parser.error("--volume-label must not be blank")
+    if len(set(args.volume_label)) != len(args.volume_label):
+        parser.error("duplicate --volume-label")
     if args.crypto_only and (args.device_path or args.volume_label or args.all_volumes or
                              args.write or args.drop_page_cache or args.mode != "auto"):
         parser.error("--crypto-only cannot be combined with volume, mode, cache or write options")

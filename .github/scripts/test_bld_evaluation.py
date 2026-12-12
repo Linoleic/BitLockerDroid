@@ -101,6 +101,28 @@ class EvaluationTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 bld_bench.parse_args(["plan", *bad])
 
+    def test_repeat_volume_label_selects_exact_subset_and_counts_offline(self):
+        labels = ["--volume-label", "NX", "--volume-label", "NC"]
+        args = bld_bench.parse_args(["run", *labels])
+        rows = [volume("NX", "cd"), volume("EC", "ef"), volume()]
+        self.assertEqual(["NC", "NX"], [v["label"] for v in ev.select_volumes(rows, args)])
+        args = bld_bench.parse_args(["plan", *labels, "--start-mode", "root", "--mode", "both",
+                                     "--batches", "3"])
+        plan = ev.preview_plan(args)
+        self.assertEqual(["NC", "NX"], plan["labels"])
+        self.assertEqual((2, 12), (plan["volume_count"], plan["groups"]))
+
+    def test_repeat_volume_label_rejects_duplicate_missing_or_ambiguous(self):
+        for command in ("plan", "run"):
+            for invalid in ("NC", " "):
+                with self.assertRaises(SystemExit):
+                    bld_bench.parse_args([command, "--volume-label", "NC", "--volume-label", invalid])
+        args = bld_bench.parse_args(["run", "--volume-label", "NC", "--volume-label", "NX"])
+        with self.assertRaisesRegex(CliError, "No matching unlocked volume"):
+            ev.select_volumes([volume(), dict(volume("NX", "cd"), unlocked=False)], args)
+        with self.assertRaisesRegex(CliError, "Ambiguous"):
+            ev.select_volumes([volume(), volume("NX", "cd"), volume("NX", "ef")], args)
+
     def test_batches_alternate_without_unnecessary_mode_switches(self):
         report = self.evaluate("--mode", "both", "--batches", "2", "--compare-crypto")
         self.assertEqual(["non-root", "root"], self.client.switches)
