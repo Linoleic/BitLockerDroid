@@ -22,16 +22,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.bitlockerdroid.R
 import com.bitlockerdroid.service.UnlockManager
-import com.bitlockerdroid.ui.theme.SuccessGreen
-import com.bitlockerdroid.ui.theme.WarningAmber
 import com.bitlockerdroid.util.BenchmarkEngine
+import com.bitlockerdroid.util.BenchmarkPlan
 import com.bitlockerdroid.util.BenchmarkResult
 import com.bitlockerdroid.util.BenchmarkTestType
 import com.bitlockerdroid.util.PreferenceHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BenchmarkDialog(
     devicePath: String,
@@ -45,51 +47,60 @@ fun BenchmarkDialog(
 
     val isReadOnly = core == null || core.writer == null || PreferenceHelper.isVolumeReadOnly(context, core.volumeGuid, core.devicePath)
 
-    // Initialize selected tests: all available tests based on read-only status
-    var selectedTests by remember(isReadOnly) {
-        mutableStateOf(
-            if (isReadOnly) {
-                setOf(BenchmarkTestType.SEQ_READ, BenchmarkTestType.RAND_4K_READ)
-            } else {
-                BenchmarkTestType.entries.toSet()
-            }
-        )
-    }
-
-    var isRunning by remember { mutableStateOf(false) }
+    val available = if (isReadOnly) BenchmarkTestType.READ_ONLY else BenchmarkTestType.ALL
+    var selectedTests by remember(available) { mutableStateOf(available) }
+    var profile by remember { mutableStateOf("quick") }
+    val plan = remember(profile) { BenchmarkPlan.create(profile) }
+    val scroll = rememberScrollState()
+    var job by remember { mutableStateOf<Job?>(null) }
+    val isRunning = job != null
+    var cancelling by remember { mutableStateOf(false) }
+    var cancelled by remember { mutableStateOf(false) }
     var currentPhase by remember { mutableStateOf("") }
     var currentProgress by remember { mutableStateOf(0f) }
-    var result by remember { mutableStateOf<BenchmarkResult?>(null) }
+    var result by remember(profile) { mutableStateOf<BenchmarkResult?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(isRunning, cancelled, errorMessage) {
+        if (isRunning || cancelled || errorMessage != null) scroll.scrollTo(0)
+    }
+
     fun runTests(testsToRun: Set<BenchmarkTestType>) {
-        if (isRunning) return
+        if (job != null) return
         if (core == null) {
             errorMessage = context.getString(R.string.benchmark_session_lost)
             return
         }
         if (testsToRun.isEmpty()) return
 
-        isRunning = true
+        cancelling = false
+        cancelled = false
         errorMessage = null
+        if (testsToRun == selectedTests) result = null
         currentProgress = 0f
         currentPhase = context.getString(R.string.benchmark_preparing)
 
-        coroutineScope.launch {
+        job = coroutineScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val newRes = BenchmarkEngine.runBenchmark(core, testsToRun, context) { phase, progress ->
+                val newRes = BenchmarkEngine.runPlan(core, testsToRun, context, plan) { phase, progress ->
                     currentPhase = phase
                     currentProgress = progress
                 }
                 result = result?.mergeWith(newRes) ?: newRes
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
+            } catch (e: CancellationException) {
+                if (e.suppressed.isEmpty()) {
+                    cancelled = true
+                } else {
+                    errorMessage = context.getString(R.string.benchmark_error, e.suppressed.first().message.orEmpty())
+                }
+                throw e
             } catch (e: Exception) {
                 errorMessage = context.getString(R.string.benchmark_error, e.message ?: "")
             } finally {
-                isRunning = false
+                job = null
             }
         }
+        job?.start()
     }
 
     AlertDialog(
@@ -129,54 +140,54 @@ fun BenchmarkDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = stringResource(R.string.benchmark_intro),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                // Quick preset filter chips
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val allSet = if (isReadOnly) {
-                        setOf(BenchmarkTestType.SEQ_READ, BenchmarkTestType.RAND_4K_READ)
-                    } else {
-                        BenchmarkTestType.entries.toSet()
+                if (!isRunning) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((id, label) in listOf(
+                            "quick" to R.string.benchmark_quick,
+                            "standard" to R.string.benchmark_standard
+                        )) {
+                            FilterChip(
+                                selected = profile == id,
+                                onClick = {
+                                    profile = id
+                                    cancelled = false
+                                    errorMessage = null
+                                },
+                                label = { Text(stringResource(label)) }
+                            )
+                        }
                     }
-                    val readSet = setOf(BenchmarkTestType.SEQ_READ, BenchmarkTestType.RAND_4K_READ)
-                    val writeSet = setOf(BenchmarkTestType.SEQ_WRITE, BenchmarkTestType.RAND_4K_WRITE)
-
-                    FilterChip(
-                        selected = selectedTests == allSet,
-                        onClick = {
-                            if (!isRunning) selectedTests = allSet
-                        },
-                        label = { Text(stringResource(R.string.benchmark_opt_all), fontSize = 12.sp) },
-                        enabled = !isRunning
+                    Text(
+                        text = stringResource(R.string.benchmark_intro, plan.warmup, plan.samples),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    FilterChip(
-                        selected = selectedTests == readSet,
-                        onClick = {
-                            if (!isRunning) selectedTests = readSet
-                        },
-                        label = { Text(stringResource(R.string.benchmark_opt_readonly), fontSize = 12.sp) },
-                        enabled = !isRunning
-                    )
-
-                    FilterChip(
-                        selected = !isReadOnly && selectedTests == writeSet,
-                        onClick = {
-                            if (!isRunning && !isReadOnly) selectedTests = writeSet
-                        },
-                        label = { Text(stringResource(R.string.benchmark_opt_writeonly), fontSize = 12.sp) },
-                        enabled = !isRunning && !isReadOnly
-                    )
+                    if (!isReadOnly) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((tests, label) in listOf(
+                                BenchmarkTestType.ALL to R.string.benchmark_opt_all,
+                                BenchmarkTestType.READ_ONLY to R.string.benchmark_opt_readonly,
+                                BenchmarkTestType.WRITE_ONLY to R.string.benchmark_opt_writeonly
+                            )) {
+                                FilterChip(
+                                    selected = selectedTests == tests,
+                                    onClick = { selectedTests = tests },
+                                    label = { Text(stringResource(label), fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                        val bytes = plan.writeBytes(selectedTests)
+                        if (bytes > 0) {
+                            Text(
+                                text = stringResource(R.string.benchmark_write_estimate, bytes / 1048576.0),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 // Progress indicator during run
@@ -193,7 +204,7 @@ fun BenchmarkDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = currentPhase,
+                                text = if (cancelling) stringResource(R.string.benchmark_cancelling) else currentPhase,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -217,6 +228,14 @@ fun BenchmarkDialog(
                     }
                 }
 
+                if (cancelled) {
+                    Text(
+                        text = stringResource(R.string.benchmark_cancelled),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 // Error banner
                 if (errorMessage != null) {
                     Surface(
@@ -234,100 +253,36 @@ fun BenchmarkDialog(
                     }
                 }
 
-                // Test Items List
-                BenchmarkItemCard(
-                    title = stringResource(R.string.benchmark_item_seq_read_title),
-                    subtitle = stringResource(R.string.benchmark_item_seq_read_sub),
-                    isSelected = selectedTests.contains(BenchmarkTestType.SEQ_READ),
-                    isReadOnlyRestricted = false,
-                    isRunning = isRunning,
-                    valueText = result?.let { res ->
-                        val avg = res.sequentialReadMbPerSec ?: return@let null
-                        val base = String.format(Locale.US, "%.1f MB/s", avg)
-                        val peak = res.peakReadMbPerSec
-                        if (peak != null && peak > avg * 1.05) {
-                            String.format(Locale.US, "%.1f MB/s (峰值 %.1f)", avg, peak)
-                        } else base
-                    },
-                    valueHighlight = (result?.sequentialReadMbPerSec ?: 0.0) >= 30.0,
-                    onToggleSelect = {
-                        selectedTests = if (selectedTests.contains(BenchmarkTestType.SEQ_READ)) {
-                            selectedTests - BenchmarkTestType.SEQ_READ
-                        } else {
-                            selectedTests + BenchmarkTestType.SEQ_READ
-                        }
-                    },
-                    onRunSingle = { runTests(setOf(BenchmarkTestType.SEQ_READ)) }
-                )
-
-                BenchmarkItemCard(
-                    title = stringResource(R.string.benchmark_item_seq_write_title),
-                    subtitle = stringResource(R.string.benchmark_item_seq_write_sub),
-                    isSelected = selectedTests.contains(BenchmarkTestType.SEQ_WRITE),
-                    isReadOnlyRestricted = isReadOnly,
-                    isRunning = isRunning,
-                    valueText = result?.let { res ->
-                        val avg = res.sequentialWriteMbPerSec ?: return@let null
-                        val base = String.format(Locale.US, "%.1f MB/s", avg)
-                        val peak = res.peakWriteMbPerSec
-                        if (peak != null && peak > avg * 1.05) {
-                            String.format(Locale.US, "%.1f MB/s (峰值 %.1f)", avg, peak)
-                        } else base
-                    },
-                    valueHighlight = (result?.sequentialWriteMbPerSec ?: 0.0) >= 20.0,
-                    onToggleSelect = {
-                        if (!isReadOnly) {
-                            selectedTests = if (selectedTests.contains(BenchmarkTestType.SEQ_WRITE)) {
-                                selectedTests - BenchmarkTestType.SEQ_WRITE
-                            } else {
-                                selectedTests + BenchmarkTestType.SEQ_WRITE
-                            }
-                        }
-                    },
-                    onRunSingle = { runTests(setOf(BenchmarkTestType.SEQ_WRITE)) }
-                )
-
-                BenchmarkItemCard(
-                    title = stringResource(R.string.benchmark_item_rand_read_title),
-                    subtitle = stringResource(R.string.benchmark_item_rand_read_sub),
-                    isSelected = selectedTests.contains(BenchmarkTestType.RAND_4K_READ),
-                    isReadOnlyRestricted = false,
-                    isRunning = isRunning,
-                    valueText = if (result?.random4kLatencyMs != null && result?.random4kIops != null) {
-                        String.format(Locale.US, "%.2f ms (%.0f IOPS)", result!!.random4kLatencyMs, result!!.random4kIops)
-                    } else null,
-                    valueHighlight = false,
-                    onToggleSelect = {
-                        selectedTests = if (selectedTests.contains(BenchmarkTestType.RAND_4K_READ)) {
-                            selectedTests - BenchmarkTestType.RAND_4K_READ
-                        } else {
-                            selectedTests + BenchmarkTestType.RAND_4K_READ
-                        }
-                    },
-                    onRunSingle = { runTests(setOf(BenchmarkTestType.RAND_4K_READ)) }
-                )
-
-                BenchmarkItemCard(
-                    title = stringResource(R.string.benchmark_item_rand_write_title),
-                    subtitle = stringResource(R.string.benchmark_item_rand_write_sub),
-                    isSelected = selectedTests.contains(BenchmarkTestType.RAND_4K_WRITE),
-                    isReadOnlyRestricted = isReadOnly,
-                    isRunning = isRunning,
-                    valueText = if (result?.random4kWriteLatencyMs != null && result?.random4kWriteIops != null) {
-                        String.format(Locale.US, "%.2f ms (%.0f IOPS)", result!!.random4kWriteLatencyMs, result!!.random4kWriteIops)
-                    } else null,
-                    valueHighlight = false,
-                    onToggleSelect = {
-                        if (!isReadOnly) {
-                            selectedTests = if (selectedTests.contains(BenchmarkTestType.RAND_4K_WRITE)) {
-                                selectedTests - BenchmarkTestType.RAND_4K_WRITE
-                            } else {
-                                selectedTests + BenchmarkTestType.RAND_4K_WRITE
-                            }
-                        }
-                    },
-                    onRunSingle = { runTests(setOf(BenchmarkTestType.RAND_4K_WRITE)) }
-                )
+                for (test in BenchmarkTestType.entries) {
+                    val title = when (test) {
+                        BenchmarkTestType.SEQ_READ -> R.string.benchmark_item_seq_read_title
+                        BenchmarkTestType.SEQ_WRITE -> R.string.benchmark_item_seq_write_title
+                        BenchmarkTestType.RAND_4K_READ -> R.string.benchmark_item_rand_read_title
+                        BenchmarkTestType.RAND_4K_WRITE -> R.string.benchmark_item_rand_write_title
+                    }
+                    val subtitle = when (test) {
+                        BenchmarkTestType.SEQ_READ -> stringResource(R.string.benchmark_item_seq_read_sub, plan.readMiB)
+                        BenchmarkTestType.SEQ_WRITE -> stringResource(R.string.benchmark_item_seq_write_sub, plan.writeMiB)
+                        BenchmarkTestType.RAND_4K_READ -> stringResource(R.string.benchmark_item_rand_read_sub, plan.randomReads)
+                        BenchmarkTestType.RAND_4K_WRITE -> stringResource(R.string.benchmark_item_rand_write_sub, plan.randomWrites)
+                    }
+                    val itemSummary = if (test.isWrite && test in available) {
+                        val bytes = plan.writeBytes(setOf(test))
+                        subtitle + "\n" + stringResource(R.string.benchmark_single_write_estimate, bytes / 1048576.0)
+                    } else subtitle
+                    BenchmarkItemCard(
+                        title = stringResource(title),
+                        subtitle = itemSummary,
+                        isSelected = test in selectedTests,
+                        isReadOnlyRestricted = test !in available,
+                        isRunning = isRunning,
+                        valueText = result?.metric(test),
+                        onToggleSelect = {
+                            selectedTests = if (test in selectedTests) selectedTests - test else selectedTests + test
+                        },
+                        onRunSingle = { runTests(setOf(test)) }
+                    )
+                }
             }
         },
         confirmButton = {
@@ -350,7 +305,15 @@ fun BenchmarkDialog(
             }
         },
         dismissButton = {
-            if (!isRunning) {
+            if (isRunning) {
+                OutlinedButton(
+                    onClick = {
+                        cancelling = true
+                        job?.cancel()
+                    },
+                    enabled = !cancelling
+                ) { Text(stringResource(R.string.cancel)) }
+            } else {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(10.dp)
@@ -362,6 +325,18 @@ fun BenchmarkDialog(
     )
 }
 
+private fun BenchmarkResult.metric(test: BenchmarkTestType): String? {
+    fun throughput(rate: Double?) = rate?.let { String.format(Locale.US, "%.1f MiB/s", it) }
+    fun random(iops: Double?, latency: Double?) = if (iops == null || latency == null) null
+        else String.format(Locale.US, "%.0f IOPS · %.2f ms", iops, latency)
+    return when (test) {
+        BenchmarkTestType.SEQ_READ -> throughput(sequentialReadMbPerSec)
+        BenchmarkTestType.SEQ_WRITE -> throughput(sequentialWriteMbPerSec)
+        BenchmarkTestType.RAND_4K_READ -> random(random4kIops, random4kLatencyMs)
+        BenchmarkTestType.RAND_4K_WRITE -> random(random4kWriteIops, random4kWriteLatencyMs)
+    }
+}
+
 @Composable
 private fun BenchmarkItemCard(
     title: String,
@@ -370,7 +345,6 @@ private fun BenchmarkItemCard(
     isReadOnlyRestricted: Boolean,
     isRunning: Boolean,
     valueText: String?,
-    valueHighlight: Boolean,
     onToggleSelect: () -> Unit,
     onRunSingle: () -> Unit
 ) {
@@ -408,7 +382,7 @@ private fun BenchmarkItemCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
                         Text(
                             text = title,
                             style = MaterialTheme.typography.bodyMedium,
@@ -417,7 +391,7 @@ private fun BenchmarkItemCard(
                                     else MaterialTheme.colorScheme.onSurface
                         )
                         if (isReadOnlyRestricted) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -470,7 +444,6 @@ private fun BenchmarkItemCard(
                     ),
                     color = when {
                         valueText == null -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        valueHighlight -> SuccessGreen
                         else -> MaterialTheme.colorScheme.primary
                     }
                 )
