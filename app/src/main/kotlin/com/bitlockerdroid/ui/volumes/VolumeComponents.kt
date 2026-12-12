@@ -101,6 +101,7 @@ fun VolumeCapacityBar(
 
 @Composable
 fun EmptyStateView(
+    incomplete: Boolean,
     isRefreshing: Boolean,
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -137,7 +138,7 @@ fun EmptyStateView(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = stringResource(R.string.no_unlocked_volumes_empty),
+                text = stringResource(if (incomplete) R.string.scan_read_failed else R.string.no_unlocked_volumes_empty),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -148,7 +149,7 @@ fun EmptyStateView(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = stringResource(R.string.no_volumes),
+                text = stringResource(if (incomplete) R.string.scan_read_failed_hint else R.string.no_volumes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

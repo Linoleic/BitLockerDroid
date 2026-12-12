@@ -14,6 +14,9 @@
     <string name="invalid_recovery_key">恢复密钥必须为 8 组各 6 位的有效数字 (共 48 位)</string>
     <string name="unlock_success">驱动器解锁成功</string>
     <string name="unlock_failed">解锁失败：密码或恢复密钥错误</string>
+    <string name="scan_read_failed">暂时无法读取分区</string>
+    <string name="scan_read_failed_hint">已检测到存储设备，但分区读取失败。请保持连接，稍后刷新。</string>
+    <string name="scan_read_failed_partial">部分分区读取失败。请暂停读写，保持连接并稍后刷新。</string>
     <string name="no_volumes">连接 USB 存储设备后，点击下方按钮扫描分区。</string>
     <string name="unlocked_volumes_header">已解锁卷</string>
     <string name="detected_volumes_header">已识别但未解锁的卷</string>

@@ -13,6 +13,9 @@
     <string name="invalid_recovery_key">Recovery key must be 48 digits in 8 groups of 6</string>
     <string name="unlock_success">Drive unlocked</string>
     <string name="unlock_failed">Wrong password or recovery key</string>
+    <string name="scan_read_failed">Could not read partitions</string>
+    <string name="scan_read_failed_hint">A drive was detected but its partitions could not be read. Keep it connected and refresh shortly.</string>
+    <string name="scan_read_failed_partial">Some partitions could not be read. Pause file transfers, keep the drive connected and refresh shortly.</string>
     <string name="no_volumes">Connect a USB drive, then scan for volumes.</string>
     <string name="detected_volumes_header">Locked volumes detected</string>
     <string name="detected_unlock">Unlock</string>

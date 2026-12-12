@@ -427,8 +427,12 @@ class BitLockerSettingsActivity : FragmentActivity() {
     }
 
     /** Unified Refresh and Scan */
-    private fun refreshAndScan(showToast: Boolean) {
+    private var recoveryScan: kotlinx.coroutines.Job? = null
+
+    private fun refreshAndScan(showToast: Boolean, allowRetry: Boolean = true) {
         if (isRefreshingState.value) return
+        recoveryScan?.cancel()
+        recoveryScan = null
         isRefreshingState.value = true
         lastScanTimestamp = System.currentTimeMillis()
         if (showToast) {
@@ -462,7 +466,20 @@ class BitLockerSettingsActivity : FragmentActivity() {
                     isRefreshingState.value = false
                     refreshData()
                     refreshRememberedCredentials()
-                    if (showToast) {
+                    val unreadable = BitLockerDetector.rootScanIncomplete.value
+                    if (unreadable && allowRetry && UnlockManager.isEmpty) {
+                        // Give the kernel time to finish its SCSI error recovery. Never reset the USB bus.
+                        recoveryScan = lifecycleScope.launch {
+                            kotlinx.coroutines.delay(40_000)
+                            recoveryScan = null
+                            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                                PreferenceHelper.useRootAccess && BitLockerDetector.rootScanIncomplete.value &&
+                                UnlockManager.isEmpty && ejectingPathsState.value.isEmpty()) {
+                                refreshAndScan(showToast = false, allowRetry = false)
+                            }
+                        }
+                    }
+                    if (showToast && !unreadable) {
                         Toast.makeText(
                             this@BitLockerSettingsActivity,
                             getString(R.string.scan_and_refresh_done, found),

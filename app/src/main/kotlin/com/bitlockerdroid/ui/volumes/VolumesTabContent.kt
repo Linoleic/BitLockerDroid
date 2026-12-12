@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bitlockerdroid.R
+import com.bitlockerdroid.service.BitLockerDetector
 import com.bitlockerdroid.service.DetectedVolume
 import com.bitlockerdroid.service.UnencryptedVolume
 import com.bitlockerdroid.service.UnlockedVolume
@@ -54,6 +55,7 @@ fun VolumesTabContent(
     onCloseGroup: ((String, List<String>) -> Unit)? = null,
     onSmartCloseVolumes: suspend (String) -> Result<Int> = { Result.failure(IllegalStateException("Not available")) }
 ) {
+    val incomplete by BitLockerDetector.rootScanIncomplete.collectAsState()
     val activeMounts by VirtualStorageMountManager.activeMountsFlow.collectAsState()
     val shareStates by com.bitlockerdroid.share.LanShareManager.shareStates.collectAsState()
     val operationStates by UnlockManager.volumeOperations.states.collectAsState()
@@ -85,6 +87,7 @@ fun VolumesTabContent(
 
         if (!hasContent) {
             EmptyStateView(
+                incomplete = incomplete,
                 isRefreshing = isRefreshing,
                 onRefreshClick = onRefreshAndScan,
                 modifier = Modifier.weight(1f)
@@ -104,6 +107,12 @@ fun VolumesTabContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (incomplete) {
+                        androidx.compose.material3.Text(
+                            text = stringResource(R.string.scan_read_failed_partial),
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.error
+                        )
+                    }
                     latestTerminalOperations.forEach { operation ->
                         VolumeOperationStatus(operation, terminal = true) {
                             UnlockManager.volumeOperations.dismiss(operation.devicePath, operation.id)
