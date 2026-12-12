@@ -6,7 +6,8 @@ import shlex
 import sys
 import time
 
-from .benchmark import BenchmarkUncertain, run_benchmark, storage_bytes
+from .benchmark import (BenchmarkUncertain, rotation_offsets, run_benchmark, storage_bytes,
+                        verify_rotation, window_seed)
 from .client import AdbClient, CliError, PROFILE_ROUNDS
 from . import diskstats
 from .identity import installed_apk
@@ -207,7 +208,7 @@ def crypto_group(client, args, hardware):
             "warmup_us": times[:warmup], "samples_us": times[warmup:]}
 
 
-def storage_group(client, args, mode, volume, config):
+def storage_group(client, args, mode, volume, config, seed):
     if config.get("mode") != mode:
         raise CliError("Access mode changed before benchmark")
     info = volume_info(client, volume)
@@ -218,7 +219,7 @@ def storage_group(client, args, mode, volume, config):
     before = diskstats.snapshot(client, volume) if mode == "root" else None
     started = now()
     result = run_benchmark(client, volume, mode=mode, profile=args.profile, warmup=args.warmup,
-                           samples=args.samples, seed=args.seed, write=args.write, timeout=args.timeout)
+                           samples=args.samples, seed=seed, write=args.write, timeout=args.timeout)
     finished = now()
     counters = diskstats.delta(before, diskstats.snapshot(client, volume)) if before else None
     if client.command("config.get") != config:
@@ -248,9 +249,11 @@ def schedule(args, original, volume_count):
     default_warmup, default_samples = PROFILE_ROUNDS[args.profile]
     warmup = args.warmup if args.warmup is not None else default_warmup
     samples = args.samples if args.samples is not None else default_samples
+    for step in steps:
+        step["seed"] = window_seed(args.seed, args.windows, step["batch"], warmup + samples)
     groups = len(steps) * len(targets) * (1 if args.crypto_only else volume_count)
     payload = storage_bytes(args.profile, warmup + samples, args.write)
-    return dict(modes=modes, steps=steps, volume_count=volume_count, groups=groups,
+    return dict(modes=modes, steps=steps, windows=args.windows, volume_count=volume_count, groups=groups,
                 warmup=warmup, samples=samples, required=sorted(required),
                 reauthorizations=changes, restore_mode=current != original,
                 cache_drops=groups if args.drop_page_cache else 0,
@@ -264,6 +267,13 @@ def prepare(client, args, *, preview=False):
     check_access(status, set() if preview else required)
     volumes = [] if args.crypto_only else select_volumes(client.command("volume.list")["volumes"], args)
     plan = schedule(args, original, len(volumes))
+    if args.windows == "rotate":
+        # Cached capacity may differ from the core. Always verify exact exports too.
+        for volume in volumes:
+            info = volume_info(client, volume)
+            if info["size_bytes"] and info["sector_size_bytes"]:
+                rotation_offsets(args.profile, args.seed, plan["warmup"] + plan["samples"],
+                                 args.batches, info["size_bytes"], info["sector_size_bytes"])
     if plan["reauthorizations"]:
         if args.device_path:
             raise CliError("Use --volume-label instead of a device path when switching modes")
@@ -297,7 +307,7 @@ def evaluate(client, args, directory):
     original = current = status["mode"]
     required = set(plan["required"])
     expected = guid_map(volumes) if plan["reauthorizations"] else None
-    settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "seed", "samples", "warmup", "write",
+    settings = {k: getattr(args, k) for k in ("mode", "profile", "batches", "windows", "seed", "samples", "warmup", "write",
                                                "crypto_only", "compare_crypto", "drop_page_cache")}
     report = {"schema_version": 3, "state": "running", "groups": [], "crypto_microbenchmark": [],
               "metadata": {"time": now(), "app": status, "apk": installed_apk(client),
@@ -325,7 +335,8 @@ def evaluate(client, args, directory):
                 with acceleration(client, target) as config:
                     for volume in volumes:
                         print(f"Batch {batch}/{args.batches}: {mode} / {volume['label']} / {args.profile}", flush=True)
-                        group = storage_group(client, args, mode, volume, config)
+                        group = storage_group(client, args, mode, volume, config, step["seed"])
+                        verify_rotation(group["result"], settings, batch)
                         report["groups"].append(dict(group, batch=batch))
                         save_reports(directory, report)
             sample["after"] = conditions(client)

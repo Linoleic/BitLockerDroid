@@ -26,6 +26,55 @@ def storage_bytes(profile, rounds, write):
     }
 
 
+def window_seed(seed, policy, batch, rounds):
+    if policy not in ("repeat", "rotate") or type(batch) is not int or batch < 1:
+        raise CliError("Invalid read window policy or batch")
+    value = seed + ((batch - 1) * rounds if policy == "rotate" else 0)
+    if type(seed) is not int or not 0 <= seed <= value <= 2147483647:
+        raise CliError("Batch seed would exceed the Benchmark v2 range")
+    return value
+
+
+def verify_rotation(result, settings, batch):
+    """Mirror BenchmarkPlan.window, checking the entire plan against the real volume."""
+    if settings.get("windows", "repeat") != "rotate":
+        return
+    rounds = result["warmup_rounds"] + result["samples"]
+    batches = settings["batches"]
+    if type(batches) is not int or not 1 <= batch <= batches <= 30:
+        raise CliError("Invalid rotation batch count")
+    seed = settings["seed"]
+    expected = window_seed(seed, "rotate", batch, rounds)
+    _expect(result, seed=expected)
+    offsets = rotation_offsets(result["profile"], seed, rounds, batches,
+                               result["volume_size_bytes"], result["sector_bytes"])
+    for key, series in offsets.items():
+        first = (batch - 1) * rounds
+        for row, offset in zip(result["rounds"], series[first:first + rounds]):
+            _expect(row["measurements"][key], offset_bytes=offset)
+
+
+def rotation_offsets(profile, seed, rounds, batches, volume_size, sector):
+    start = 64 * max(sector, 512)
+    read_mb, _, _, _, region_mb = _WORKLOADS[profile]
+    offsets = {}
+    ranges = []
+    for key, size in (("seq_read", read_mb * _MIB), ("rand_4k_read", region_mb * _MIB)):
+        count = (volume_size - start) // size
+        offsets[key] = []
+        if count < batches * rounds:
+            raise CliError("Volume too small for disjoint read windows. Reduce batches or rounds.")
+        shift = count // 2 if key == "rand_4k_read" else 0
+        for n in range(batches * rounds):
+            offset = start + (seed + n + shift) % count * size
+            ranges.append((offset, offset + size))
+            offsets[key].append(offset)
+    ranges.sort()
+    if any(end > next_start for (_, end), (next_start, _) in zip(ranges, ranges[1:])):
+        raise CliError("Sequential and random read windows overlap. Change seed or reduce the workload.")
+    return offsets
+
+
 def _require(condition, field):
     if not condition:
         raise CliError(f"Inconsistent Benchmark v2 export: {field}")

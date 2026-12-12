@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from .bld.benchmark import validate_report
+    from .bld.benchmark import validate_report, verify_rotation, window_seed
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from .bld.comparison import compare
     from .bld.evaluation import environment, evaluate, preview_plan
@@ -16,7 +16,7 @@ if __package__:
     from .bld.report import save_reports
     from .bld.stability import stability
 else:
-    from bld.benchmark import validate_report
+    from bld.benchmark import validate_report, verify_rotation, window_seed
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
     from bld.comparison import compare
     from bld.evaluation import environment, evaluate, preview_plan
@@ -58,6 +58,8 @@ def parse_args(argv):
     warmup = run.add_mutually_exclusive_group()
     warmup.add_argument("--warmup", type=int, help="warmup rounds, 0..8")
     warmup.add_argument("--skip-warmup", dest="warmup", action="store_const", const=0, help=argparse.SUPPRESS)
+    run.add_argument("--windows", choices=("repeat", "rotate"), default="repeat",
+                     help="reuse read windows or advance the seed by a full job each batch")
     run.add_argument("--seed", type=int, default=42)
     cache = run.add_mutually_exclusive_group()
     cache.add_argument("--drop-page-cache", action="store_true",
@@ -109,11 +111,16 @@ def parse_args(argv):
     if args.crypto_only and (args.device_path or args.volume_label or args.all_volumes or
                              args.write or args.drop_page_cache or args.mode != "auto"):
         parser.error("--crypto-only cannot be combined with volume, mode, cache or write options")
+    if args.windows == "rotate" and (args.crypto_only or args.drop_page_cache):
+        parser.error("--windows rotate requires a storage job with preserved page cache")
     if args.drop_page_cache:
         if args.write or args.warmup not in (None, 0) or args.samples not in (None, 1):
             parser.error("--drop-page-cache requires read-only, zero warmup and one sample")
         args.warmup, args.samples = 0, 1
     try:
+        warm, samples = PROFILE_ROUNDS[args.profile]
+        rounds = (args.warmup if args.warmup is not None else warm) + (args.samples or samples)
+        window_seed(args.seed, args.windows, args.batches, rounds)
         benchmark_extras("validation", warmup=args.warmup, samples=args.samples, seed=args.seed)
     except CliError as exc:
         parser.error(str(exc))
@@ -127,9 +134,13 @@ def load_report(path):
     for group in data["groups"]:
         plan = data["metadata"]["settings"]
         result = group["result"]
+        batch = group.get("batch", 1)
+        seed = window_seed(plan["seed"], plan.get("windows", "repeat"), batch,
+                           result["warmup_rounds"] + result["samples"])
         validate_report(result, group["volume"], job_id=result["job_id"], mode=group["mode"],
                         profile=plan["profile"], warmup=plan["warmup"], samples=plan["samples"],
-                        seed=plan["seed"], write=plan["write"])
+                        seed=seed, write=plan["write"])
+        verify_rotation(result, plan, batch)
     return data
 
 

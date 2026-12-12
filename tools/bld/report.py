@@ -145,6 +145,8 @@ def _markdown(report):
     if report["state"] != "completed":
         lines.extend(["**仅含已记录的结果，不能作为完整基线。**", ""])
     if report["groups"]:
+        windows = meta.get("settings", {}).get("windows", "repeat")
+        lines.extend([f"跨批读取窗口策略 `{windows}`。每组列出实际种子。", ""])
         if any(g.get("partition_io") is not None for g in report["groups"]):
             lines.extend(["分区计数包括预读、并发访问和可能的校验读取，不能直接推算缓存命中率。", ""])
         if meta.get("settings", {}).get("drop_page_cache"):

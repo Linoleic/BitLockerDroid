@@ -60,7 +60,7 @@ python tools/bld_bench.py run --mode both --all-volumes --profile standard
 python tools/bld_bench.py run --volume-label NC --compare-crypto
 python tools/bld_bench.py run --crypto-only
 python tools/bld_bench.py report '<RUN_DIR>/results.json'
-python tools/bld_bench.py run --volume-label NC --volume-label NX --profile standard --batches 3
+python tools/bld_bench.py run --volume-label NC --volume-label NX --profile standard --batches 3 --windows rotate
 python tools/bld_bench.py stability '<RUN_DIR>/results.json'
 python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 ```
@@ -116,12 +116,19 @@ python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 - 每组存储任务前通过 `volume.info` 核对卷身份、解锁和只读状态，并记录文件系统、算法、扇区大小、容量及可用空间。应用仅提供缓存信息，未知项保留为空，不按卷标推断。
 - 每批每种访问模式开始和结束时记录时间、电量、电池温度、系统热状态和省电模式。采样在测速计时之外。电池温度不能代替 SoC 或硬盘温度，起止快照也无法排除中途短暂的热节流。
 
+### 跨批次读取窗口与分区计数
+
+- 正式存储回归建议显式使用 `--windows rotate`。第 *b* 批的种子为 `基础种子 + (b − 1) × (预热轮数 + 正式轮数)`，例如 Standard 默认三批为 42、55、68。相同实验配置在不同版本上生成相同计划。Benchmark v2 的种子同时影响随机块顺序和写入载荷，比较时须保持策略与基础种子一致。
+- `rotate` 在同一卷、模式及加速条件内检查全部顺序读窗口和随机读区域互不重叠。在线预览与执行前会用可用的卷容量缓存预检，离线预览只计算种子。每组完成后再按引擎返回的容量、扇区大小和实际偏移核验，若窗口冲突或卷太小则停止。可减少批次、轮数或更换种子。不同模式、加速条件及多次独立运行仍会复用同一计划，需另行控制缓存。
+- `--windows repeat` 保留旧版默认行为，各批重复同一组窗口，适合测量重复访问。无策略字段的旧报告按 `repeat` 解析。`--drop-page-cache` 仍是独立的冷缓存专项，仅允许 `repeat`、只读、0+1。轮换窗口不能保证冷缓存。
+- Root 模式在任务前后读取目标分区的 Linux 块设备统计，不主动提权。报告记录读请求、读取量和累计读耗时。无权限、分区身份变化或计数器回退时显示不可用。统计包括预读和同分区其他进程的活动，读写测试还会包含回读校验。它反映分区层请求，不能直接推算缓存命中率或介质物理读取量。免 Root 跳过此项。
+
 ### 同版本波动分析
 
 `stability` 离线分析一份已完成的多批次 `results.json`，在新目录输出 `stability.md`。至少需要两批，建议从三批起步。按卷、访问模式和加速条件分组，核对 APK 首尾指纹、卷布局和读取窗口。无法核实指纹时报告会提示。每批存储成绩取有效速率，密钥拉伸取正式轮耗时中位数。
 
 - **批次间波动**同时看每批原值、范围、相对极差及相对中位绝对偏差（MAD）。相对极差为极差除以批次中位数。相对 MAD 为绝对偏差的中位数除以批次中位数。三批中两批接近时，MAD 可能很小，仍要检查另一批的差异。
-- **预热**检查各预热轮相对本批正式成绩的偏差，以及首个正式轮相对其余正式轮的变化。预热不计入正式成绩。固定种子使各批复用相同读取窗口，首次接触和重复访问可能有不同表现。只有跨批变快不能证明某个预热轮数足够。
+- **预热**检查各预热轮相对本批正式成绩的偏差，以及首个正式轮相对其余正式轮的变化。预热不计入正式成绩。使用 `repeat` 时各批复用相同读取窗口，首次接触和重复访问可能有不同表现。只有跨批变快不能证明某个预热轮数足够。
 - **采样长度**比较正式轮后半与前半、前半与全程的成绩。奇数轮时分段跳过中间轮，全程仍保留全部正式轮。Standard 默认可观察前 5 轮与全部 10 轮的差异。两个区间存在重叠，不可视为独立实验。
 - 不用单次实验的极差或 MAD 直接设定回归阈值。若批次顺序影响显著，先分别测量首次访问、重复访问，再复测相同条件下的波动。
 

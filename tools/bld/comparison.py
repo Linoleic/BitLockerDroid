@@ -4,6 +4,7 @@ from itertools import product
 import re
 from statistics import mean, median
 
+from .benchmark import verify_rotation
 from .client import CliError, PROFILE_ROUNDS
 from .report import _TESTS, _label, _rate, apk_digest
 
@@ -30,8 +31,11 @@ def index_experiment(data):
              "测试选项无效")
     _require(bool(data["groups"]) == (not crypto) and bool(data["crypto_microbenchmark"]) == crypto,
              "缺少测试组或混入了其他类型的测试")
+    windows = settings.get("windows", "repeat")
+    _require(windows in ("repeat", "rotate") and not (windows == "rotate" and
+             (crypto or settings["drop_page_cache"])), "读取窗口策略无效")
     signature = (app["build_type"], batches, profile, warmup, samples, crypto, settings["compare_crypto"],
-                 settings["write"], settings["drop_page_cache"], settings["seed"])
+                 settings["write"], settings["drop_page_cache"], windows, settings["seed"])
     rows = data["crypto_microbenchmark"] if crypto else data["groups"]
     plan = meta.get("plan", {})
     _require(plan.get("groups", len(rows)) == len(rows), "实际组数与计划不一致")
@@ -49,6 +53,7 @@ def index_experiment(data):
                 _require(isinstance(values, list) and len(values) == count and
                          all(type(t) is int and t > 0 for t in values), "密钥拉伸样本无效或不完整")
         else:
+            verify_rotation(group["result"], settings, batch)
             guid = (group["volume"].get("guid") or "").casefold()
             _require(guid.strip(), "缺少稳定卷 GUID，不能按卷标推断配对")
             config = group["crypto"]
@@ -93,10 +98,15 @@ def _layout(group):
     return sizes, offsets
 
 
-def check_storage_groups(groups):
+def check_storage_groups(groups, windows):
     """Require the same volume layout and read schedule, flag unavailable metadata."""
-    layout = _layout(groups[0])
-    _require(all(_layout(group) == layout for group in groups[1:]), "卷布局、块大小或读窗口不一致")
+    layout = _layout(groups[0])[0]
+    schedules = {}
+    for group in groups:
+        sizes, offsets = _layout(group)
+        batch = group["batch"] if windows == "rotate" else 1
+        _require(sizes == layout and schedules.setdefault(batch, offsets) == offsets,
+                 "卷布局、块大小或读窗口不一致")
     missing = set()
     for field in ("filesystem", "cipher", "sector_size_bytes"):
         values = {g.get("volume_info", {}).get(field) for g in groups}
@@ -145,7 +155,7 @@ def _compare(before, after):
     if crypto:
         lines.append(f"每次密钥拉伸 {signature[-1]:,} 次迭代。耗时越低越好。")
     else:
-        lines.append(f"种子 {signature[-1]} · {'读写' if signature[7] else '只读'} · "
+        lines.append(f"读取窗口 {signature[-2]} · 基础种子 {signature[-1]} · {'读写' if signature[7] else '只读'} · "
                      f"{'每组清理页缓存' if signature[8] else '保留页缓存'}。")
         lines.append("每批速率按正式轮总工作量除以总计时计算，越高越好。卷编号按前一份报告的出现顺序分配。")
     envs = [data["metadata"].get("environment", {}) for data in (before, after)]
@@ -162,7 +172,7 @@ def _compare(before, after):
     if not crypto:
         missing = set()
         for key in left:
-            missing.update(check_storage_groups([*left[key].values(), *right[key].values()]))
+            missing.update(check_storage_groups([*left[key].values(), *right[key].values()], signature[-2]))
         if missing:
             lines.append("- 部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。")
     if batches < 3:

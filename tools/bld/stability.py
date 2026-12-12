@@ -69,10 +69,14 @@ def stability(data):
              f"{build} · {profile} · {batches} 批 · 预热 {warmup} 轮 · 正式 {samples} 轮",
              "", f"APK 指纹 `{digest or '未知'}`", ""]
     if not crypto:
-        lines.extend([f"种子 {signature[-1]} · {'读写' if signature[7] else '只读'} · "
+        lines.extend([f"读取窗口 {signature[-2]} · 基础种子 {signature[-1]} · {'读写' if signature[7] else '只读'} · "
                       f"{'每组清理页缓存' if signature[8] else '保留页缓存'}", ""])
-        lines.extend(["已核对同卷、同模式、同加速条件下各批次的读窗口偏移序列一致。"
-                      "后续批次可能复用已缓存的数据，不能据此区分介质速度和缓存收益。", ""])
+        if signature[-2] == "rotate":
+            lines.extend(["各批次按计划轮换，已核对同卷同条件的顺序读与随机读窗口互不重叠。"
+                          "其他任务仍可能访问这些区域。", ""])
+        else:
+            lines.extend(["已核对同卷、同模式、同加速条件下各批次的读窗口偏移序列一致。"
+                          "后续批次可能复用已缓存的数据，不能据此区分介质速度和缓存收益。", ""])
     lines.extend(condition_notes(data))
     if batches < 3:
         lines.append("- 少于三批，仅供初步观察。")
@@ -95,7 +99,16 @@ def stability(data):
         number = numbers.setdefault(guid, len(numbers) + 1)
         lines.extend([f"## {number} · {_label(volume)} · {'Root' if mode == 'root' else '免 Root'}"
                       f" · AES {'开' if aes else '关'} · SHA-256 {'开' if sha else '关'}", ""])
-        missing = check_storage_groups(groups)
+        missing = check_storage_groups(groups, signature[-2])
+        if any(g.get("partition_io") is not None for g in groups):
+            lines.extend(["| 批次 | 种子 | 分区读 (MiB) | 读请求 | 累计读耗时 (ms) |",
+                          "| ---: | ---: | ---: | ---: | ---: |"])
+            for group in groups:
+                stats = group.get("partition_io")
+                cells = (f"{stats['read_bytes'] / 2**20:.2f} | {stats['read_ios']} | {stats['read_ms']}"
+                         if stats else "— | — | —")
+                lines.append(f"| {group['batch']} | {group['result']['seed']} | {cells} |")
+            lines.extend(["", "分区计数包含预热、预读、并发访问及可能的校验读取。", ""])
         if missing:
             lines.extend(["部分卷信息未知，需人工核对 " + "、".join(sorted(missing)) + "。", ""])
         for metric, title in _TESTS.items():

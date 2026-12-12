@@ -165,6 +165,13 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(groups[1]["partition_io"])
         self.assertEqual(2, self.snapshot.call_count)
 
+    def test_rotation_rejects_tiny_volume_before_switch_or_job(self):
+        with patch.object(ev, "volume_info", return_value=dict(size_bytes=2**20, sector_size_bytes=512)):
+            with self.assertRaisesRegex(CliError, "too small"):
+                self.evaluate("--windows", "rotate", "--mode", "both", "--batches", "3")
+        self.assertEqual([], self.client.switches)
+        self.run_benchmark.assert_not_called()
+
     def test_crypto_batches(self):
         report = self.evaluate("--crypto-only", "--batches", "2")
         self.assertEqual([(1, True), (1, False), (2, False), (2, True)],
