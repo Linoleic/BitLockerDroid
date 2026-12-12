@@ -60,6 +60,7 @@ python tools/bld_bench.py run --mode both --all-volumes --profile standard
 python tools/bld_bench.py run --volume-label NC --compare-crypto
 python tools/bld_bench.py run --crypto-only
 python tools/bld_bench.py report '<RUN_DIR>/results.json'
+python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 ```
 
 - `plan` 只预览。在线时读取授权状态和已解锁卷，不会测速、改设置、清缓存或写盘。加 `--start-mode` 可离线估算，单卷按 1 个计算，`--all-volumes` 还需提供 `--volume-count`。离线预览不核实设备、卷或权限。步骤中的 `targets` 为硬件加速开关，`null` 表示保持原设置。运行时移除这两个离线参数，并将 `plan` 改为 `run`。
@@ -106,6 +107,12 @@ python tools/bld_bench.py report '<RUN_DIR>/results.json'
 2. **设备与路径**。记录 SoC、Android 和内核版本、Root / 免 Root、介质、接口、传输协议及实际访问路径。区分实测、估计和未知。介质可分为高速 PSSD、常用闪存盘、低速兼容设备三类，按实物配对。
 3. **分区矩阵**。覆盖 NTFS、exFAT、FAT32 与 AES-CBC-128、AES-XTS-128 的六种组合。记录卷容量、扇区大小和可用空间，双模式核对同一卷。逐卷报告。跨卷汇总另注明样本和权重，避免掩盖单卷退化。
 4. **运行条件**。记录预热和正式轮数、种子、窗口、块大小、测试顺序、缓存条件、温度和省电状态。尽量避免后台磁盘竞争。若出现热节流，单独标注并恢复条件后复测。公开报告移除设备标识、密钥和真实用户数据。
+
+### 离线对比
+
+`compare` 在新目录生成 `comparison.md`，输入为两份已完成的格式 3 报告。旧报告缺少批次字段时按第 1 批处理。工具按卷 GUID、访问模式、加速状态和批次编号配对，检查测试参数、读取窗口、卷布局、构建类型和已知环境。缺组、重复、参数冲突或原始计时校验失败时停止。旧报告若没有计划卷数，无法识别两份报告同时遗漏的整卷。
+
+前后两列分别取各批有效速率的中位数，变化列比较这两个数，末列保留每批的相对变化。密钥拉伸分别对比每批耗时中位数和平均值。请另行核对 APK 来源、介质与温控，尤其是同版本号的不同本地构建。
 
 ### 判断回归
 

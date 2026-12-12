@@ -10,11 +10,13 @@ import sys
 if __package__:
     from .bld.benchmark import validate_report
     from .bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
+    from .bld.comparison import compare
     from .bld.evaluation import environment, evaluate, preview_plan
     from .bld.report import save_reports
 else:
     from bld.benchmark import validate_report
     from bld.client import AdbClient, CliError, PROFILE_ROUNDS, benchmark_extras
+    from bld.comparison import compare
     from bld.evaluation import environment, evaluate, preview_plan
     from bld.report import save_reports
 
@@ -29,6 +31,11 @@ def parse_args(argv):
     report = commands.add_parser("report", help="regenerate Markdown and CSV from results.json", allow_abbrev=False)
     report.add_argument("input", type=Path)
     report.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+
+    diff = commands.add_parser("compare", help="compare two completed results.json files offline", allow_abbrev=False)
+    diff.add_argument("before", type=Path)
+    diff.add_argument("after", type=Path)
+    diff.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
 
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument("--batches", type=int, default=1, help="repeat conditions in alternating order (1..30)")
@@ -101,6 +108,19 @@ def parse_args(argv):
     return args
 
 
+def load_report(path):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or data.get("schema_version") != 3:
+        raise CliError("Use a bld_bench results.json (schema 3), not a single bench export")
+    for group in data["groups"]:
+        plan = data["metadata"]["settings"]
+        result = group["result"]
+        validate_report(result, group["volume"], job_id=result["job_id"], mode=group["mode"],
+                        profile=plan["profile"], warmup=plan["warmup"], samples=plan["samples"],
+                        seed=plan["seed"], write=plan["write"])
+    return data
+
+
 def main(argv=None):
     args = parse_args(argv)
     try:
@@ -118,16 +138,15 @@ def main(argv=None):
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
         directory = args.output_dir / datetime.now(timezone.utc).strftime("bld_%Y%m%d_%H%M%S_%fZ")
+        if args.action == "compare":
+            markdown = compare(load_report(args.before), load_report(args.after))
+            directory.mkdir(parents=True, exist_ok=False)
+            output = directory / "comparison.md"
+            output.write_text(markdown, encoding="utf-8")
+            print(output)
+            return 0
         if args.action == "report":
-            data = json.loads(args.input.read_text(encoding="utf-8-sig"))
-            if not isinstance(data, dict) or data.get("schema_version") != 3:
-                raise CliError("Use a bld_bench results.json (schema 3), not a single bench export")
-            for group in data["groups"]:
-                plan = data["metadata"]["settings"]
-                result = group["result"]
-                validate_report(result, group["volume"], job_id=result["job_id"], mode=group["mode"],
-                                profile=plan["profile"], warmup=plan["warmup"], samples=plan["samples"],
-                                seed=plan["seed"], write=plan["write"])
+            data = load_report(args.input)
             save_reports(directory, data)
         else:
             print(f"Report directory: {directory}", flush=True)
