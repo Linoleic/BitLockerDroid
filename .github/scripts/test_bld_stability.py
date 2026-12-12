@@ -39,6 +39,14 @@ class StabilityTests(unittest.TestCase):
         self.assertNotIn("secret-guid", md)
         self.assertIn("读窗口", md)
 
+    def test_non_continuous_experiment_identifies_recovered_batch(self):
+        data = storage()
+        data["metadata"]["resumes"] = [dict(completed=1, environment={}, recovery="exported")]
+        data["groups"][1]["recovered"] = True
+        md = stability(data)
+        self.assertIn("非连续实验，共续测 1 次", md)
+        self.assertIn("第 2 批为续测时补导出", md)
+
     def test_even_split_and_no_warmup(self):
         row = _diagnostics(dict(warmup_us=[], samples_us=[1000, 3000, 5000, 7000]), "stretch")
         self.assertEqual(row["warm"], [])

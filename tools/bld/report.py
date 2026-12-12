@@ -46,6 +46,47 @@ def apk_digest(meta):
     return None
 
 
+def _segment_history(lines, meta):
+    resumes = meta.get("resumes", [])
+    interruptions = meta.get("interruptions", [])
+    if not resumes and not interruptions:
+        return
+
+    def time_of(record):
+        stamp = record.get("time")
+        return stamp if isinstance(stamp, str) and re.fullmatch(r"[0-9T:Z.+-]{10,40}", stamp) else "—"
+
+    def completed(record):
+        count = record.get("completed")
+        return count if type(count) is int and count >= 0 else "—"
+
+    if resumes:
+        lines.extend([f"**非连续实验，共续测 {len(resumes)} 次。** 中断前后的缓存和温度可能不同。", ""])
+    if interruptions:
+        reasons = {"interrupted": "手动中断", "error": "运行出错", "uncertain": "任务状态未确认"}
+        for entry in interruptions:
+            reason = reasons.get(entry.get("reason"), "中断")
+            lines.append(f"- {time_of(entry)} {reason}，已完成 {completed(entry)} 组。")
+        lines.append("")
+    if not resumes:
+        return
+    actions = {"continue": "继续下一组", "exported": "补导出原任务", "retry_cancelled": "重试已取消任务",
+               "retry_read": "重试只读任务"}
+    lines.extend(["| 阶段 | 开始时间 | 已完成组数 | 恢复方式 | 电量 (%) | 电池温度 (°C) | 热状态 | 省电模式 |",
+                  "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |"])
+    for index, entry in enumerate([meta, *resumes]):
+        env = entry.get("environment", {})
+        cells = []
+        for field in ("battery_percent", "battery_temperature_c", "thermal_status", "power_save"):
+            value = env.get(field)
+            cells.append(str(value) if type(value) in (int, float) or value in ("0", "1") else "—")
+        title = f"续测 {index}" if index else "首次运行"
+        count = completed(entry) if index else 0
+        action = actions.get(entry.get("recovery"), "—") if index else "—"
+        lines.append(f"| {title} | {time_of(entry)} | {count} | {action} | " + " | ".join(cells) + " |")
+    lines.append("")
+
+
 def _context(lines, meta):
     digest = apk_digest(meta)
     if digest:
@@ -53,6 +94,7 @@ def _context(lines, meta):
         lines.extend([f"{title} `{digest}`", ""])
     else:
         lines.extend(["APK 指纹未知或未完成首尾核验。", ""])
+    _segment_history(lines, meta)
     if not meta.get("conditions"):
         return
     lines.extend(["| 批次 | 模式 | 电量 (%) | 电池温度 (°C) | 热状态 | 省电模式 |",
@@ -110,7 +152,9 @@ def _storage(lines, number, group):
         lines.extend([f"{info.get('filesystem') or '未知文件系统'} · {info.get('cipher') or '未知算法'} · "
                         f"扇区 {info.get('sector_size_bytes') or '未知'} B · "
                         f"容量 {gib('size_bytes')} · 可用 {gib('free_bytes')}", ""])
-    if group["mode"] == "root" and "partition_io" in group:
+    if group.get("recovered"):
+        lines.extend(["续测时补导出原任务结果，分区读取计数不可用。", ""])
+    elif group["mode"] == "root" and "partition_io" in group:
         stats = group["partition_io"]
         if stats is None:
             lines.extend(["分区读取计数不可用。", ""])

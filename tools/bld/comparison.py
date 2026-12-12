@@ -132,8 +132,12 @@ def condition_notes(data, prefix=""):
     _require(not first or not last or first == last, "同一实验首尾 APK 指纹不一致")
     if not apk_digest(meta):
         lines.append(f"- {prefix}报告缺少已核验的 APK 指纹。")
+    resumes = meta.get("resumes", [])
+    if resumes:
+        lines.append(f"- {prefix}报告为非连续实验，共续测 {len(resumes)} 次。请核对各段环境和缓存状态。")
     steps = meta.get("conditions", [])
     snapshots = [step.get(side, {}) for step in steps for side in ("before", "after")]
+    snapshots.extend(entry.get("environment", {}) for entry in resumes)
     if not steps or any(s.get("thermal_status") != 0 for s in snapshots):
         lines.append(f"- {prefix}报告的分批热状态未知或非零。")
     power = {s.get("power_save") for s in snapshots} | {meta.get("environment", {}).get("power_save")}

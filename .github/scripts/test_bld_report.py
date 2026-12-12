@@ -53,6 +53,24 @@ class ReportTest(unittest.TestCase):
         with csv_path.open(encoding="utf-8-sig", newline="") as stream:
             return (self.directory / "report.md").read_text(encoding="utf-8"), list(csv.DictReader(stream))
 
+    def test_resume_history_and_recovered_export_are_redacted(self):
+        data = example()
+        meta = data["metadata"]
+        meta["interruptions"] = [dict(time="2026-01-02", completed=0, reason="uncertain"),
+                                 dict(time="secret-path", completed=0, reason="secret-error")]
+        meta["resumes"] = [dict(time="2026-01-03", completed=0, recovery="exported",
+                                environment=dict(battery_percent=73, battery_temperature_c=26.4,
+                                                 thermal_status=0, power_save="0", serial="secret-serial")),
+                           dict(time="2026-01-04", completed=1, recovery="secret-recovery", environment={})]
+        data["groups"][0].update(recovered=True, partition_io=None)
+        md, rows = self.render(data)
+        self.assertIn("非连续实验，共续测 2 次", md)
+        self.assertIn("2026-01-02 任务状态未确认，已完成 0 组", md)
+        self.assertIn("| 续测 1 | 2026-01-03 | 0 | 补导出原任务 | 73 | 26.4 | 0 | 0 |", md)
+        self.assertIn("| 续测 2 | 2026-01-04 | 1 | — |", md)
+        self.assertIn("续测时补导出原任务结果，分区读取计数不可用", md)
+        self.assertNotIn("secret-", md + str(rows))
+
     def test_context_preserves_zero_and_unknown_values(self):
         data = example()
         apk = {"sha256": "a" * 64}

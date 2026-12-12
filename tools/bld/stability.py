@@ -100,6 +100,9 @@ def stability(data):
         lines.extend([f"## {number} · {_label(volume)} · {'Root' if mode == 'root' else '免 Root'}"
                       f" · AES {'开' if aes else '关'} · SHA-256 {'开' if sha else '关'}", ""])
         missing = check_storage_groups(groups, signature[-2])
+        recovered = [str(g["batch"]) for g in groups if g.get("recovered")]
+        if recovered:
+            lines.extend([f"第 {'、'.join(recovered)} 批为续测时补导出，分区读取计数不可用。", ""])
         if any(g.get("partition_io") is not None for g in groups):
             lines.extend(["| 批次 | 种子 | 分区读 (MiB) | 读请求 | 累计读耗时 (ms) |",
                           "| ---: | ---: | ---: | ---: | ---: |"])
