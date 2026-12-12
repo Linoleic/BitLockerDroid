@@ -41,6 +41,7 @@ class Tablet:
             key, value = (s.split(":")[-1] for s in extras)
             if key == "mode":
                 self.mode = value
+                self.aes = self.sha = True
                 self.switches.append(value)
                 return {}
             setattr(self, {"hardware-aes": "aes", "hardware-sha": "sha"}[key], value == "on")
@@ -209,6 +210,22 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(["root", "non-root"], [g["mode"] for g in report["groups"]])
         self.assertTrue(self.run_benchmark.call_args.args[1]["id"].startswith("usb://"))
         self.assertEqual("completed", report["state"])
+
+    def test_non_default_acceleration_survives_mode_changes(self):
+        self.client.aes = False
+        result = self.evaluate("--mode", "both")
+        self.assertEqual([(False, True)] * 2,
+                         [(g["crypto"]["aes_enabled"], g["crypto"]["sha2_enabled"]) for g in result["groups"]])
+        self.assertEqual(("root", False, True), (self.client.mode, self.client.aes, self.client.sha))
+        self.client.sha = False
+        self.evaluate("--mode", "non-root", "--compare-crypto")
+        self.assertEqual(("root", False, False), (self.client.mode, self.client.aes, self.client.sha))
+
+    def test_ignored_acceleration_change_stops_before_sampling(self):
+        self.client.sha = False
+        with patch.object(ev, "set_switch"), self.assertRaisesRegex(CliError, "not restored"):
+            self.evaluate("--mode", "non-root")
+        self.run_benchmark.assert_not_called()
 
     def test_different_guids_prevent_second_mode_job(self):
         expected = ev.guid_map([volume(guid="different")])

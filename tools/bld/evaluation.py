@@ -161,6 +161,20 @@ def set_switch(client, key, value):
         raise CliError(f"Could not apply {key}={target}")
 
 
+def restore_hardware(client, expected):
+    current = checkpoint.hardware(client.command("config.get"))
+    if any(current[f + "_supported"] != expected[f + "_supported"] for f in SWITCHES.values()):
+        raise CliError("Hardware support changed after mode switch")
+    if current == expected:
+        return
+    for key, field in SWITCHES.items():
+        flag = field + "_enabled"
+        if current[flag] != expected[flag]:
+            set_switch(client, key, expected[flag])
+    if checkpoint.hardware(client.command("config.get")) != expected:
+        raise CliError("Hardware settings were not restored after mode switch")
+
+
 @contextmanager
 def acceleration(client, target, *, sha_only=False):
     original = client.command("config.get")
@@ -393,6 +407,7 @@ def execute(client, args, directory, report, status, volumes):
                 switch(client, mode)
                 current = mode
                 volumes = reacquire(client, mode, expected, args, required)
+                restore_hardware(client, meta["hardware"])
             sample = {"batch": batch, "mode": mode, "before": conditions(client)}
             meta["conditions"].append(sample)
             for target in step["targets"]:
@@ -446,12 +461,17 @@ def execute(client, args, directory, report, status, volumes):
         try:
             if attempted and client.command("status")["mode"] != original:
                 switch(client, original)
+                # Android defaults to all supported accelerators after restart.
+                hw = meta["hardware"]
+                if any(hw[f + "_supported"] != hw[f + "_enabled"] for f in SWITCHES.values()):
+                    reacquire(client, original, expected, args, {"CONFIGURE_APP"})
+                    restore_hardware(client, hw)
         except (CliError, KeyboardInterrupt) as exc:
             if report["state"] == "completed":
                 meta.setdefault("interruptions", []).append(dict(time=now(), completed=checkpoint.completed(report),
                                                                reason="error"))
             report["state"] = "failed"
-            raise CliError(f"Could not restore {original}. Switch back in the app. {exc}") from exc
+            raise CliError(f"Could not restore {original}. Check mode and hardware settings in the app. {exc}") from exc
         finally:
             persist(directory, report)
     return report
