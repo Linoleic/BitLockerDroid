@@ -53,6 +53,9 @@ class Tablet:
 class EvaluationTests(unittest.TestCase):
     def setUp(self):
         self.client = Tablet()
+        stats = patch.object(ev.diskstats, "snapshot", return_value=None)
+        self.snapshot = stats.start()
+        self.addCleanup(stats.stop)
         for key in ("environment", "save_reports", "run_benchmark", "conditions", "installed_apk"):
             patcher = patch.object(ev, key, return_value={})
             setattr(self, key, patcher.start())
@@ -153,6 +156,14 @@ class EvaluationTests(unittest.TestCase):
         with self.assertRaisesRegex(CliError, "Volume identity"):
             ev.volume_info(self.client, volume(guid="cd"))
         self.run_benchmark.assert_not_called()
+
+    def test_only_root_jobs_sample_partition_counters(self):
+        self.snapshot.side_effect = [dict(identity="n", read_ios=i, read_bytes=i*512, read_ms=i)
+                                     for i in (10, 13)]
+        groups = self.evaluate("--mode", "both")["groups"]
+        self.assertEqual({"read_ios": 3, "read_bytes": 1536, "read_ms": 3}, groups[0]["partition_io"])
+        self.assertIsNone(groups[1]["partition_io"])
+        self.assertEqual(2, self.snapshot.call_count)
 
     def test_crypto_batches(self):
         report = self.evaluate("--crypto-only", "--batches", "2")

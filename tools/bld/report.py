@@ -89,6 +89,16 @@ def _storage(lines, number, group):
         lines.extend([f"{info.get('filesystem') or '未知文件系统'} · {info.get('cipher') or '未知算法'} · "
                         f"扇区 {info.get('sector_size_bytes') or '未知'} B · "
                         f"容量 {gib('size_bytes')} · 可用 {gib('free_bytes')}", ""])
+    if group["mode"] == "root" and "partition_io" in group:
+        stats = group["partition_io"]
+        if stats is None:
+            lines.extend(["分区读取计数不可用。", ""])
+        else:
+            logical = sum(m["bytes"] for row in result["rounds"]
+                          for k, m in row["measurements"].items() if k.endswith("_read"))
+            lines.extend([f"含预热的逻辑读 {logical / 2**20:.2f} MiB · "
+                          f"分区读 {stats['read_bytes'] / 2**20:.2f} MiB · "
+                          f"{stats['read_ios']} 次请求 · 累计读耗时 {stats['read_ms']} ms", ""])
     lines.extend([
         "| 项目 | 有效速率 | 预热各轮 | 中位数 | P25 | P75 | 四分位距 | 最小值 | 最大值 | 同步合计 (ms) |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -135,6 +145,8 @@ def _markdown(report):
     if report["state"] != "completed":
         lines.extend(["**仅含已记录的结果，不能作为完整基线。**", ""])
     if report["groups"]:
+        if any(g.get("partition_io") is not None for g in report["groups"]):
+            lines.extend(["分区计数包括预读、并发访问和可能的校验读取，不能直接推算缓存命中率。", ""])
         if meta.get("settings", {}).get("drop_page_cache"):
             lines.extend(["每组启动前清理一次 Linux 页缓存，组内各轮及各项目之间不清理。", ""])
         else:

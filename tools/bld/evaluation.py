@@ -8,6 +8,7 @@ import time
 
 from .benchmark import BenchmarkUncertain, run_benchmark, storage_bytes
 from .client import AdbClient, CliError, PROFILE_ROUNDS
+from . import diskstats
 from .identity import installed_apk
 from .report import save_reports
 
@@ -214,13 +215,16 @@ def storage_group(client, args, mode, volume, config):
         command = shlex.join(["su", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches && echo dropped"])
         if client.shell(command) != "dropped":
             raise CliError("Page-cache drop was not confirmed")
+    before = diskstats.snapshot(client, volume) if mode == "root" else None
     started = now()
     result = run_benchmark(client, volume, mode=mode, profile=args.profile, warmup=args.warmup,
                            samples=args.samples, seed=args.seed, write=args.write, timeout=args.timeout)
+    finished = now()
+    counters = diskstats.delta(before, diskstats.snapshot(client, volume)) if before else None
     if client.command("config.get") != config:
         raise CliError("Hardware configuration or access mode changed during benchmark")
     return {"mode": mode, "volume": volume, "volume_info": info, "crypto": config, "result": result,
-            "started": started, "finished": now()}
+            "started": started, "finished": finished, "partition_io": counters}
 
 
 def schedule(args, original, volume_count):
