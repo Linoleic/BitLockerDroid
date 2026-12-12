@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 基准测速提供快速和标准预设，按总工作量和耗时汇总成绩，写入后自动回读校验。
 - ADB 测速支持设置预热轮数和随机种子，导出逐轮计时、同步耗时和随机访问延迟分布。
 
+#### 修复
+
+- 修复单项重测显示旧成绩或清空其他成绩的问题，避免测速文件清理成功后关闭卷误报传输失败。
+- 修复跨模式测速时硬件加速设置丢失、读取区域规划偏差和写入任务被拒绝后无法续测的问题。
+- 离线分析会拒绝摘要不符或含重复任务的报告。
+
 ### English
 
 #### Added
@@ -35,6 +41,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Renamed the host tools to `bld_cli.py` and `bld_bench.py`. Both legacy entry points remain available. Benchmark v2 evaluations require `--write` to enable writes.
 - Quick and Standard benchmarks now report total work over measured time and verify writes by reading them back.
 - ADB benchmarks accept warmup counts and random seeds, and export per-round timings, sync time and random I/O latency percentiles.
+
+#### Fixed
+
+- Clear only the metrics being rerun and avoid false transfer errors on close after successful benchmark cleanup.
+- Restore acceleration settings across mode switches, plan reads using raw volume size and allow resuming explicitly rejected writes.
+- Reject reports with inconsistent digests or duplicate jobs during offline analysis.
 
 ## [v1.3.0] - 2026-12-12
 
