@@ -75,6 +75,49 @@ class BitLockerDroidCommandTest(unittest.TestCase):
                 self.assertEqual(stderr, "")
                 self.assertEqual(command[-2:], ["--arg", ".".join(arguments)])
 
+    def test_config_get_with_optional_key(self):
+        for key in (None, "mode", "hardware-aes", "hardware-sha"):
+            with self.subTest(key=key):
+                args = ["config", "get"] + ([key] if key else [])
+                code, _, _, command = self.invoke(args, {"ok": True, "data": {}})
+                self.assertEqual(code, 0)
+                extras = ["--extra", f"key:s:{key}"] if key else []
+                self.assertEqual(command[6:], ["--arg", "config.get", *extras])
+
+    def test_config_set_sends_only_selected_setting(self):
+        for key, values in (("mode", ("root", "non-root")),
+                            ("hardware-aes", ("on", "off")), ("hardware-sha", ("on", "off"))):
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    code, _, _, command = self.invoke(
+                        ["config", "set", key, value], {"ok": True, "data": {}}
+                    )
+                    self.assertEqual(code, 0)
+                    self.assertEqual(command[6:], [
+                        "--arg", "config.set", "--extra", f"key:s:{key}", "--extra", f"value:s:{value}"
+                    ])
+
+    def test_crypto_uses_provider_default_or_explicit_round_count(self):
+        for rounds in (None, 1, 1048576):
+            with self.subTest(rounds=rounds):
+                options = ["--rounds", str(rounds)] if rounds else []
+                code, _, _, command = self.invoke(["bench", "crypto", *options], {"ok": True, "data": {}})
+                self.assertEqual(code, 0)
+                extras = ["--extra", f"rounds:i:{rounds}"] if rounds else []
+                self.assertEqual(command[6:], ["--arg", "bench.crypto", *extras])
+
+    def test_invalid_config_and_crypto_arguments_never_contact_adb(self):
+        for arguments in (
+            "config get unknown", "config set mode", "config set mode on", "config set hardware-aes root",
+            "config set hardware-sha non-root", "config set other off", "bench crypto --rounds 0",
+            "bench crypto --rounds 1048577", "bench crypto --rounds 1.5", "bench crypto --write",
+        ):
+            with self.subTest(arguments=arguments), patch.object(bitlockerdroid, "AdbClient") as client:
+                with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
+                    bitlockerdroid.main(arguments.split())
+                self.assertEqual(error.exception.code, 2)
+                client.assert_not_called()
+
     def test_log_export_writes_complete_snapshot_without_printing_logs(self):
         with TemporaryDirectory() as directory, patch.object(bitlockerdroid, "AdbClient") as client:
             output = Path(directory) / "example.log"

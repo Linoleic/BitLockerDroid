@@ -17,6 +17,11 @@ from tempfile import NamedTemporaryFile
 PACKAGE = "com.bitlockerdroid"
 PROVIDER_URI = f"content://{PACKAGE}.commands"
 ADB_TIMEOUT = 120
+CONFIG_VALUES = {
+    "mode": ("root", "non-root"),
+    "hardware-aes": ("on", "off"),
+    "hardware-sha": ("on", "off"),
+}
 
 
 class CliError(RuntimeError):
@@ -113,6 +118,13 @@ def _target(value: str) -> str:
     return value
 
 
+def _crypto_rounds(value: str) -> int:
+    rounds = int(value)
+    if not 1 <= rounds <= 1048576:
+        raise argparse.ArgumentTypeError("rounds must be between 1 and 1048576")
+    return rounds
+
+
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Control BitLockerDroid through ADB")
     parser.add_argument("--serial", help="ADB device serial (required when multiple devices are online)")
@@ -125,6 +137,18 @@ def make_parser() -> argparse.ArgumentParser:
     auth = commands.add_parser("auth")
     auth_commands = auth.add_subparsers(dest="action", required=True)
     auth_commands.add_parser("status").set_defaults(command="auth.status")
+
+    config = commands.add_parser("config")
+    config_commands = config.add_subparsers(dest="action", required=True)
+    get = config_commands.add_parser("get")
+    get.add_argument("key", nargs="?", choices=CONFIG_VALUES, help="omit to show all settings")
+    get.set_defaults(command="config.get")
+    change = config_commands.add_parser("set", help="requires permission to change app settings")
+    keys = change.add_subparsers(dest="key", required=True)
+    for key, values in CONFIG_VALUES.items():
+        sub = keys.add_parser(key)
+        sub.add_argument("value", choices=values)
+        sub.set_defaults(command="config.set")
 
     log = commands.add_parser("log")
     log_commands = log.add_subparsers(dest="action", required=True)
@@ -153,6 +177,9 @@ def make_parser() -> argparse.ArgumentParser:
 
     bench = commands.add_parser("bench")
     bench_commands = bench.add_subparsers(dest="action", required=True)
+    crypto = bench_commands.add_parser("crypto", help="benchmark BitLocker key stretching")
+    crypto.add_argument("--rounds", type=_crypto_rounds, help="stretching rounds (1-1048576, default 1048576)")
+    crypto.set_defaults(command="bench.crypto")
     run = bench_commands.add_parser("run")
     run.add_argument("target", type=_target)
     run.add_argument("--write", action="store_true", help="include write benchmarks")
@@ -216,6 +243,12 @@ def dispatch(args: argparse.Namespace, client: AdbClient) -> dict:
     extras: list[str] = []
     if getattr(args, "target_arg", False):
         extras.append(f"target:s:{args.target}")
+    if args.command in ("config.get", "config.set") and args.key is not None:
+        extras.append(f"key:s:{args.key}")
+        if args.command == "config.set":
+            extras.append(f"value:s:{args.value}")
+    if args.command == "bench.crypto" and args.rounds is not None:
+        extras.append(f"rounds:i:{args.rounds}")
     if args.command == "bench.run":
         if args.write:
             extras.append("write:b:true")
