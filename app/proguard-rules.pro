@@ -15,3 +15,8 @@
 # Preserve source file names and line numbers for readable crash stack traces
 # when deobfuscated with mapping.txt.
 -keepattributes SourceFile,LineNumberTable
+
+# Entry point loaded by name from the installed APK by Android app_process.
+-keep class com.bitlockerdroid.cli.Bld {
+    public static void main(java.lang.String[]);
+}

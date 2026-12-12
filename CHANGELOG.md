@@ -10,12 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### 中文
 
+#### 新增
+
+- APK 内置 `bld` 命令行客户端，可直接在 ADB Shell 中使用。支持切换访问模式、调整硬件加速和测试密钥拉伸。
+
 #### 变更
 
 - 基准测速提供快速和标准预设，按总工作量和耗时汇总成绩，写入后自动回读校验。
 - ADB 测速支持设置预热轮数和随机种子，导出逐轮计时、同步耗时和随机访问延迟分布。
 
 ### English
+
+#### Added
+
+- Run the bundled `bld` client from ADB Shell. Both clients can switch access modes, configure hardware acceleration and benchmark key stretching.
 
 #### Changed
 

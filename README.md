@@ -140,7 +140,7 @@ For environment setup, NDK CMake build options, and Linux host verification tool
 | **[Architecture & Performance Overview (ARCHITECTURE.md)](ARCHITECTURE.md)** | Layered architecture, dual-mode I/O transport, ARMv8-CE 4-way interleaved acceleration, hybrid filesystem design, security boundaries, and full benchmark tables ([简体中文](ARCHITECTURE_zh.md)) |
 | **[Build Guide (BUILD.md)](BUILD.md)** | JDK / SDK / NDK prerequisites, release signing configuration, 16 KB page alignment requirements, and Linux host verification tools ([简体中文](BUILD_zh.md)) |
 | **[Performance Evaluation Specification (perf_eval.md)](perf_eval.md)** | Test layers, Quick and Standard workloads, cache policy, effective throughput, latency distributions and regression checks |
-| **[ADB Debug & Automation Interface (ADB_DEBUG_INTERFACE.md)](ADB_DEBUG_INTERFACE.md)** | `DocumentsProvider` CLI methods for headless unlock, runtime hardware crypto toggling, benchmarking, and automated VFS verification |
+| **[Built-in bld and ADB commands](ADB_DEBUG_INTERFACE.md)** | Run the bundled client from ADB Shell to manage volumes, diagnose connections, configure acceleration and benchmark storage. A Python client is also available. |
 | **[Changelog (CHANGELOG.md)](CHANGELOG.md)** | Release history, architectural changes, and bug fixes across versions |
 | **[Contributing Guide (CONTRIBUTING.md)](CONTRIBUTING.md)** | Issue reporting checklist, private security disclosure policy, and coding conventions |
 

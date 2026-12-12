@@ -2,12 +2,64 @@
 
 ## Debug 和 Release 共用的命令工具
 
-使用 Python 3 和 ADB 运行 [`tools/bitlockerdroid.py`](tools/bitlockerdroid.py)。Debug 与 Release 都默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，选择设备与允许的操作后点击「启用访问」。再次点击「ADB 命令访问」可查看已选权限、保存更改或撤销授权。修改权限后请重新发起未完成的命令。Release 在同一界面显示警告。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
+安装包含 `bld` 的构建后，可直接使用 APK 内置客户端，也可以在电脑上使用 Python 3 和 ADB。Debug 与 Release 都默认关闭命令访问。进入「设置 → 高级选项 → ADB 命令访问」，选择设备与允许的操作后点击「启用访问」。再次点击「ADB 命令访问」可查看已选权限、保存更改或撤销授权。修改权限后请重新发起未完成的命令。Release 在同一界面显示警告。启用无需锁屏验证。授权持续到手动关闭、USB 存储连接变化、访问模式切换或应用进程重启。
+
+### APK 内置客户端 bld
+
+在电脑上执行 `adb shell`，进入设备 Shell 后粘贴下方函数。函数只在当前 Shell 会话内有效，每次调用都会重新查找已安装的 APK，无需安装 Python、修改系统 PATH 或复制可执行文件。已发布的 v1.3.0 不含此入口。
+
+```sh
+bld() {
+    local apk
+    apk=$(pm path com.bitlockerdroid | sed -n 's|^package:\(/.*/base\.apk\)$|\1|p')
+    [ -r "$apk" ] || return 1
+    CLASSPATH="$apk" /system/bin/app_process /system/bin com.bitlockerdroid.cli.Bld "$@"
+}
+bld help
+bld status
+bld volume list
+```
+
+只执行一条命令时也可在设备 Shell 中读取 APK 随附的[启动脚本](app/src/main/assets/bld)，例如：
+
+```sh
+unzip -p "$(pm path com.bitlockerdroid | head -n 1 | cut -d: -f2)" assets/bld | sh -s -- status
+```
+
+命令参数与下面的 Python 客户端基本一致。设备端直接向标准输出写 JSON，`log export` 输出纯文本。导出到文件用 Shell 重定向，文件保存在执行重定向的设备上。检查退出码后再使用输出。成功返回 0，调用失败返回 1，参数错误返回 2。设备端不接受 Python 的 `--serial` 和 `--output`。请使用列表中的完整 ID，并为含特殊字符的 ID 加引号。
+
+```sh
+bld config get
+bld bench crypto --rounds 1048576
+bld bench run '<VOLUME_ID>' --profile quick
+bld bench status
+bld bench export '<JOB_ID>' > /data/local/tmp/benchmark.json
+```
+
+`bld` 在调用者身份下运行，通过系统 `content call` 请求应用执行操作。仅接受 Shell 或 Root UID，普通终端应用不会因运行同一入口而获得授权。基础信息可用 `status` 或 `version` 查看，其他命令仍受应用授权控制。厂商系统若限制 `app_process` 加载 APK，仍可使用下方电脑端客户端。
+
+### 配置与密钥拉伸
+
+| 命令 | 作用 |
+| --- | --- |
+| `config get [mode\|hardware-aes\|hardware-sha]` | 查询当前模式或实际生效的硬件加速状态 |
+| `config set mode root` / `config set mode non-root` | 模式变化时关闭卷、重启应用并撤销授权。同模式不重启 |
+| `config set hardware-aes on` / `off` | 为当前应用进程切换 AES 加速 |
+| `config set hardware-sha on` / `off` | 为当前应用进程切换 SHA-256 加速 |
+| `bench crypto [--rounds N]` | 运行 BitLocker 密钥拉伸测试，允许 1～1,048,576 轮，默认 1,048,576 |
+
+`config set` 需要勾选「修改应用设置或切换访问模式」。硬件设置影响当前应用进程的所有卷，应用重启后恢复默认加速。切换模式前结束测速和文件操作，确认只有目标存储设备连接。切换模式不会主动弹盘。若收到重启响应，重新授权后再执行其他操作。
+
+### 电脑端 Python 客户端
+
+[`tools/bitlockerdroid.py`](tools/bitlockerdroid.py) 可以选择 ADB 设备，直接将导出结果保存到电脑。
 
 ```bash
 python tools/bitlockerdroid.py status
 python tools/bitlockerdroid.py auth status
 python tools/bitlockerdroid.py doctor
+python tools/bitlockerdroid.py config get
+python tools/bitlockerdroid.py bench crypto
 python tools/bitlockerdroid.py log export --output diagnostic.txt
 python tools/bitlockerdroid.py device list
 python tools/bitlockerdroid.py device info '<DEVICE_ID>'
@@ -98,7 +150,7 @@ ID 取自列表返回结果。解锁请求返回 `waiting_for_user` 时，在平
 
 ## 二、硬件加速与基准测试（统一接口）
 
-BitLockerDroid 已将 ARMv8 Cryptography Extensions（AES-XTS/CBC 数据加密 + SHA-256 密钥拉伸）统一为统一硬件加速管理接口，支持免重启热切换。
+BitLockerDroid 已将 ARMv8 Cryptography Extensions（AES-XTS/CBC 数据加密 + SHA-256 密钥拉伸）纳入同一硬件加速管理接口，支持免重启热切换。
 
 ### 2.1 查询硬件加速状态 (`get_hardware_accel`)
 查询当前 CPU 硬件指令集支持情况与运行时开启状态。
@@ -109,7 +161,7 @@ adb shell content call --uri content://com.bitlockerdroid.provider --method get_
 - **返回 Bundle 字段**:
   - `supported` (bool): CPU 是否支持 ARMv8 CE 并通过回环自检（AES 与 SHA256 均支持）
   - `enabled` (bool): 当前底层 C 驱动硬件加速是否生效
-  - `pref` (bool): 持久化配置开关状态
+  - `pref` (bool): 兼容字段，反映当前进程的生效状态
   - `aes_supported` / `sha2_supported` (bool): 细分算法硬件支持状态
 
 ### 2.2 动态热切换硬件加速 (`set_hardware_accel`)

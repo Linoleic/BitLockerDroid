@@ -1,1 +1,2 @@
 native/tests/*.sh text eol=lf
+app/src/main/assets/bld text eol=lf

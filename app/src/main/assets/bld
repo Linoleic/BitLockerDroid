@@ -1,0 +1,10 @@
+#!/system/bin/sh
+# Optional launcher. Re-resolve base.apk on every call, including after updates.
+export PATH=/system/bin
+apk=$(pm path com.bitlockerdroid | sed -n 's|^package:\(/.*/base\.apk\)$|\1|p')
+if [ ! -r "$apk" ]; then
+    echo "BitLockerDroid base.apk unavailable" >&2
+    exit 1
+fi
+export CLASSPATH="$apk"
+exec /system/bin/app_process /system/bin com.bitlockerdroid.cli.Bld "$@"

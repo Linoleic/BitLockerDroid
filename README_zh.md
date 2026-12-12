@@ -140,7 +140,7 @@ cd BitLockerDroid
 | **[架构与性能概览文档 (ARCHITECTURE_zh.md)](ARCHITECTURE_zh.md)** | 分层系统架构、双模式 I/O 链路、ARMv8-CE 4 路交织加速、混合文件系统、安全边界及完整基准测试表（[English](ARCHITECTURE.md)） |
 | **[源码构建指南 (BUILD_zh.md)](BUILD_zh.md)** | JDK / SDK / NDK 环境配置、Release 签名机制、16 KB 页面对齐要求与 Linux 宿主机独立验证工具（[English](BUILD.md)） |
 | **[存储与加解密性能评估规范 (perf_eval.md)](perf_eval.md)** | 分层测试、Quick 与 Standard 预设、缓存策略、有效吞吐、延迟分布及跨版本验收 |
-| **[ADB 调试与自动化测试接口指南 (ADB_DEBUG_INTERFACE.md)](ADB_DEBUG_INTERFACE.md)** | 基于 `DocumentsProvider` 的命令行无头解锁、硬件加速热切换、基准测速与 VFS 自动化回环校验脚本 |
+| **[内置 bld 与 ADB 命令](ADB_DEBUG_INTERFACE.md)** | 在 ADB Shell 直接运行 APK 内置客户端，管理设备与卷、诊断连接、配置硬件加速和测速。电脑端另提供 Python 工具 |
 | **[版本更新日志 (CHANGELOG.md)](CHANGELOG.md)** | 各版本功能演进、架构优化与问题修复记录 |
 | **[贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md)** | Issue 反馈规范、安全漏洞私密披露流程与代码风格约定 |
 
