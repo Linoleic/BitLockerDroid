@@ -102,6 +102,8 @@ static void dataset_edges(void)
     protector(p, VMK_SIZE, 0x800);
     ctx.metadata_size = (size_t)(p - storage) + VMK_SIZE;
     CHECK(dis_get_recovery_key_id(&ctx, guid));
+    ctx.dataset->size = UINT32_MAX;
+    CHECK(!dis_get_recovery_key_id(&ctx, guid));
     ctx.dataset->size = DS_SIZE + 7;
     CHECK(!dis_get_recovery_key_id(&ctx, guid));
     ctx.dataset->size = DS_SIZE - 1;
@@ -151,8 +153,29 @@ static void nested_bounds(void)
     record(salt, STRETCH_SIZE, 0, DATUMS_VALUE_UNICODE);
     CHECK(get_nested_datumvaluetype(&ctx, p, DATUMS_VALUE_AES_CCM, &found) && found == ccm);
     CHECK(!get_nested_datumvaluetype(&ctx, p, DATUMS_VALUE_STRETCH_KEY, &found));
+    record(salt, STRETCH_SIZE, 0, UINT16_MAX);
+    CHECK(get_nested_datumvaluetype(&ctx, p, DATUMS_VALUE_AES_CCM, &found) && found == ccm);
+    ctx.dataset->size--;
+    CHECK(!get_nested_datumvaluetype(&ctx, p, DATUMS_VALUE_AES_CCM, &found));
+    CHECK(found == NULL);
+    ctx.dataset->size++;
     record(p, length, DATUMS_ENTRY_VMK, UINT16_MAX);
     CHECK(!get_nested_datumvaluetype(&ctx, p, DATUMS_VALUE_STRETCH_KEY, &found));
+}
+
+static void top_level_ccm(void)
+{
+    uint8_t *p = setup(8 + CCM_SIZE);
+    uint8_t *cur = NULL;
+    record(p, 8, 0, UINT16_MAX);
+    record(p + 8, CCM_SIZE, DATUMS_ENTRY_FVEK, DATUMS_VALUE_AES_CCM);
+    CHECK(get_next_datum(&ctx, NULL, &cur) && cur == p);
+    CHECK(get_next_datum(&ctx, cur, &cur) && cur == p + 8);
+    CHECK(!get_next_datum(&ctx, cur, &cur) && cur == NULL);
+    record(p + 8, CCM_SIZE - 1, DATUMS_ENTRY_FVEK, DATUMS_VALUE_AES_CCM);
+    CHECK(!get_next_datum(&ctx, p, &cur));
+    record(p + 8, CCM_SIZE + 1, DATUMS_ENTRY_FVEK_2, DATUMS_VALUE_AES_CCM);
+    CHECK(!get_next_datum(&ctx, p, &cur));
 }
 
 int main(void)
@@ -161,6 +184,7 @@ int main(void)
     protector_bounds();
     dataset_edges();
     nested_bounds();
+    top_level_ccm();
     printf("Protector checks: %u passed, %u failed\n", checks - failures, failures);
     return failures != 0;
 }

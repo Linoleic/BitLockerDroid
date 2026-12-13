@@ -366,102 +366,78 @@ static uint16_t datum_header_size_for(uint16_t value_type)
 	return datum_value_header_size[value_type];
 }
 
-static uint8_t *datum_payload(uint8_t *datum, const datum_header_safe_t *header)
+/* Validate lengths before forming pointers. A record can fit in the allocated
+ * buffer but extend past the dataset or its parent protector. */
+static int dataset_bounds(dis_ctx_t *ctx, uint8_t **first, uint8_t **end)
 {
-	uint16_t hs = datum_header_size_for(header->value_type);
-	if (hs == 0)
-		return NULL;
-	return datum + hs;
-}
-
-/* Iterate top-level datums in the metadata blob.
- * Ported from dislocker get_next_datum (datums.c): datums start after the
- * dataset header (dataset->header_size) and each datum's datum_size is the
- * offset to the next datum.
- *
- * dataset->size and header_size come from the (untrusted) disk and may exceed
- * the metadata buffer actually held in ctx->metadata, so the walk is clamped
- * to that buffer at every step. */
-static int get_next_datum(dis_ctx_t *ctx, uint8_t *datum_begin, uint8_t **datum_result)
-{
-	bitlocker_dataset_t *dataset = ctx->dataset;
-
-	*datum_result = NULL;
-	if (!ctx->metadata || !dataset ||
-	    (uint8_t *)dataset < ctx->metadata ||
-	    (uint8_t *)dataset + sizeof(bitlocker_dataset_t) > ctx->metadata + ctx->metadata_size)
+	bitlocker_dataset_t *ds = ctx->dataset;
+	uint8_t *base = (uint8_t *)ds;
+	if (!ctx->metadata || !ds || base < ctx->metadata)
 		return FALSE;
-
-	uint8_t *limit = (uint8_t *)dataset + dataset->size;
-	uint8_t *buf_end = ctx->metadata + ctx->metadata_size;
-	if (limit > buf_end)
-		limit = buf_end;
-	if (dataset->header_size > dataset->size)
+	size_t offset = (size_t)(base - ctx->metadata);
+	if (offset > ctx->metadata_size || ctx->metadata_size - offset < sizeof(*ds))
 		return FALSE;
-
-	uint8_t *datum;
-	if (datum_begin) {
-		/* Advance by the previous datum's size. A step smaller than the
-		 * header would revisit the same datum forever. */
-		uint16_t step;
-		memcpy(&step, datum_begin, sizeof(step));
-		if (step < sizeof(datum_header_safe_t))
-			return FALSE;
-		datum = datum_begin + step;
-	} else {
-		datum = (uint8_t *)dataset + dataset->header_size;
-	}
-
-	if (datum < (uint8_t *)dataset || datum + sizeof(datum_header_safe_t) > limit)
+	if (ds->header_size < sizeof(*ds) || ds->header_size > ds->size ||
+	    ds->size > ctx->metadata_size - offset)
 		return FALSE;
-
-	*datum_result = datum;
+	*first = base + ds->header_size;
+	*end = base + ds->size;
 	return TRUE;
 }
 
-/* Iterate nested datums inside a datum's payload.
- * Ported from dislocker get_nested_datumvaluetype (datums.c): nested datums
- * are laid out in the outer datum's payload and advance by their own
- * datum_size. The outer datum's size is untrusted, so the walk is clamped to
- * the metadata buffer. */
+static int read_datum_header(const uint8_t *p, const uint8_t *end, datum_header_safe_t *h)
+{
+	if (p > end || (size_t)(end - p) < sizeof(*h))
+		return FALSE;
+	memcpy(h, p, sizeof(*h));
+	if (h->datum_size < sizeof(*h) || h->datum_size > (size_t)(end - p))
+		return FALSE;
+
+	/* Unknown types can still be skipped using their common header. */
+	return h->datum_size >= datum_header_size_for(h->value_type);
+}
+
+static int get_next_datum(dis_ctx_t *ctx, uint8_t *datum_begin, uint8_t **datum_result)
+{
+	uint8_t *p, *end;
+	datum_header_safe_t h;
+	*datum_result = NULL;
+	if (!dataset_bounds(ctx, &p, &end))
+		return FALSE;
+	if (datum_begin) {
+		if (datum_begin < p || !read_datum_header(datum_begin, end, &h))
+			return FALSE;
+		p = datum_begin + h.datum_size;
+	}
+	if (!read_datum_header(p, end, &h))
+		return FALSE;
+	*datum_result = p;
+	return TRUE;
+}
+
 static int get_nested_datumvaluetype(dis_ctx_t *ctx, uint8_t *datum,
 	dis_datums_value_type_t value_type, uint8_t **datum_nested)
 {
-	if (!datum || !ctx->metadata)
+	uint8_t *first, *limit;
+	datum_header_safe_t h;
+	*datum_nested = NULL;
+	if (!datum || !dataset_bounds(ctx, &first, &limit) || datum < first ||
+	    !read_datum_header(datum, limit, &h))
 		return FALSE;
 
-	uint8_t *buf_end = ctx->metadata + ctx->metadata_size;
-	if (datum < ctx->metadata || datum + sizeof(datum_header_safe_t) > buf_end)
+	uint16_t header_size = datum_header_size_for(h.value_type);
+	if (!header_size)
 		return FALSE;
-
-	datum_header_safe_t header;
-	memcpy(&header, datum, sizeof(header));
-
-	/* first nested datum is at the payload start */
-	uint8_t *end = datum + header.datum_size;
-	if (end > buf_end)
-		end = buf_end;
-
-	uint8_t *nested = datum_payload(datum, &header);
-	if (!nested || nested + sizeof(datum_header_safe_t) > end)
-		return FALSE;
-
-	datum_header_safe_t nested_header;
-	memcpy(&nested_header, nested, sizeof(nested_header));
-
-	/* walk nested datums until value_type matches */
-	while (nested_header.value_type != value_type) {
-		uint16_t step = nested_header.datum_size;
-		if (step < sizeof(datum_header_safe_t))
-			return FALSE;
-		nested += step;
-		if (nested + sizeof(datum_header_safe_t) > end)
-			return FALSE;
-		memcpy(&nested_header, nested, sizeof(nested_header));
+	uint8_t *end = datum + h.datum_size;
+	uint8_t *nested = datum + header_size;
+	while (read_datum_header(nested, end, &h)) {
+		if (h.value_type == value_type) {
+			*datum_nested = nested;
+			return TRUE;
+		}
+		nested += h.datum_size;
 	}
-
-	*datum_nested = nested;
-	return TRUE;
+	return FALSE;
 }
 
 /* ---------------- VMK retrieval (vmk.c + user_pass.c) ---------------- */
