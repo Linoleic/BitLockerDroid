@@ -37,6 +37,15 @@ run_test host_test "${core_headers[@]}" tests/host_test.c \
     "$mbedtls/library/aes.c" "$mbedtls/library/sha256.c" "$mbedtls/library/platform.c" \
     "$mbedtls/library/platform_util.c" "$mbedtls/library/error.c"
 
+# Check the same in-memory vectors as the Android benchmark without timing CI.
+build_test core_bench "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/core_bench.c "$dislocker/src/dislocker.c" "$dislocker/src/access/access.c" \
+    "$dislocker/src/encryption/aes_xts.c" "$dislocker/src/crypto/crypto_mbedtls.c" \
+    "$mbedtls/library/aes.c" "$mbedtls/library/sha256.c" "$mbedtls/library/platform.c" \
+    "$mbedtls/library/platform_util.c" "$mbedtls/library/error.c"
+"$build_dir/core_bench" check
+
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread
 
