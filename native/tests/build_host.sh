@@ -17,6 +17,7 @@ dl=dislocker
 sources=(
     tests/host_read.c
     "$dl/src/dislocker.c" "$dl/src/metadata/metadata.c"
+    "$dl/src/metadata/parser.c" "$dl/src/metadata/package.c"
     "$dl/src/encryption/aes_xts.c" "$dl/src/encryption/vmkey.c"
     "$dl/src/access/access.c" "$dl/src/crypto/crypto_mbedtls.c"
     "$mb/library/aes.c" "$mb/library/sha256.c" "$mb/library/platform.c"

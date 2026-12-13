@@ -151,6 +151,7 @@ def main() -> int:
     if args.metadata:
         sources = [(source, False), (dislocker / "src/dislocker.c", False),
                    (dislocker / "src/metadata/metadata.c", False),
+                   (dislocker / "src/metadata/parser.c", False),
                    (dislocker / "src/crypto/crypto_mbedtls.c", False)]
         base_flags.remove("-DHAVE_ARMV8_CE=1")
     missing = [str(path) for path, _ in sources if not path.is_file()]

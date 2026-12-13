@@ -25,6 +25,8 @@ endif()
 add_library(dislocker_core STATIC
     src/dislocker.c
     src/metadata/metadata.c
+    src/metadata/parser.c
+    src/metadata/package.c
     src/encryption/vmkey.c
     src/access/access.c
     src/io.c
