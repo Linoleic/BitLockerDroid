@@ -14,6 +14,7 @@ add_compile_definitions(_FILE_OFFSET_BITS=64 _FORTIFY_SOURCE=2)
 add_compile_options(-fstack-protector-strong)
 add_link_options("-Wl,-z,relro" "-Wl,-z,now")
 
+add_subdirectory(third_party)
 add_subdirectory(dislocker)
 
 add_library(dislocker_jni SHARED
@@ -22,11 +23,6 @@ add_library(dislocker_jni SHARED
 )
 
 target_include_directories(dislocker_jni PRIVATE
-    dislocker/include
-    third_party/mbedtls/include
-    third_party/libntfs-3g/include
-    third_party/libntfs-3g/include/ntfs-3g
-    third_party/fatfs
     daemon
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
@@ -69,11 +65,6 @@ add_executable(bitlocker_fuse_daemon
 )
 
 target_include_directories(bitlocker_fuse_daemon PRIVATE
-    dislocker/include
-    third_party/mbedtls/include
-    third_party/libntfs-3g/include
-    third_party/libntfs-3g/include/ntfs-3g
-    third_party/fatfs
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
@@ -81,7 +72,6 @@ target_link_libraries(bitlocker_fuse_daemon PRIVATE
     dislocker_core
     ntfs3g_core
     fatfs_core
-    mbedtls_core
     log
 )
 
