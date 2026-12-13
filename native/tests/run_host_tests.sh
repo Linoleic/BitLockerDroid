@@ -70,4 +70,9 @@ build_test metadata_probe "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
     "$dislocker/src/crypto/crypto_mbedtls.c"
 python3 -B tests/metadata_cases.py "$build_dir/metadata_probe"
 
+# Exercise private record walkers without linking crypto or using real keys.
+build_test protector_test "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections tests/protector_test.c
+timeout 10 "$build_dir/protector_test"
+
 printf '\nAll host native tests passed.\n'
