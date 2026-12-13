@@ -63,4 +63,15 @@ build_test volume_header_probe "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
     tests/volume_header_probe.c tests/host_read.c "$dislocker/src/metadata/metadata.c"
 python3 -B tests/volume_header_cases.py "$build_dir/volume_header_probe"
 
-printf '\nAll host native tests passed.\n'
+# Full parser, with production CRC and a memory-only block reader.
+build_test metadata_probe "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/metadata_probe.c "$dislocker/src/dislocker.c" "$dislocker/src/metadata/metadata.c" \
+    "$dislocker/src/crypto/crypto_mbedtls.c"
+metadata_args=()
+if [[ ${STRICT_METADATA:-0} == 1 ]]; then
+    metadata_args+=(--strict)
+fi
+python3 -B tests/metadata_cases.py "$build_dir/metadata_probe" "${metadata_args[@]}"
+
+printf '\nHost native tests finished. See metadata results above for known gaps.\n'
