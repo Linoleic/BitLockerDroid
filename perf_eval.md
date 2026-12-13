@@ -15,6 +15,36 @@
 
 新版存储预设覆盖 **L2 解密读取和 L3 卷内临时文件写入**。读写经过的层级不同。结果不能直接代表纯 AES 性能、USB 带宽上限、SAF 或 FUSE 复制速度。其他层级需单独测试。现有密钥拉伸微基准测量 [BitLocker 的 SHA-256 链式拉伸](native/dislocker/src/encryption/vmkey.c)，不包含整个解锁流程。
 
+### L1 原生核心独立测试
+
+[内存测试程序](native/tests/core_bench.c)直接编译项目的 C 实现，不经过 APK、JNI、USB 或文件系统。使用固定合成输入，无需接盘、Root、真实凭据或应用内 ADB 授权。仅对支持 ARMv8 AES 和 SHA-2 扩展的 arm64 Android 设备做双路径对照。脚本使用 Android NDK 26.3.11579264、API 33、`-O3`，只给两个硬件加速源文件启用 `+crypto`。可用 `--ndk` 指定 NDK 根目录。
+
+```bash
+python native/tests/build_core_bench.py docs/validation/core-v140/core_bench
+python native/tests/run_core_bench.py docs/validation/core-v140/core_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v140
+```
+
+`--cpu 7` 是本次小米平板 6S Pro 的选项。换机时先核对可用核心。脚本仅为独立进程设置 CPU 亲和性，不锁频。每次执行生成独立目录，含逐轮 CSV、带二进制 SHA-256 和环境快照的 `results.json`、汇总 `report.md`。只使用状态为 `completed` 的结果。
+
+- **正确性**。先用 [独立生成的向量](native/tests/core_vectors.h)验证四组首扇区密文 SHA-256 和拉伸结果。每轮在计时外对比完整输出。Linux 上运行 `bash native/tests/run_host_tests.sh` 可检查软件路径。仅重新生成向量时需要 Python 的 `cryptography` 包和 [生成脚本](native/tests/generate_core_vectors.py)。
+- **测量边界**。从 1 MiB 偏移开始，重复使用 16 MiB 输入，分别计时 `dis_encrypt_region` 和 `dis_decrypt_region`，包含缓冲区复制和扇区处理，排除密钥初始化与结果校验。CBC 不使用扩散器。拉伸从固定密码哈希和盐开始，执行 1,048,576 次 SHA-256 链式迭代，不含密码预处理、元数据解析和解锁。
+- **批次**。第一和第三批先硬件后软件，第二批反向。每项每批预热 3 轮，正式 10 轮。扇区吞吐按正式轮总字节数除以总耗时计算，拉伸记录耗时中位数和平均值。单次报告取三批中位数。电池与热状态只在每个后端运行前后采样。
+
+#### C 核心参考值
+
+2026-12-13 在小米平板 6S Pro（SM8550，Android 16，CPU 7）使用 v1.4.0 的核心源码执行两次，二进制 SHA-256 相同。下表取全部六个批次成绩的中位数，吞吐单位为 MiB/s。两次各自的三批中位数相对首次的偏差最大为 2.35%。
+
+| 算法 | 扇区字节数 | 硬件加密 | 硬件解密 | 软件加密 | 软件解密 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CBC-128 | 512 | 1769.09 | 5607.97 | 263.81 | 297.75 |
+| CBC-128 | 4096 | 1787.81 | 5935.97 | 268.74 | 305.55 |
+| XTS-128 | 512 | 4185.89 | 4020.92 | 267.85 | 263.95 |
+| XTS-128 | 4096 | 4256.04 | 4185.86 | 271.51 | 268.74 |
+
+每批拉伸耗时中位数再跨六批取中位数，硬件为 **102.51 ms**，软件为 **487.55 ms**。早期密钥拉伸测试使用不同的调度和统计条件，不宜直接换算提速比。
+
+Rust 对照应先通过相同向量和全区输出比对，再固定核心、加速开关、数据布局、复制边界与批次顺序比较。保留同机 C 版本做配对复测。两次观测偏差仅描述本次重复性，不直接用作回归阈值。整盘性能仍按下节单独测量。
+
 ## 2. 运行存储测试
 
 在「设置 → 高级选项 → ADB 命令访问」中授权目标设备，解锁测试卷。从仓库根目录使用 Python 3 和 ADB，替换下方的卷 ID 和任务 ID。确认 `status` 中的 `benchmark_version` 为 2。一次运行一个任务，完成后导出结果。
