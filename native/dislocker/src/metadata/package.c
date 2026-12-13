@@ -35,6 +35,20 @@ typedef struct {
 } fve_meta_region_entry_t;
 #pragma pack(pop)
 
+static void format_guid(char out[36], const uint8_t guid_bytes[16])
+{
+	uint32_t d1 = (uint32_t)guid_bytes[0] | ((uint32_t)guid_bytes[1] << 8) | ((uint32_t)guid_bytes[2] << 16) | ((uint32_t)guid_bytes[3] << 24);
+	uint16_t d2 = (uint16_t)guid_bytes[4] | ((uint16_t)guid_bytes[5] << 8);
+	uint16_t d3 = (uint16_t)guid_bytes[6] | ((uint16_t)guid_bytes[7] << 8);
+	char guid_str[64];
+	snprintf(guid_str, sizeof(guid_str),
+		"%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+		d1, d2, d3,
+		guid_bytes[8], guid_bytes[9],
+		guid_bytes[10], guid_bytes[11], guid_bytes[12], guid_bytes[13], guid_bytes[14], guid_bytes[15]);
+	memcpy(out, guid_str, 36);
+}
+
 int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_pkg_len)
 {
 	if (!ctx || !out_pkg || !out_pkg_len) {
@@ -132,24 +146,7 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 	hdr->version = 1;
 	hdr->header_len = (uint32_t)header_sz;
 
-	const uint8_t *guid_bytes = NULL;
-	if (ctx->dataset)
-		guid_bytes = (const uint8_t *)ctx->dataset->guid;
-	else
-		guid_bytes = (const uint8_t *)ctx->volume_header.guid;
-
-	if (guid_bytes) {
-		uint32_t d1 = (uint32_t)guid_bytes[0] | ((uint32_t)guid_bytes[1] << 8) | ((uint32_t)guid_bytes[2] << 16) | ((uint32_t)guid_bytes[3] << 24);
-		uint16_t d2 = (uint16_t)guid_bytes[4] | ((uint16_t)guid_bytes[5] << 8);
-		uint16_t d3 = (uint16_t)guid_bytes[6] | ((uint16_t)guid_bytes[7] << 8);
-		char guid_str[64];
-		snprintf(guid_str, sizeof(guid_str),
-			"%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-			d1, d2, d3,
-			guid_bytes[8], guid_bytes[9],
-			guid_bytes[10], guid_bytes[11], guid_bytes[12], guid_bytes[13], guid_bytes[14], guid_bytes[15]);
-		memcpy(hdr->volume_guid, guid_str, 36);
-	}
+	format_guid(hdr->volume_guid, ctx->dataset ? ctx->dataset->guid : ctx->volume_header.guid);
 
 	hdr->sector_size = ctx->sector_size ? ctx->sector_size : 512;
 	hdr->volume_size = ctx->volume_size;
@@ -197,13 +194,28 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 	return DIS_RET_SUCCESS;
 }
 
-int dis_metadata_restore_package(dis_ctx_t *ctx, const uint8_t *pkg, size_t pkg_len, uint64_t target_partition_size)
-{
-	if (!ctx || !pkg || pkg_len < sizeof(fve_meta_header_t)) {
-		dis_set_error("Invalid package or parameter");
-		return -1;
-	}
+/* Borrow the immutable JNI-owned package for the duration of this call.
+ * The executor only sees bounded slices and partition-relative offsets. */
+typedef struct {
+	uint64_t offset;
+	const uint8_t *data;
+	uint32_t length;
+} restore_write_t;
 
+typedef struct {
+	restore_write_t writes[4]; /* VBR plus up to three metadata copies */
+	unsigned count;
+} restore_plan_t;
+
+static int invalid_layout(const char *reason)
+{
+	dis_set_error("Invalid .fvemeta layout: %s", reason);
+	return -3;
+}
+
+static int plan_restore(const uint8_t *pkg, size_t pkg_len, uint16_t sector_size,
+	uint64_t target_size, restore_plan_t *plan)
+{
 	const fve_meta_header_t *hdr = (const fve_meta_header_t *)pkg;
 	if (memcmp(hdr->magic, "BLDFVEMETA\0", 11) != 0 || hdr->version != 1) {
 		dis_set_error("Invalid or unsupported .fvemeta format (magic or version mismatch)");
@@ -230,87 +242,142 @@ int dis_metadata_restore_package(dis_ctx_t *ctx, const uint8_t *pkg, size_t pkg_
 		dis_set_error("Safety violation: invalid backup sector size (%u)", hdr->sector_size);
 		return -101;
 	}
-	if (ctx->sector_size != 0 && ctx->sector_size != hdr->sector_size) {
+	if (sector_size != 0 && sector_size != hdr->sector_size) {
 		dis_set_error("Safety violation: target sector size (%u) does not match backup (%u)",
-			ctx->sector_size, hdr->sector_size);
+			sector_size, hdr->sector_size);
 		return -101;
 	}
 
-	/* Safety Guard: Check volume / partition size */
-	uint64_t tgt_sz = target_partition_size;
-	if (tgt_sz == 0 && ctx->volume_size > 0)
-		tgt_sz = ctx->volume_size;
-	if (tgt_sz == 0) {
-		uint64_t blk_sz = dis_blk_get_size(ctx);
-		if (blk_sz > (uint64_t)ctx->offset)
-			tgt_sz = blk_sz - ctx->offset;
-		else
-			tgt_sz = blk_sz;
+	if (!hdr->volume_size || target_size < hdr->volume_size ||
+	    target_size - hdr->volume_size > 32ULL * 1024 * 1024) {
+		dis_set_error("Target partition size (%llu) incompatible with backup volume (%llu)",
+			(unsigned long long)target_size, (unsigned long long)hdr->volume_size);
+		return DIS_RET_ERROR_RESTORE_SIZE_MISMATCH;
 	}
 
-	if (tgt_sz > 0 && hdr->volume_size > 0) {
-		if (tgt_sz < hdr->volume_size) {
-			dis_set_error("Safety violation: target partition size (%llu) is smaller than backup volume (%llu)",
-				(unsigned long long)tgt_sz, (unsigned long long)hdr->volume_size);
-			return -101;
-		}
-		if (tgt_sz > hdr->volume_size + (32ULL * 1024ULL * 1024ULL)) {
-			dis_set_error("Safety violation: target partition size (%llu) differs significantly from backup volume (%llu)",
-				(unsigned long long)tgt_sz, (unsigned long long)hdr->volume_size);
-			return -101;
-		}
-	}
-
-	/* Unpack and raw-write Sector 0 (VBR) */
 	size_t cur = hdr->header_len;
-	if (sizeof(fve_meta_vbr_hdr_t) > pkg_len - cur)
-		return -3;
-	const fve_meta_vbr_hdr_t *vbr_hdr = (const fve_meta_vbr_hdr_t *)(pkg + cur);
-	cur += sizeof(fve_meta_vbr_hdr_t);
+	if (pkg_len - cur < sizeof(fve_meta_vbr_hdr_t))
+		return invalid_layout("missing VBR length");
+	const fve_meta_vbr_hdr_t *vbr = (const fve_meta_vbr_hdr_t *)(pkg + cur);
+	cur += sizeof(*vbr);
+	if (vbr->vbr_size != hdr->sector_size || vbr->vbr_size > pkg_len - cur ||
+	    vbr->vbr_size > target_size)
+		return invalid_layout("invalid VBR size");
 
-	if (vbr_hdr->vbr_size == 0 || vbr_hdr->vbr_size > 65536U || vbr_hdr->vbr_size > pkg_len - cur)
-		return -3;
-	if (tgt_sz > 0 && (uint64_t)vbr_hdr->vbr_size > tgt_sz)
-		return -101;
+	uint64_t regions[3] = {0};
+	uint16_t logical_sector;
+	int vista;
+	if (fve_decode_header((const volume_header_t *)(pkg + cur), &logical_sector,
+			regions, &vista) != DIS_RET_SUCCESS || logical_sector != hdr->sector_size)
+		return invalid_layout("inconsistent volume header");
+	plan->writes[0] = (restore_write_t){ 0, pkg + cur, vbr->vbr_size };
+	plan->count = 1;
+	cur += vbr->vbr_size;
 
-	int wr = dis_blk_write_raw(ctx, pkg + cur, 0, vbr_hdr->vbr_size);
-	if (wr != (int)vbr_hdr->vbr_size) {
-		dis_set_error("Failed to restore Sector 0 VBR (wrote %d/%u bytes)", wr, vbr_hdr->vbr_size);
-		return -102;
-	}
-	cur += vbr_hdr->vbr_size;
+	if (pkg_len - cur < sizeof(fve_meta_regions_hdr_t))
+		return invalid_layout("missing region count");
+	const fve_meta_regions_hdr_t *entries = (const fve_meta_regions_hdr_t *)(pkg + cur);
+	cur += sizeof(*entries);
+	if (!entries->region_count || entries->region_count > 3)
+		return invalid_layout("invalid region count");
 
-	/* Unpack and raw-write regions */
-	if (sizeof(fve_meta_regions_hdr_t) > pkg_len - cur)
-		return -3;
-	const fve_meta_regions_hdr_t *regs_hdr = (const fve_meta_regions_hdr_t *)(pkg + cur);
-	cur += sizeof(fve_meta_regions_hdr_t);
-
-	if (regs_hdr->region_count > 16U)
-		return -3;
-
-	for (uint32_t i = 0; i < regs_hdr->region_count; i++) {
-		if (sizeof(fve_meta_region_entry_t) > pkg_len - cur)
-			return -3;
+	for (uint32_t i = 0; i < entries->region_count; ++i) {
+		if (pkg_len - cur < sizeof(fve_meta_region_entry_t))
+			return invalid_layout("truncated region entry");
 		const fve_meta_region_entry_t *entry = (const fve_meta_region_entry_t *)(pkg + cur);
-		cur += sizeof(fve_meta_region_entry_t);
-
-		if (entry->length > 1024U * 1024U || entry->length > pkg_len - cur)
-			return -3;
-		if (tgt_sz > 0 && (entry->offset > tgt_sz || (uint64_t)entry->length > tgt_sz - entry->offset))
-			return -101;
-
-		if (entry->length > 0 && entry->offset > 0) {
-			int rwr = dis_blk_write_raw(ctx, pkg + cur, (off_t)entry->offset, entry->length);
-			if (rwr != (int)entry->length) {
-				dis_set_error("Failed to restore FVE region %u at offset %llu (wrote %d/%u bytes)",
-					i, (unsigned long long)entry->offset, rwr, entry->length);
-				return -102;
-			}
+		cur += sizeof(*entry);
+		uint64_t off = entry->offset;
+		uint32_t len = entry->length;
+		/* The exporter retains empty slots for unavailable copies. */
+		if (!len) {
+			if (entry->crc32 || (vista && i == 0))
+				return invalid_layout("invalid empty region");
+			continue;
 		}
-		cur += entry->length;
+		if (len > 1024U * 1024U || len > pkg_len - cur ||
+		    len < sizeof(bitlocker_information_t) + sizeof(bitlocker_validations_t))
+			return invalid_layout("invalid region length");
+		if (off != regions[i] || off % logical_sector || off > target_size ||
+		    len > target_size - off)
+			return invalid_layout("invalid region offset or extent");
+		for (unsigned j = 0; j < plan->count; ++j) {
+			const restore_write_t *prev = &plan->writes[j];
+			if (off < prev->offset + prev->length && prev->offset < off + len)
+				return invalid_layout("overlapping writes");
+		}
+
+		const bitlocker_information_t *info = (const bitlocker_information_t *)(pkg + cur);
+		size_t size = fve_record_size(info);
+		if (size > len - sizeof(bitlocker_validations_t) ||
+		    fve_validate_record(info, size) != DIS_RET_SUCCESS)
+			return invalid_layout("invalid metadata record");
+		/* The v1 hash covers only the payload. Cross-check the header
+		 * against each validated copy rather than trusting its identity. */
+		char guid[36];
+		format_guid(guid, info->dataset.guid);
+		if (memcmp(guid, hdr->volume_guid, sizeof(guid)) ||
+		    (info->encrypted_volume_size && info->encrypted_volume_size != hdr->volume_size))
+			return invalid_layout("metadata does not match backup volume");
+		/* Export reads up to 64 KiB, or the record and its validation
+		 * when larger. Do not allow extra padding to overwrite user data. */
+		if (len > 0x10000 && len != size + sizeof(bitlocker_validations_t))
+			return invalid_layout("excess region padding");
+		const bitlocker_validations_t *check =
+			(const bitlocker_validations_t *)(pkg + cur + size);
+		if (check->crc32 != entry->crc32 || !fve_record_crc_valid(pkg + cur, size, check)) {
+			dis_set_error("Invalid .fvemeta CRC for region %u", i);
+			return -4;
+		}
+		if (vista && i == 0) {
+			regions[1] = info->information_off[1];
+			regions[2] = info->information_off[2];
+		}
+		plan->writes[plan->count++] = (restore_write_t){ off, pkg + cur, len };
+		cur += len;
+	}
+	if (cur != pkg_len || plan->count == 1)
+		return invalid_layout("trailing data or no usable metadata");
+	return DIS_RET_SUCCESS;
+}
+
+int dis_metadata_restore_package(dis_ctx_t *ctx, const uint8_t *pkg, size_t pkg_len,
+	uint64_t target_partition_size)
+{
+	if (!ctx || !pkg || pkg_len < sizeof(fve_meta_header_t)) {
+		dis_set_error("Invalid package or parameter");
+		return -1;
 	}
 
-	dis_blk_sync(ctx);
+	/* dis_blk_write_raw adds ctx->offset. Bound both the relative range
+	 * and the final signed device offset before converting to off_t. */
+	uint64_t device_size = dis_blk_get_size(ctx);
+	uint64_t base = (uint64_t)ctx->offset;
+	uint64_t target = target_partition_size ? target_partition_size : ctx->volume_size;
+	if (!target && device_size > base)
+		target = device_size - base;
+	if (ctx->offset < 0 || !target || target > INT64_MAX - base ||
+	    (device_size && (base >= device_size || target > device_size - base))) {
+		dis_set_error("Unknown or invalid target partition bounds");
+		return DIS_RET_ERROR_RESTORE_SIZE_MISMATCH;
+	}
+
+	restore_plan_t plan;
+	int rc = plan_restore(pkg, pkg_len, ctx->sector_size, target, &plan);
+	if (rc != DIS_RET_SUCCESS)
+		return rc;
+
+	for (unsigned i = 0; i < plan.count; ++i) {
+		const restore_write_t *write = &plan.writes[i];
+		int n = dis_blk_write_raw(ctx, write->data, (off_t)write->offset, write->length);
+		if (n != (int)write->length) {
+			dis_set_error("Restore write at %llu failed (%d/%u bytes)",
+				(unsigned long long)write->offset, n, write->length);
+			return DIS_RET_ERROR_RESTORE_IO;
+		}
+	}
+	if (dis_blk_sync(ctx) != 0) {
+		dis_set_error("Failed to synchronize restored metadata");
+		return DIS_RET_ERROR_RESTORE_IO;
+	}
 	return DIS_RET_SUCCESS;
 }

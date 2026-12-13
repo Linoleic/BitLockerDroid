@@ -70,6 +70,13 @@ build_test metadata_probe "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
     "$dislocker/src/crypto/crypto_mbedtls.c"
 python3 -B tests/metadata_cases.py "$build_dir/metadata_probe"
 
+run_test restore_test "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/restore_test.c "$dislocker/src/dislocker.c" "$dislocker/src/metadata/metadata.c" \
+    "$dislocker/src/metadata/parser.c" "$dislocker/src/metadata/package.c" \
+    "$dislocker/src/crypto/crypto_mbedtls.c" "$mbedtls/library/sha256.c" \
+    "$mbedtls/library/platform_util.c"
+
 # Exercise private record walkers without linking crypto or using real keys.
 build_test protector_test "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
     -ffunction-sections -fdata-sections -Wl,--gc-sections tests/protector_test.c

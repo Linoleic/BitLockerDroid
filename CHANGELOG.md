@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - 跳过签名损坏的 BitLocker 元数据副本，拒绝无效版本和长度异常的数据集。
 - 读取密钥保护器时检查每条记录的边界，避免误读相邻记录的数据。
+- 恢复前完整校验元数据备份，避免损坏的备份导致部分写入。同步失败时不再提示恢复成功。
 
 ### English
 
@@ -21,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Skip BitLocker metadata copies with invalid signatures and reject invalid versions and inconsistent dataset lengths.
 - Check key protector and nested record lengths to prevent reading into adjacent records.
+- Validate the entire metadata backup before writing to prevent partial restores from malformed backups. Report sync failures.
 
 ## [v1.4.0] - 2026-12-13
 

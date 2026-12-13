@@ -22,9 +22,10 @@ int fve_decode_header(const volume_header_t *vh, uint16_t *sector_size,
 		memcpy(regions, vh->information_off, sizeof(vh->information_off));
 	} else {
 		/* Vista stores the remaining offsets in the first information block. */
-		regions[0] = vh->metadata_lcn * vh->sectors_per_cluster * *sector_size;
-		if (!regions[0])
+		uint64_t cluster_size = (uint64_t)vh->sectors_per_cluster * *sector_size;
+		if (!cluster_size || !vh->metadata_lcn || vh->metadata_lcn > INT64_MAX / cluster_size)
 			return DIS_RET_ERROR_METADATA_OFFSET;
+		regions[0] = vh->metadata_lcn * cluster_size;
 		*needs_vista_block = 1;
 	}
 	return DIS_RET_SUCCESS;
