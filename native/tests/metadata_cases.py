@@ -194,24 +194,25 @@ def cases() -> list[Case]:
         image[REGIONS[0] + 512] ^= 1
         add(name, bytes(image), _success(copy=3))
     add("unsupported_algorithm", _image(metadata=_metadata(algorithm=0x1234)), algorithm_error)
+    add("invalid_info_signature", _image(metadata=_metadata(signature=b"INVALID!")), meta_check)
+    image = bytearray(_image())
+    image[REGIONS[0]:REGIONS[0] + 8] = b"INVALID!"
+    struct.pack_into("<I", image, REGIONS[0] + 4096 + 4,
+                     zlib.crc32(image[REGIONS[0]:REGIONS[0] + 4096]))
+    add("signature_fallback", bytes(image), _success(copy=2))
+    add("zero_version", _image(metadata=_metadata(version=0)), version_error)
+    for name, fields in (("dataset_smaller_than_header", (32, 48, 64)),
+                         ("dataset_past_record", (4096, 48, 4096)),
+                         ("dataset_over_by_one", (4033, 48, 4033)),
+                         ("short_dataset_header", (64, 47, 64)),
+                         ("truncated_first_datum", (55, 48, 64)),
+                         ("max_size", (0xFFFFFFFF, 48, 0xFFFFFFFF))):
+        add(name, _image(metadata=_metadata(dataset=fields)), dataset_error)
+    add("dataset_exact_end", _image(metadata=_metadata(dataset=(4032, 48, 4032))), _success())
     return out
 
 
-def strict_cases() -> list[Case]:
-    """Independent rejection targets, beyond the v1.4.0 parser's checks."""
-    return [
-        Case("invalid_info_signature", _image(metadata=_metadata(signature=b"INVALID!")),
-             {"result": "DIS_RET_ERROR_METADATA_CHECK"}),
-        Case("zero_version", _image(metadata=_metadata(version=0)),
-             {"result": "DIS_RET_ERROR_METADATA_VERSION_UNSUPPORTED"}),
-        Case("dataset_smaller_than_header", _image(metadata=_metadata(dataset=(32, 48, 64))),
-             {"result": "DIS_RET_ERROR_DATASET_CHECK"}),
-        Case("dataset_past_record", _image(metadata=_metadata(dataset=(4096, 48, 4096))),
-             {"result": "DIS_RET_ERROR_DATASET_CHECK"}),
-    ]
-
-
-def run_case(probe: Path, directory: Path, case: Case, known_gap: bool = False) -> str:
+def run_case(probe: Path, directory: Path, case: Case) -> bool:
     image_path = directory / f"{case.name}.img"
     image_path.write_bytes(case.image)
     try:
@@ -225,36 +226,27 @@ def run_case(probe: Path, directory: Path, case: Case, known_gap: bool = False) 
         actual = json.loads(result.stdout)
     except subprocess.CalledProcessError as error:
         print(f"FAIL {case.name}: probe exited {error.returncode}: {error.stderr.strip()}")
-        return "fail"
+        return False
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         print(f"FAIL {case.name}: {error}")
-        return "fail"
-    if known_gap and isinstance(actual, dict) and actual.get("result") == "DIS_RET_SUCCESS":
-        print(f"XFAIL {case.name}: parser accepted an inconsistent record")
-        return "xfail"
+        return False
     if actual != case.expected:
         print(f"FAIL {case.name}: expected {case.expected!r}, got {actual!r}")
-        return "fail"
+        return False
     print(f"PASS {case.name}")
-    return "pass"
+    return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("probe", type=Path, help="native probe executable accepting an image path")
-    parser.add_argument("--strict", action="store_true",
-                        help="also require rejection of internally inconsistent CRC-valid records")
-    args = parser.parse_args()
-    probe = args.probe.resolve()
+    parser.add_argument("--strict", action="store_true", help="compatibility flag, checks are always strict")
+    probe = parser.parse_args().probe.resolve()
     inputs = cases()
-    gaps = strict_cases()
     with tempfile.TemporaryDirectory(prefix="bitlocker-metadata-") as directory:
-        results = [run_case(probe, Path(directory), case) for case in inputs]
-        results.extend(run_case(probe, Path(directory), case, known_gap=not args.strict)
-                       for case in gaps)
-    print(f"Metadata: {results.count('pass')} passed, {results.count('xfail')} known gaps, "
-          f"{results.count('fail')} failed")
-    return int("fail" in results)
+        passed = sum(run_case(probe, Path(directory), case) for case in inputs)
+    print(f"{passed}/{len(inputs)} metadata cases passed")
+    return int(passed != len(inputs))
 
 
 if __name__ == "__main__":

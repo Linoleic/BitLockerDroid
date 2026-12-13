@@ -9,6 +9,7 @@
 #define _GNU_SOURCE 1
 #include "dislocker/dislocker_priv.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -95,6 +96,10 @@ static int get_metadata(dis_ctx_t *ctx, off_t source, uint8_t **metadata_out, si
 		return FALSE;
 	}
 
+	/* A damaged signature invalidates this copy, not the remaining copies. */
+	if (memcmp(information.signature, BITLOCKER_SIGNATURE, sizeof(information.signature)) != 0)
+		return FALSE;
+
 	size_t size = metadata_size_from_info(&information);
 	if (size <= sizeof(bitlocker_information_t)) {
 		dis_set_error("Metadata size (%zu) too small", size);
@@ -158,13 +163,17 @@ static int get_metadata_lazy_checked(dis_ctx_t *ctx, uint8_t **metadata_out, siz
 	return FALSE;
 }
 
-static int get_dataset(uint8_t *metadata, bitlocker_dataset_t **dataset)
+static int get_dataset(uint8_t *metadata, size_t metadata_size, bitlocker_dataset_t **dataset)
 {
 	bitlocker_information_t *information = (bitlocker_information_t *)metadata;
 	bitlocker_dataset_t *ds = &information->dataset;
 
-	if (ds->copy_size < ds->header_size || ds->size > ds->copy_size ||
-		ds->copy_size - ds->header_size < 8)
+	/* get_metadata already required the complete information header. Bound
+	 * the used data by the actual record, independently of copy capacity. */
+	if (ds->header_size < sizeof(*ds) || ds->size < ds->header_size ||
+		ds->size > ds->copy_size ||
+		ds->size > metadata_size - offsetof(bitlocker_information_t, dataset) ||
+		ds->size - ds->header_size < sizeof(datum_header_safe_t))
 	{
 		return FALSE;
 	}
@@ -216,7 +225,7 @@ int dis_metadata_parse(dis_ctx_t *ctx)
 	}
 
 	bitlocker_information_t *info = (bitlocker_information_t *)metadata;
-	if (info->version > V_SEVEN) {
+	if (info->version != V_VISTA && info->version != V_SEVEN) {
 		dis_set_error("Unsupported BitLocker metadata version %u", info->version);
 		free(metadata);
 		return DIS_RET_ERROR_METADATA_VERSION_UNSUPPORTED;
@@ -233,7 +242,7 @@ int dis_metadata_parse(dis_ctx_t *ctx)
 	}
 
 	/* 4. dataset */
-	if (!get_dataset(metadata, &ctx->dataset)) {
+	if (!get_dataset(metadata, metadata_size, &ctx->dataset)) {
 		dis_set_error("Invalid BitLocker dataset (size=%u copy=%u header=%u)",
 			((bitlocker_information_t *)metadata)->dataset.size,
 			((bitlocker_information_t *)metadata)->dataset.copy_size,

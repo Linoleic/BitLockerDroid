@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### 中文
+
+#### 修复
+
+- 跳过签名损坏的 BitLocker 元数据副本，拒绝无效版本和长度异常的数据集。
+
+### English
+
+#### Fixed
+
+- Skip BitLocker metadata copies with invalid signatures and reject invalid versions and inconsistent dataset lengths.
+
 ## [v1.4.0] - 2026-12-13
 
 ### 中文
