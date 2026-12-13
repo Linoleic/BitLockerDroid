@@ -244,7 +244,6 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only)
 		DLOG("ntfs_device_mount failed");
 		return NULL;
 	}
-	ctx->ntfs_vol = (void *)vol;
 	return (dis_ntfs_handle_t)vol;
 }
 
@@ -284,12 +283,6 @@ int dis_ntfs_umount(dis_ntfs_handle_t vol_handle)
 	pthread_mutex_unlock(&g_ntfs_write_lock);
 
 	ntfs_volume *vol = (ntfs_volume *)vol_handle;
-	if (vol->dev && vol->dev->d_private) {
-		dis_ctx_t *ctx = (dis_ctx_t *)vol->dev->d_private;
-		if (ctx->ntfs_vol == (void *)vol) {
-			ctx->ntfs_vol = NULL;
-		}
-	}
 	int result = ntfs_umount(vol, FALSE);
 	return flush_result != 0 ? flush_result : result;
 }

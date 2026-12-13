@@ -51,7 +51,7 @@ jdk=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
 run_test session_test "${core_headers[@]}" -I. -Itests/host_include \
     -I"$jdk/include" -I"$jdk/include/linux" -D_FILE_OFFSET_BITS=64 \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    tests/session_test.c "$dislocker/src/dislocker.c" -pthread
+    tests/session_test.c "$dislocker/src/dislocker.c" "$dislocker/src/fs_session.c" -pthread
 
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread

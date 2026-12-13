@@ -28,8 +28,7 @@
 #include "dislocker/dislocker.h"
 #include "dislocker/dislocker_priv.h"
 #include "dislocker/crypto.h"
-#include "dislocker/ntfs3g_device.h"
-#include "dislocker/fatfs_device.h"
+#include "dislocker/fs_session.h"
 #include "daemon/smart_reader.h"
 
 #define TAG "BitLockerNative"
@@ -77,6 +76,7 @@ static jbyteArray read_bytes(JNIEnv *env, const void *data, size_t len)
 
 typedef struct {
 	dis_ctx_t *ctx;
+	dis_fs_session_t fs;
 	jlong volume_token;
 	jlong ntfs_token;
 	jlong fatfs_token;
@@ -171,8 +171,8 @@ static jni_slot_t *slot_acquire_ntfs(jlong token, dis_ntfs_handle_t *out_vol)
 	pthread_mutex_lock(&target->lock);
 	pthread_mutex_lock(&g_sessions_lock);
 	int valid = (target->used && !target->closing &&
-		target->ntfs_token == token && target->ctx && target->ctx->ntfs_vol);
-	dis_ntfs_handle_t vol = valid ? (dis_ntfs_handle_t)target->ctx->ntfs_vol : NULL;
+		target->ntfs_token == token && target->ctx && target->fs.ntfs);
+	dis_ntfs_handle_t vol = valid ? target->fs.ntfs : NULL;
 	pthread_mutex_unlock(&g_sessions_lock);
 	if (!valid || !vol) {
 		pthread_mutex_unlock(&target->lock);
@@ -204,8 +204,8 @@ static jni_slot_t *slot_acquire_fatfs(jlong token, dis_fatfs_handle_t *out_vol)
 	pthread_mutex_lock(&target->lock);
 	pthread_mutex_lock(&g_sessions_lock);
 	int valid = (target->used && !target->closing &&
-		target->fatfs_token == token && target->ctx && target->ctx->fatfs_vol);
-	dis_fatfs_handle_t vol = valid ? (dis_fatfs_handle_t)target->ctx->fatfs_vol : NULL;
+		target->fatfs_token == token && target->ctx && target->fs.fatfs);
+	dis_fatfs_handle_t vol = valid ? target->fs.fatfs : NULL;
 	pthread_mutex_unlock(&g_sessions_lock);
 	if (!valid || !vol) {
 		pthread_mutex_unlock(&target->lock);
@@ -246,6 +246,12 @@ static dis_ctx_t *slot_take(jlong h)
 
 	/* Drain any in-flight I/O without holding g_sessions_lock */
 	pthread_mutex_lock(&target->lock);
+
+	/* Closing blocks new acquisitions. Flush borrowed mounts before releasing
+	 * the volume, without blocking unrelated sessions on the global lock. */
+	int rc = dis_fs_unmount_all(&target->fs);
+	if (rc)
+		LOGE("Filesystem teardown failed during volume close: %d", rc);
 
 	pthread_mutex_lock(&g_sessions_lock);
 	dis_ctx_t *ctx = target->ctx;
@@ -588,14 +594,7 @@ static jlong native_ntfsMount(JNIEnv *env, jobject thiz, jlong handle, jboolean 
 	if (!slot)
 		return 0;
 	dis_ctx_t *ctx = slot->ctx;
-	if (ctx->ntfs_vol) {
-		LOGE("nativeNtfsMount: NTFS volume already mounted for %s", ctx->device_path);
-		slot_release(slot);
-		return 0;
-	}
-
-	dis_ntfs_handle_t vol = dis_ntfs_mount(ctx, readOnly ? 1 : 0);
-	if (!vol) {
+	if (dis_fs_mount_ntfs(&slot->fs, ctx, readOnly ? 1 : 0) != 0) {
 		LOGE("nativeNtfsMount failed for %s", ctx->device_path);
 		slot_release(slot);
 		return 0;
@@ -615,7 +614,7 @@ static jint native_ntfsUmount(JNIEnv *env, jobject thiz, jlong volHandle)
 	if (!slot)
 		return 0;
 
-	int ret = dis_ntfs_umount(vol);
+	int ret = dis_fs_unmount_ntfs(&slot->fs);
 	pthread_mutex_lock(&g_sessions_lock);
 	slot->ntfs_token = 0;
 	pthread_mutex_unlock(&g_sessions_lock);
@@ -766,14 +765,7 @@ static jlong native_fatfsMount(JNIEnv *env, jobject thiz, jlong handle, jboolean
 	if (!slot)
 		return 0;
 	dis_ctx_t *ctx = slot->ctx;
-	if (ctx->fatfs_vol) {
-		LOGE("nativeFatfsMount: FatFs volume already mounted for %s", ctx->device_path);
-		slot_release(slot);
-		return 0;
-	}
-
-	dis_fatfs_handle_t vol = dis_fatfs_mount(ctx, readOnly ? 1 : 0);
-	if (!vol) {
+	if (dis_fs_mount_fatfs(&slot->fs, ctx, readOnly ? 1 : 0) != 0) {
 		LOGE("nativeFatfsMount failed for %s", ctx->device_path);
 		slot_release(slot);
 		return 0;
@@ -793,7 +785,7 @@ static jint native_fatfsUmount(JNIEnv *env, jobject thiz, jlong volHandle)
 	if (!slot)
 		return 0;
 
-	int ret = dis_fatfs_umount(vol);
+	int ret = dis_fs_unmount_fatfs(&slot->fs);
 	pthread_mutex_lock(&g_sessions_lock);
 	slot->fatfs_token = 0;
 	pthread_mutex_unlock(&g_sessions_lock);

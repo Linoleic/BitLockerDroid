@@ -82,7 +82,8 @@ int dis_decrypt_region(dis_ctx_t *ctx, const uint8_t *in, uint8_t *out,
 int dis_encrypt_region(dis_ctx_t *ctx, const uint8_t *in, uint8_t *out,
 	off_t offset, size_t size);
 
-/* Close and free the session, wiping key material. */
+/* Unmount all filesystems borrowing this volume before closing it.
+ * Closing frees the volume and wipes key material. */
 void dis_close_volume(dis_ctx_t *ctx);
 
 /* Accessors (the struct is opaque to callers). */

@@ -30,6 +30,7 @@ add_library(dislocker_core STATIC
     src/encryption/vmkey.c
     src/access/access.c
     src/io.c
+    src/fs_session.c
     src/ntfs3g_device.c
     src/fatfs_device.c
 )

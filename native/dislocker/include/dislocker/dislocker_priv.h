@@ -55,10 +55,6 @@ struct _dis_ctx {
 
 	uint64_t volume_size;
 
-	/* Attached VFS filesystem volumes */
-	void *ntfs_vol;
-	void *fatfs_vol;
-
 	/* Persistent I/O daemon (root helper over pipes) */
 	int io_in_fd;
 	int io_out_fd;
@@ -75,10 +71,6 @@ static inline void dis_secure_zero(void *p, size_t n)
 		*v++ = 0;
 	}
 }
-
-/* VFS forward declarations for cascade teardown */
-int dis_ntfs_umount(void *vol_handle);
-int dis_fatfs_umount(void *vol_handle);
 
 /* metadata.c */
 int  dis_metadata_read_header(dis_ctx_t *ctx);

@@ -43,7 +43,6 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int ro)
 {
 	assert(ctx && ro);
 	if (mount_error) return NULL;
-	ctx->ntfs_vol = ctx;
 	return ctx;
 }
 
@@ -51,7 +50,6 @@ dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro)
 {
 	assert(ctx && !ro);
 	if (mount_error) return NULL;
-	ctx->fatfs_vol = ctx;
 	return ctx;
 }
 
@@ -61,7 +59,6 @@ int dis_fatfs_sync(void *vol) { assert(vol); event('f'); return sync_error; }
 int dis_ntfs_umount(void *vol)
 {
 	assert(vol);
-	((dis_ctx_t *)vol)->ntfs_vol = NULL;
 	event('N');
 	return unmount_error;
 }
@@ -69,9 +66,27 @@ int dis_ntfs_umount(void *vol)
 int dis_fatfs_umount(void *vol)
 {
 	assert(vol);
-	((dis_ctx_t *)vol)->fatfs_vol = NULL;
 	event('F');
 	return unmount_error;
+}
+
+/* FUSE refreshes the filesystem view while retaining the unlocked volume. */
+static void test_mount_owner(void)
+{
+	dis_ctx_t ctx = {0};
+	dis_fs_session_t fs = {0};
+	assert(!dis_fs_mount_ntfs(&fs, &ctx, 1));
+	assert(dis_fs_mount_ntfs(&fs, &ctx, 1) == -EBUSY);
+	assert(!dis_fs_unmount_all(&fs));
+	assert(!fs.ntfs && !fs.fatfs);
+	assert(!dis_fs_mount_ntfs(&fs, &ctx, 1));
+	assert(!dis_fs_mount_fatfs(&fs, &ctx, 0));
+	unmount_error = -EIO;
+	assert(dis_fs_unmount_all(&fs) == -EIO);
+	assert(!fs.ntfs && !fs.fatfs);
+	assert(!dis_fs_unmount_all(&fs));
+	unmount_error = 0;
+	expect("NNF");
 }
 
 static void test_lifetime(void)
@@ -186,6 +201,7 @@ int main(void)
 	alarm(15);
 	for (int i = 0; i < JNI_MAX_SESSIONS; ++i)
 		assert(!pthread_mutex_init(&g_sessions[i].lock, NULL));
+	test_mount_owner();
 	test_lifetime();
 	test_reused_address();
 	test_concurrent_close();

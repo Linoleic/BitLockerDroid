@@ -293,7 +293,6 @@ dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int read_only) {
         return NULL;
     }
 
-    ctx->fatfs_vol = (void *)slot;
     slot->write_fil_open = 0;
     slot->write_path[0] = '\0';
     DLOG("Successfully mounted FatFs volume on '%s'", slot->drive_str);
@@ -314,9 +313,6 @@ int dis_fatfs_umount(dis_fatfs_handle_t vol_handle) {
         if (f_close(&slot->write_fil) != FR_OK) result = -EIO;
         slot->write_fil_open = 0;
         slot->write_path[0] = '\0';
-    }
-    if (slot->ctx && slot->ctx->fatfs_vol == (void *)slot) {
-        slot->ctx->fatfs_vol = NULL;
     }
     if (f_unmount(slot->drive_str) != FR_OK) result = -EIO;
     slot->in_use = 0;

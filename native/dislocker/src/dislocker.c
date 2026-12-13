@@ -431,16 +431,6 @@ void dis_close_volume(dis_ctx_t *ctx)
 	if (!ctx)
 		return;
 
-	/* Cascade unmount attached VFS volumes if not explicitly unmounted */
-	if (ctx->ntfs_vol) {
-		dis_ntfs_umount(ctx->ntfs_vol);
-		ctx->ntfs_vol = NULL;
-	}
-	if (ctx->fatfs_vol) {
-		dis_fatfs_umount(ctx->fatfs_vol);
-		ctx->fatfs_vol = NULL;
-	}
-
 	dis_io_destroy(ctx);
 
 	dis_metadata_free(ctx);

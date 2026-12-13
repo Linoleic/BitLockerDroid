@@ -116,18 +116,3 @@ int dis_blk_sync(dis_ctx_t *ctx)
 {
     return ctx && ctx->fd >= 0 ? 0 : -EBADF;
 }
-
-/* The image tools do not link or mount the filesystem drivers. */
-int dis_ntfs_umount(void *vol_handle)
-{
-    (void)vol_handle;
-    return -ENOTSUP;
-}
-
-int dis_fatfs_umount(void *vol_handle)
-{
-    (void)vol_handle;
-    return -ENOTSUP;
-}
-
-

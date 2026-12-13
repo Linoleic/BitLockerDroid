@@ -33,8 +33,7 @@
 
 #include "dislocker/dislocker.h"
 #include "dislocker/dislocker_priv.h"
-#include "dislocker/ntfs3g_device.h"
-#include "dislocker/fatfs_device.h"
+#include "dislocker/fs_session.h"
 
 // ntfs-3g headers
 #include "ntfs-3g/types.h"
@@ -69,9 +68,7 @@ static char g_mountpoint[512] = {0};
 
 static dis_ctx_t *g_dis_ctx = NULL;
 static int g_fs_type = 0;
-static ntfs_volume *g_ntfs_vol = NULL;
-static dis_fatfs_handle_t g_fatfs_vol = NULL;
-static int g_fatfs_mounted = 0;
+static dis_fs_session_t g_fs;
 static int g_read_only = 0;
 
 /* Set by SIGUSR1: the app's SAF provider changed the volume through its own
@@ -189,10 +186,10 @@ static int flush_fuse_writes(int force_blk_sync) {
     if (g_read_only) return 0;
     if (!force_blk_sync && !g_write_dirty) return 0;
     int ret = 0;
-    if (g_fs_type == FS_TYPE_NTFS && g_ntfs_vol) {
-        ret = dis_ntfs_sync((dis_ntfs_handle_t)g_ntfs_vol);
-    } else if (g_fs_type == FS_TYPE_FATFS && g_fatfs_vol) {
-        ret = dis_fatfs_sync(g_fatfs_vol);
+    if (g_fs_type == FS_TYPE_NTFS && g_fs.ntfs) {
+        ret = dis_ntfs_sync(g_fs.ntfs);
+    } else if (g_fs_type == FS_TYPE_FATFS && g_fs.fatfs) {
+        ret = dis_fatfs_sync(g_fs.fatfs);
     }
     if (ret == 0) {
         g_write_dirty = 0;
@@ -216,7 +213,7 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *ni = ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
+        ntfs_inode *ni = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
         if (!ni) return errno ? -errno : -EIO;
 
         meta->is_dir = (ni->mrec && (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY)) ? 1 : 0;
@@ -229,7 +226,7 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
         return 0;
     } else if (g_fs_type == FS_TYPE_FATFS) {
         char ff_path[1024];
-        dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+        dis_fatfs_make_path(g_fs.fatfs, path, ff_path, sizeof(ff_path));
         FILINFO fno;
         FRESULT fr = f_stat(ff_path, &fno);
         if (fr != FR_OK) return fr == FR_NO_FILE || fr == FR_NO_PATH ? -ENOENT : -EIO;
@@ -502,8 +499,8 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *dir_ni = (strcmp(path, "/") == 0) ? ntfs_inode_open(g_ntfs_vol, FILE_root)
-                                                      : ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
+        ntfs_inode *dir_ni = (strcmp(path, "/") == 0) ? ntfs_inode_open(g_fs.ntfs, FILE_root)
+                                                      : ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
         if (dir_ni) {
             s64 pos = 0;
             ntfs_readdir(dir_ni, &pos, &ctx, ntfs_filldir_cb);
@@ -511,7 +508,7 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
         }
     } else if (g_fs_type == FS_TYPE_FATFS) {
         char ff_path[1024];
-        dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+        dis_fatfs_make_path(g_fs.fatfs, path, ff_path, sizeof(ff_path));
         DIR dir;
         FRESULT fr = f_opendir(&dir, ff_path);
         if (fr == FR_OK) {
@@ -556,7 +553,7 @@ static void handle_fuse_read(int fd, struct fuse_in_header *in, void *data) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *ni = ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
+        ntfs_inode *ni = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
         if (!ni) {
             read_err = -ENOENT;
         } else {
@@ -574,7 +571,7 @@ static void handle_fuse_read(int fd, struct fuse_in_header *in, void *data) {
         }
     } else if (g_fs_type == FS_TYPE_FATFS) {
         char ff_path[1024];
-        dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+        dis_fatfs_make_path(g_fs.fatfs, path, ff_path, sizeof(ff_path));
         FIL fil;
         FRESULT fr = f_open(&fil, ff_path, FA_READ);
         if (fr != FR_OK) {
@@ -630,9 +627,9 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
 
     int64_t ret = 0;
     if (g_fs_type == FS_TYPE_NTFS) {
-        ret = dis_ntfs_create((dis_ntfs_handle_t)g_ntfs_vol, parent_path, name, 0);
+        ret = dis_ntfs_create(g_fs.ntfs, parent_path, name, 0);
     } else if (g_fs_type == FS_TYPE_FATFS) {
-        ret = dis_fatfs_create(g_fatfs_vol, parent_path, name, 0);
+        ret = dis_fatfs_create(g_fs.fatfs, parent_path, name, 0);
     } else {
         ret = -ENOSYS;
     }
@@ -640,8 +637,8 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
     if (ret < 0) {
         if (ret == -EEXIST && !(cin->flags & O_EXCL)) {
             if (cin->flags & O_TRUNC) {
-                if (g_fs_type == FS_TYPE_NTFS) dis_ntfs_truncate((dis_ntfs_handle_t)g_ntfs_vol, full_path, 0);
-                else if (g_fs_type == FS_TYPE_FATFS) dis_fatfs_truncate(g_fatfs_vol, full_path, 0);
+                if (g_fs_type == FS_TYPE_NTFS) dis_ntfs_truncate(g_fs.ntfs, full_path, 0);
+                else if (g_fs_type == FS_TYPE_FATFS) dis_fatfs_truncate(g_fs.fatfs, full_path, 0);
             }
         } else {
             LOGE("handle_fuse_create failed for %s: %lld", full_path, (long long)ret);
@@ -696,9 +693,9 @@ static void handle_fuse_write(int fd, struct fuse_in_header *in, void *data) {
     int64_t written = 0;
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        written = dis_ntfs_write((dis_ntfs_handle_t)g_ntfs_vol, path, (int64_t)win->offset, buf, (int64_t)win->size);
+        written = dis_ntfs_write(g_fs.ntfs, path, (int64_t)win->offset, buf, (int64_t)win->size);
     } else if (g_fs_type == FS_TYPE_FATFS) {
-        written = dis_fatfs_write(g_fatfs_vol, path, (int64_t)win->offset, buf, (int64_t)win->size);
+        written = dis_fatfs_write(g_fs.fatfs, path, (int64_t)win->offset, buf, (int64_t)win->size);
     } else {
         written = -ENOSYS;
     }
@@ -733,9 +730,9 @@ static void handle_fuse_setattr(int fd, struct fuse_in_header *in, void *data) {
         }
         int64_t ret = 0;
         if (g_fs_type == FS_TYPE_NTFS) {
-            ret = dis_ntfs_truncate((dis_ntfs_handle_t)g_ntfs_vol, path, (int64_t)sin->size);
+            ret = dis_ntfs_truncate(g_fs.ntfs, path, (int64_t)sin->size);
         } else if (g_fs_type == FS_TYPE_FATFS) {
-            ret = dis_fatfs_truncate(g_fatfs_vol, path, (int64_t)sin->size);
+            ret = dis_fatfs_truncate(g_fs.fatfs, path, (int64_t)sin->size);
         }
         if (ret < 0) {
             LOGE("truncate failed for %s to %llu: %lld", path, (unsigned long long)sin->size, (long long)ret);
@@ -782,9 +779,9 @@ static void handle_fuse_mkdir(int fd, struct fuse_in_header *in, void *data) {
 
     int64_t ret = 0;
     if (g_fs_type == FS_TYPE_NTFS) {
-        ret = dis_ntfs_create((dis_ntfs_handle_t)g_ntfs_vol, parent_path, name, 1);
+        ret = dis_ntfs_create(g_fs.ntfs, parent_path, name, 1);
     } else if (g_fs_type == FS_TYPE_FATFS) {
-        ret = dis_fatfs_create(g_fatfs_vol, parent_path, name, 1);
+        ret = dis_fatfs_create(g_fs.fatfs, parent_path, name, 1);
     } else {
         ret = -ENOSYS;
     }
@@ -839,9 +836,9 @@ static void handle_fuse_unlink(int fd, struct fuse_in_header *in, void *data, in
 
     int ret = 0;
     if (g_fs_type == FS_TYPE_NTFS) {
-        ret = dis_ntfs_delete((dis_ntfs_handle_t)g_ntfs_vol, full_path);
+        ret = dis_ntfs_delete(g_fs.ntfs, full_path);
     } else if (g_fs_type == FS_TYPE_FATFS) {
-        ret = dis_fatfs_delete(g_fatfs_vol, full_path);
+        ret = dis_fatfs_delete(g_fs.fatfs, full_path);
     } else {
         ret = -ENOSYS;
     }
@@ -862,24 +859,24 @@ static void handle_fuse_unlink(int fd, struct fuse_in_header *in, void *data, in
 #endif
 static int rename_path(const char *old_path, const char *new_path) {
     if (g_fs_type == FS_TYPE_NTFS) {
-        return dis_ntfs_rename((dis_ntfs_handle_t)g_ntfs_vol, old_path, new_path);
+        return dis_ntfs_rename(g_fs.ntfs, old_path, new_path);
     }
     if (g_fs_type == FS_TYPE_FATFS) {
-        return dis_fatfs_rename(g_fatfs_vol, old_path, new_path);
+        return dis_fatfs_rename(g_fs.fatfs, old_path, new_path);
     }
     return -ENOSYS;
 }
 
 static int check_empty_rename_target(const char *path) {
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *inode = ntfs_pathname_to_inode(g_ntfs_vol, NULL, path);
+        ntfs_inode *inode = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
         if (!inode) return errno ? -errno : -EIO;
         int result = ntfs_check_empty_dir(inode) ? (errno ? -errno : -EIO) : 0;
         ntfs_inode_close(inode);
         return result;
     }
     char ff_path[1024];
-    dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+    dis_fatfs_make_path(g_fs.fatfs, path, ff_path, sizeof(ff_path));
     DIR dir;
     if (f_opendir(&dir, ff_path) != FR_OK) return -EIO;
     FILINFO entry;
@@ -890,10 +887,10 @@ static int check_empty_rename_target(const char *path) {
 
 static int remove_rename_backup(const char *path) {
     if (g_fs_type == FS_TYPE_NTFS) {
-        return dis_ntfs_delete((dis_ntfs_handle_t)g_ntfs_vol, path);
+        return dis_ntfs_delete(g_fs.ntfs, path);
     }
     char ff_path[1024];
-    dis_fatfs_make_path(g_fatfs_vol, path, ff_path, sizeof(ff_path));
+    dis_fatfs_make_path(g_fs.fatfs, path, ff_path, sizeof(ff_path));
     /* A directory may only be removed if it is still empty. */
     return f_unlink(ff_path) == FR_OK ? 0 : -EIO;
 }
@@ -1061,25 +1058,20 @@ static void sigusr1_handler(int sig) {
  * Must run on the main FUSE thread between requests.
  */
 static void remount_fs_caches(void) {
-    if (g_fs_type == FS_TYPE_NTFS) {
-        dis_ntfs_umount((dis_ntfs_handle_t)g_ntfs_vol);
-        g_ntfs_vol = (ntfs_volume *)dis_ntfs_mount(g_dis_ctx, g_read_only);
-        if (!g_ntfs_vol) {
-            LOGE("SIGUSR1 remount: dis_ntfs_mount failed — stopping");
-            g_running = 0;
-        } else {
-            LOGI("SIGUSR1: NTFS caches rebuilt");
-        }
-    } else if (g_fs_type == FS_TYPE_FATFS) {
-        dis_fatfs_umount(g_fatfs_vol);
-        g_fatfs_vol = dis_fatfs_mount(g_dis_ctx, g_read_only);
-        g_fatfs_mounted = (g_fatfs_vol != NULL);
-        if (!g_fatfs_vol) {
-            LOGE("SIGUSR1 remount: dis_fatfs_mount failed — stopping");
-            g_running = 0;
-        } else {
-            LOGI("SIGUSR1: FATFS caches rebuilt");
-        }
+    int rc = dis_fs_unmount_all(&g_fs);
+    if (rc) {
+        LOGE("SIGUSR1: filesystem unmount failed (%d), stopping", rc);
+        g_running = 0;
+        return;
+    }
+    rc = g_fs_type == FS_TYPE_NTFS
+        ? dis_fs_mount_ntfs(&g_fs, g_dis_ctx, g_read_only)
+        : dis_fs_mount_fatfs(&g_fs, g_dis_ctx, g_read_only);
+    if (rc) {
+        LOGE("SIGUSR1: filesystem remount failed (%d), stopping", rc);
+        g_running = 0;
+    } else {
+        LOGI("SIGUSR1: filesystem caches rebuilt");
     }
 }
 
@@ -1093,15 +1085,8 @@ static void cleanup_mount(void) {
         close(g_fuse_fd);
         g_fuse_fd = -1;
     }
-    if (g_ntfs_vol) {
-        dis_ntfs_umount((dis_ntfs_handle_t)g_ntfs_vol);
-        g_ntfs_vol = NULL;
-    }
-    if (g_fatfs_vol) {
-        dis_fatfs_umount(g_fatfs_vol);
-        g_fatfs_vol = NULL;
-    }
-    g_fatfs_mounted = 0;
+    int rc = dis_fs_unmount_all(&g_fs);
+    if (rc) LOGE("Filesystem teardown failed during cleanup: %d", rc);
     if (g_dis_ctx) {
         dis_close_volume(g_dis_ctx);
         g_dis_ctx = NULL;
@@ -1206,8 +1191,7 @@ int main(int argc, char **argv) {
     if (memcmp(boot + 3, "NTFS    ", 8) == 0) {
         LOGI("Detected filesystem: NTFS (read_only=%d)", g_read_only);
         g_fs_type = FS_TYPE_NTFS;
-        g_ntfs_vol = (ntfs_volume *)dis_ntfs_mount(g_dis_ctx, g_read_only);
-        if (!g_ntfs_vol) {
+        if (dis_fs_mount_ntfs(&g_fs, g_dis_ctx, g_read_only) != 0) {
             LOGE("dis_ntfs_mount failed");
             cleanup_mount();
             return 4;
@@ -1215,13 +1199,11 @@ int main(int argc, char **argv) {
     } else {
         LOGI("Detected filesystem: FAT32/exFAT (read_only=%d)", g_read_only);
         g_fs_type = FS_TYPE_FATFS;
-        g_fatfs_vol = dis_fatfs_mount(g_dis_ctx, g_read_only);
-        if (!g_fatfs_vol) {
+        if (dis_fs_mount_fatfs(&g_fs, g_dis_ctx, g_read_only) != 0) {
             LOGE("dis_fatfs_mount failed");
             cleanup_mount();
             return 4;
         }
-        g_fatfs_mounted = 1;
     }
 
     // 3. Open /dev/fuse and Mount
@@ -1334,9 +1316,9 @@ int main(int argc, char **argv) {
                     }
                     int64_t tret = 0;
                     if (g_fs_type == FS_TYPE_NTFS) {
-                        tret = dis_ntfs_truncate((dis_ntfs_handle_t)g_ntfs_vol, path, 0);
+                        tret = dis_ntfs_truncate(g_fs.ntfs, path, 0);
                     } else if (g_fs_type == FS_TYPE_FATFS) {
-                        tret = dis_fatfs_truncate(g_fatfs_vol, path, 0);
+                        tret = dis_fatfs_truncate(g_fs.fatfs, path, 0);
                     }
                     if (tret < 0) {
                         send_fuse_reply(g_fuse_fd, in->unique, (int)tret, NULL, 0);
