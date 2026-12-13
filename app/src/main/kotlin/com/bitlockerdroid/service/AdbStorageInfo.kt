@@ -20,15 +20,12 @@ internal object AdbStorageInfo {
         val selected = volumes.filter { it.deviceId == target.id }
         val usbPartition = selected.firstNotNullOfOrNull { UsbStorageManager.getPartitionInfo(it.path) }
         val holder = usbPartition?.let { UsbStorageManager.getActiveHolder(it.deviceId) }
-        // Root identity and link speed caches can use system-wide fallbacks on some kernels.
+        // Root identity may use a system-wide fallback. Link data is per device.
         val singleAttachment = AdbCommandAccess.current(context)?.connection?.usbDevices?.size == 1
         val identity = if (singleAttachment) {
             selected.firstNotNullOfOrNull { DeviceIdentity.cachedDeviceInfo(it.path) }
         } else null
-        val speed = if (usbPartition != null || singleAttachment) {
-            selected.firstNotNullOfOrNull { DeviceIdentity.getCachedUsbSpeed(it.path) }
-                ?: usbPartition?.let { UsbStorageManager.getUsbSpeedMbps(it.devicePath) }
-        } else null
+        val link = selected.firstNotNullOfOrNull { DeviceIdentity.cachedUsbLink(it.path) }
         return JSONObject()
             .put("id", target.id)
             .put("label", target.label)
@@ -36,9 +33,13 @@ internal object AdbStorageInfo {
             .put("model", (usbPartition?.model ?: identity?.model)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             .put("usb_vendor_id", holder?.usbDevice?.vendorId ?: JSONObject.NULL)
             .put("usb_product_id", holder?.usbDevice?.productId ?: JSONObject.NULL)
-            .put("transport", if (holder != null) "BOT" else JSONObject.NULL)
+            .put("transport", link?.transport ?: JSONObject.NULL)
             .put("transport_healthy", holder?.transportHealthy ?: JSONObject.NULL)
-            .put("usb_speed_estimate_mbps", speed ?: JSONObject.NULL)
+            .put("usb_speed_estimate_mbps", link?.speed ?: JSONObject.NULL)
+            .put("usb_link_speed_mbps", link?.speed ?: JSONObject.NULL)
+            .put("usb_max_speed_mbps", link?.maximum ?: JSONObject.NULL)
+            .put("usb_speed_limited", link?.limited ?: JSONObject.NULL)
+            .put("usb_speed_estimated", link?.estimated ?: JSONObject.NULL)
             .put("volume_count", selected.size)
             .put("unlocked_count", selected.count { it.unlocked })
             .put("volume_ids", JSONArray(selected.map { it.id }))

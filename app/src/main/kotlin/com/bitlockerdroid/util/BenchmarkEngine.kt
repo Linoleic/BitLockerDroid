@@ -46,6 +46,7 @@ data class BenchmarkResult(
     val random4kIops: Double? = null,      // Read IOPS
     val random4kWriteLatencyMs: Double? = null,
     val random4kWriteIops: Double? = null,
+    val usbLink: com.bitlockerdroid.usb.UsbLink? = null,
     val usbLinkSpeedMbps: Int? = null,
     val usbSpeedDesc: String = "",
     val assessment: String = ""
@@ -153,9 +154,11 @@ object BenchmarkEngine {
                 onProgress(context?.getString(resource) ?: test?.id.orEmpty(), fraction)
             }.run()
             val totals = aggregate(rounds)
+            val link = DeviceIdentity.detectUsbLink(core.devicePath)
             val summary = result(totals).copy(
-                usbLinkSpeedMbps = DeviceIdentity.detectUsbSpeed(core.devicePath),
-                usbSpeedDesc = DeviceIdentity.getUsbProtocolDesc(core.devicePath, context)
+                usbLink = link,
+                usbLinkSpeedMbps = link?.speed,
+                usbSpeedDesc = DeviceIdentity.formatUsbProtocol(link?.speed, context)
             )
             onProgress(context?.getString(R.string.benchmark_done) ?: "Benchmark completed", 1f)
             Report(rounds, totals, summary)

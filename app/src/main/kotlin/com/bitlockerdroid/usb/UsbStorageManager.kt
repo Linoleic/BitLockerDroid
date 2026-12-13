@@ -58,6 +58,7 @@ object UsbStorageManager {
         val connection: UsbDeviceConnection,
         val communication: UsbCommunication,
         val scsiDevice: ScsiBlockDevice,
+        val link: UsbLink,
         val partitions: MutableList<UsbPartitionInfo> = mutableListOf()
     ) {
         /** Once BitLocker paths are discovered, keep them stable until physical detach. */
@@ -516,7 +517,7 @@ object UsbStorageManager {
                 }
             }
 
-            val holder = UsbDeviceConnectionHolder(device, conn, communication, scsi)
+            val holder = UsbDeviceConnectionHolder(device, conn, communication, scsi, communication.readLink())
             activeDevices[device.deviceId] = holder
             return holder
         } catch (e: Throwable) {
@@ -812,20 +813,10 @@ object UsbStorageManager {
         return null
     }
 
-    /**
-     * Resolves physical link speed in Mbps from the mass storage bulk endpoint packet size.
-     */
-    fun getUsbSpeedMbps(devicePath: String): Int? {
-        val part = discoveredPartitions[devicePath] ?: return null
-        val holder = activeDevices[part.deviceId] ?: return null
-        val msc = findMassStorageInterface(holder.usbDevice) ?: return null
-        val inEp = msc.second
-        return when (inEp.maxPacketSize) {
-            1024 -> 5000 // USB 3.0+ SuperSpeed
-            512 -> 480  // USB 2.0 HighSpeed
-            64 -> 12    // USB 1.1 FullSpeed
-            else -> null
-        }
+    fun getUsbLink(devicePath: String): UsbLink? {
+        val id = discoveredPartitions[devicePath]?.deviceId
+            ?: devicePath.removePrefix("usb://").substringBefore('/').toIntOrNull()
+        return id?.let { activeDevices[it]?.link }
     }
 
     /**

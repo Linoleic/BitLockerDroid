@@ -1,6 +1,9 @@
 package com.bitlockerdroid.util
 
 import android.content.Context
+import com.bitlockerdroid.usb.UsbLink
+import com.bitlockerdroid.usb.UsbBos
+import com.bitlockerdroid.usb.UsbStorageManager
 import com.bitlockerdroid.R
 import java.io.File
 import java.util.Locale
@@ -39,7 +42,17 @@ object DeviceIdentity {
     private val cache = java.util.concurrent.ConcurrentHashMap<String, DeviceInfo>()
     private val parentDiskCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val partitionInfoCache = java.util.concurrent.ConcurrentHashMap<String, PartitionPhysicalInfo>()
-    private val usbSpeedCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val usbLinks = java.util.concurrent.ConcurrentHashMap<String, UsbLink>()
+    private val linkVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    internal val usbLinkVersion: kotlinx.coroutines.flow.StateFlow<Long> = linkVersion
+    private val probeLock = Any()
+
+    internal fun clearUsbLinks() = synchronized(usbLinks) {
+        usbLinks.clear()
+        linkVersion.value += 1
+    }
+
+    private fun diskKey(path: String) = if (path.startsWith("/dev/block/sd")) path.trimEnd { it.isDigit() } else path
 
     internal fun cachedDeviceInfo(devicePath: String): DeviceInfo? = cache[devicePath]
 
@@ -49,14 +62,14 @@ object DeviceIdentity {
         cache.clear()
         parentDiskCache.clear()
         partitionInfoCache.clear()
-        usbSpeedCache.clear()
+        clearUsbLinks()
     }
 
     fun invalidate(devicePath: String) {
         cache.remove(devicePath)
         parentDiskCache.remove(devicePath)
         partitionInfoCache.remove(devicePath)
-        usbSpeedCache.remove(devicePath)
+        usbLinks.remove(diskKey(devicePath))
     }
 
     fun retainOnly(validPaths: Collection<String>) {
@@ -64,7 +77,7 @@ object DeviceIdentity {
         cache.keys.retainAll(validSet)
         parentDiskCache.keys.retainAll(validSet)
         partitionInfoCache.keys.retainAll(validSet)
-        usbSpeedCache.keys.retainAll(validSet)
+        usbLinks.keys.retainAll(validSet.map(::diskKey).toSet())
     }
 
     /**
@@ -433,95 +446,43 @@ object DeviceIdentity {
         return info
     }
 
-    fun getCachedUsbSpeed(devicePath: String): Int? {
-        return usbSpeedCache[devicePath]
+    fun cachedUsbLink(path: String): UsbLink? = if (path.startsWith("usb://")) {
+        UsbStorageManager.getUsbLink(path)
+    } else usbLinks[diskKey(path)]
+
+    fun detectUsbLink(path: String): UsbLink? {
+        cachedUsbLink(path)?.let { return it }
+        if (!path.startsWith("/dev/block/") || !DevicePathSecurity.isValid(path)) return null
+        val version = linkVersion.value
+        return synchronized(probeLock) {
+            cachedUsbLink(path)?.let { return it }
+            if (!PreferenceHelper.useRootAccess || !RootAccess.hasSu()) return null
+            val link = runCatching {
+                val helper = RootAccess.ensureDaemonInstalled(ContextProvider.app) ?: return@runCatching null
+                if (helper.any { it == '\'' || it.isISOControl() }) return@runCatching null
+                val result = RootAccess.exec("'$helper' --usb-link '$path'", 2000)
+                    ?.takeIf { it.first == 0 } ?: return@runCatching null
+                val obj = org.json.JSONObject(result.second)
+                val speed = obj.optInt("speed").takeIf { it > 0 }
+                val transport = obj.optString("transport").takeIf { it == "BOT" || it == "UAS" }
+                val hex = obj.optString("bos", "")
+                val bos = if (hex.length in 10..UsbBos.LIMIT * 2 && hex.length % 2 == 0) {
+                    ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+                } else null
+                UsbLink(speed, UsbBos.maximum(bos, speed), transport)
+            }.getOrNull() ?: return null
+            synchronized(usbLinks) {
+                if (version != linkVersion.value) return null
+                usbLinks[diskKey(path)] = link
+            }
+            link
+        }
     }
 
-    fun detectUsbSpeed(devicePath: String): Int? {
-        if (devicePath.isBlank()) return null
-        usbSpeedCache[devicePath]?.let { return it }
-
-        // 1. USB Storage Manager (non-root OTG direct endpoint check)
-        if (devicePath.startsWith("usb://")) {
-            val speed = com.bitlockerdroid.usb.UsbStorageManager.getUsbSpeedMbps(devicePath)
-            if (speed != null && speed > 0) {
-                usbSpeedCache[devicePath] = speed
-                return speed
-            }
-        }
-
-        // 2. Direct sysfs upward traversal
-        try {
-            val fileName = File(devicePath).name
-            val majMin = when {
-                fileName.startsWith("public:") -> fileName.removePrefix("public:").replace(',', ':')
-                fileName.startsWith("disk:") -> fileName.removePrefix("disk:").replace(',', ':')
-                else -> null
-            }
-            val candidates = mutableListOf<File>()
-            if (majMin != null) candidates.add(File("/sys/dev/block/$majMin"))
-            candidates.add(File("/sys/block/$fileName"))
-            candidates.add(File("/sys/class/block/$fileName"))
-
-            for (cand in candidates) {
-                if (cand.exists()) {
-                    var cur: File? = try { cand.canonicalFile } catch (_: Exception) { null }
-                    while (cur != null && cur.path != "/" && cur.path != "/sys") {
-                        val speedFile = File(cur, "speed")
-                        if (speedFile.exists() && speedFile.canRead()) {
-                            val s = speedFile.readText().trim().toIntOrNull()
-                            if (s != null && s > 0) {
-                                usbSpeedCache[devicePath] = s
-                                return s
-                            }
-                        }
-                        cur = cur.parentFile
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 3. Root sysfs query fallback
-        if (RootAccess.hasSu() && DevicePathSecurity.isValid(devicePath)) {
-            try {
-                val fileName = File(devicePath).name
-                val majMin = when {
-                    fileName.startsWith("public:") -> fileName.removePrefix("public:").replace(',', ':')
-                    fileName.startsWith("disk:") -> fileName.removePrefix("disk:").replace(',', ':')
-                    else -> {
-                        val lsOut = RootAccess.exec("ls -l '$devicePath' 2>/dev/null")?.second
-                        val match = Regex("""(\d+),\s*(\d+)""").find(lsOut ?: "")
-                        if (match != null) "${match.groupValues[1]}:${match.groupValues[2]}" else null
-                    }
-                }
-                if (majMin != null) {
-                    val cmd = "p=\$(realpath /sys/dev/block/$majMin 2>/dev/null); while [ \"\$p\" != \"/\" -a -n \"\$p\" ]; do if [ -f \"\$p/speed\" ]; then cat \"\$p/speed\"; break; fi; p=\$(dirname \"\$p\"); done"
-                    val out = RootAccess.exec(cmd)?.second?.trim()
-                    val s = out?.toIntOrNull()
-                    if (s != null && s > 0) {
-                        usbSpeedCache[devicePath] = s
-                        return s
-                    }
-                }
-
-                // Fallback: check /sys/bus/usb/devices/*/speed
-                val allSpeeds = RootAccess.exec("for s in /sys/bus/usb/devices/*/speed; do [ -f \"\$s\" ] && cat \"\$s\"; done 2>/dev/null")?.second
-                val list = allSpeeds?.lines()?.mapNotNull { it.trim().toIntOrNull() }?.filter { it > 0 }
-                if (!list.isNullOrEmpty()) {
-                    val s = list.maxOrNull()
-                    if (s != null && s > 0) {
-                        usbSpeedCache[devicePath] = s
-                        return s
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        return null
-    }
+    fun detectUsbSpeed(devicePath: String): Int? = detectUsbLink(devicePath)?.speed
 
     fun getCachedUsbProtocolDesc(devicePath: String, context: Context? = null): String {
-        val cachedSpeed = usbSpeedCache[devicePath]
+        val cachedSpeed = cachedUsbLink(devicePath)?.speed
         return formatUsbProtocol(cachedSpeed, context)
     }
 

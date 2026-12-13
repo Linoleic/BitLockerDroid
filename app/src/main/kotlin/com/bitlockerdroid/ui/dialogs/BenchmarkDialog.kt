@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.bitlockerdroid.R
 import com.bitlockerdroid.service.UnlockManager
+import com.bitlockerdroid.ui.volumes.UsbLinkStatus
 import com.bitlockerdroid.util.BenchmarkEngine
 import com.bitlockerdroid.util.BenchmarkPlan
 import com.bitlockerdroid.util.BenchmarkResult
@@ -143,6 +144,7 @@ fun BenchmarkDialog(
                     .verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                UsbLinkStatus(devicePath, showCapability = true)
                 if (!isRunning) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((id, label) in listOf(

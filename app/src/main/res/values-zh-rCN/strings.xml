@@ -256,6 +256,9 @@
     <string name="expand">展开 ▼</string>
     <string name="device_node">底层设备节点</string>
     <string name="device_node_copied">设备节点路径已复制</string>
+    <string name="usb_speed_estimated">约 %1$s</string>
+    <string name="usb_speed_max">设备最高 %1$s</string>
+    <string name="usb_speed_limited">当前连接低于设备支持的 %1$s，请检查接口、线缆或转接头。</string>
     <string name="usb_protocol">USB 传输协议</string>
     <string name="usb_protocol_copied">USB 传输协议已复制</string>
     <string name="usb_protocol_unknown">未知 / 非 USB 总线</string>

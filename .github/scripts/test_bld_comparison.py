@@ -101,6 +101,18 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("未知", md)
         self.assertNotIn("secret", md.lower())
 
+    def test_usb_speed_difference_is_advisory_and_includes_later_batches(self):
+        old, new = fixture(2), fixture(2)
+        old["groups"][0]["result"]["summary"]["usb_link_speed_mbps"] = 480
+        last = new["groups"][1]["result"]["summary"]
+        for speed in (None, 480, False, "private-id"):
+            last["usb_link_speed_mbps"] = speed
+            self.assertNotIn("USB 连接速度记录不一致", compare(old, new))
+        last.update(usb_link_speed_mbps=5000, usb_speed_estimated=True)
+        md = compare(old, new)
+        self.assertIn("NC · Root 的 USB 连接速度记录不一致（480、5000 Mbps）", md)
+        self.assertIn("顺序读 (MiB/s) | 100.000 | 100.000", md)
+
     def test_pair_by_batch_number_and_use_median_of_effective_rates(self):
         old, new = fixture(3), fixture(3)
         for group, seconds in zip(new["groups"], (2, 4, 100)):

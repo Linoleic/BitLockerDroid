@@ -332,8 +332,10 @@ adb logcat -v time -s BitLockerNative BitLockerLog BitLockerDroid UnlockManager 
 |---|---|
 | `auth status` | ADB 操作权限、Root 模式最近一次 su 检查结果 `su_cached` 或免 Root 模式实时 USB 权限 `usb_host` |
 | `doctor` | 授权、已知卷与活动会话数量、诊断项 `diagnosis`。自动化脚本可检查其中的 `code`，例如 `USB_PERMISSION_MISSING` |
-| `device info '<DEVICE_ID>'` | 型号、传输方式、USB 速率估计值及关联卷 ID |
+| `device info '<DEVICE_ID>'` | 型号、传输方式、USB 连接速率、设备能力及关联卷 ID |
 | `volume info '<VOLUME_ID>'` | 分区位置、文件系统、加密算法、容量、只读设置和虚拟挂载路径。容量和偏移以字节为单位 |
+
+`device info` 和测速结果 `summary` 的 `usb_link_speed_mbps` 为连接速率，`usb_speed_estimated` 标注估算值，`usb_max_speed_mbps` 为可确认的设备能力。仅当 `usb_speed_limited` 为 true 时提示降速，无法确认时为 null。协议字段分别为 `transport` 和 `usb_transport`。设备查询只读缓存，不触发额外探测。
 
 `diagnosis` 为空表示当前快照未发现已知异常。实际读写能力需通过读写测试验证。Root 权限发生变化时，可在主页「连接与授权」刷新后复查。
 

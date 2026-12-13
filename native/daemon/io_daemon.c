@@ -43,6 +43,7 @@
 #define CMD_SMART 5
 
 #include "smart_reader.h"
+#include "usb_link.h"
 
 #define MAX_CHUNK_SIZE (4 * 1024 * 1024) // 4 MB max single request
 
@@ -229,6 +230,11 @@ int main(int argc, char **argv) {
                 close(fd);
             }
         }
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--usb-link") == 0) {
+        print_usb_link(argc == 3 && is_allowed_block_path(argv[2]) ? argv[2] : NULL);
+        return 0;
     }
 
     if (argc >= 3 && strcmp(argv[1], "--smart") == 0) {

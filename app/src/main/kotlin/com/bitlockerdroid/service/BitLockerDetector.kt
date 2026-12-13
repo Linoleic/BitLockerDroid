@@ -15,7 +15,10 @@ object BitLockerDetector {
 
     private val recovery = RootScanRecovery()
     internal val rootScanIncomplete = recovery.incomplete
-    internal fun onUsbTopologyChanged() = recovery.invalidate()
+    internal fun onUsbTopologyChanged() {
+        recovery.invalidate()
+        com.bitlockerdroid.util.DeviceIdentity.clearUsbLinks()
+    }
 
     internal data class ScanResult(val found: Int, val retry: RootScanRecovery.Ticket? = null)
 

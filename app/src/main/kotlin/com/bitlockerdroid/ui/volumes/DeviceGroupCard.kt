@@ -169,6 +169,7 @@ fun DeviceGroupCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            UsbLinkStatus(group.physicalDiskPath)
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
@@ -333,6 +334,7 @@ fun DeviceGroupCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            UsbLinkStatus(group.physicalDiskPath)
                         }
 
                         Spacer(modifier = Modifier.width(6.dp))

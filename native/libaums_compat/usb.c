@@ -29,6 +29,13 @@ Java_com_bitlockerdroid_usb_PipelinedUsbCommunication_nativeBulkTransfer(
     return result < 0 ? -(saved_errno ? saved_errno : EIO) : result;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_bitlockerdroid_usb_PipelinedUsbCommunication_nativeUsbSpeed(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    return ioctl(fd, USBDEVFS_GET_SPEED, 0);
+}
+
 static jboolean do_reset(int fd) {
     int ret = ioctl(fd, USBDEVFS_RESET);
     if (ret < 0) {

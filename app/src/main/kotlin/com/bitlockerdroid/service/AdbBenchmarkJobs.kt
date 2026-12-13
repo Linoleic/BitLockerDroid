@@ -222,6 +222,10 @@ object AdbBenchmarkJobs {
         .put("random_4k_write_latency_ms", result.random4kWriteLatencyMs ?: JSONObject.NULL)
         .put("random_4k_write_iops", result.random4kWriteIops ?: JSONObject.NULL)
         .put("usb_link_speed_mbps", link.usbLinkSpeedMbps ?: JSONObject.NULL)
+        .put("usb_max_speed_mbps", link.usbLink?.maximum ?: JSONObject.NULL)
+        .put("usb_speed_limited", link.usbLink?.limited ?: JSONObject.NULL)
+        .put("usb_speed_estimated", link.usbLink?.estimated ?: JSONObject.NULL)
+        .put("usb_transport", link.usbLink?.transport ?: JSONObject.NULL)
         .put("usb_speed", link.usbSpeedDesc)
 
     private fun find(owner: String, jobId: String): JobRecord = synchronized(lock) {

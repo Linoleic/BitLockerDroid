@@ -83,6 +83,35 @@ class ReportTest(unittest.TestCase):
         self.assertIn("0 → 1", md)
         self.assertIn("NTFS · AES-128 · 扇区 512 B · 容量 1.00 GiB · 可用 未知", md)
 
+    def test_usb_link_capability_and_confirmed_slow_link(self):
+        data = example()
+        summary = data["groups"][0]["result"]["summary"]
+        summary.update(usb_link_speed_mbps=480, usb_max_speed_mbps=5000, usb_transport="BOT",
+                       usb_speed_estimated=False, usb_speed_limited=True)
+        md, rows = self.render(data)
+        self.assertIn("USB · 当前 480 Mbps · 设备最高 5000 Mbps · BOT", md)
+        self.assertIn("连接速度低于设备能力", md)
+        summary.update(usb_link_speed_mbps=5000, usb_max_speed_mbps=10000, usb_transport="UAS",
+                       usb_speed_estimated=True, usb_speed_limited=None)
+        md, updated = self.render(data)
+        self.assertIn("USB · 当前 5000 Mbps（估算） · 设备最高 10000 Mbps · UAS", md)
+        self.assertNotIn("连接速度低于设备能力", md)
+        self.assertEqual(rows, updated)
+
+    def test_usb_legacy_or_untrusted_optional_fields(self):
+        data = example()
+        summary = data["groups"][0]["result"]["summary"]
+        summary.update(usb_link_speed_mbps=480, usb_speed="private legacy description")
+        md, _ = self.render(data)
+        self.assertIn("USB · 当前 480 Mbps", md)
+        self.assertNotIn("private", md)
+        self.assertNotIn("设备最高", md)
+        summary.update(usb_link_speed_mbps=False, usb_max_speed_mbps=-1, usb_transport="private-id",
+                       usb_speed_limited=True)
+        md, _ = self.render(data)
+        self.assertNotIn("USB ·", md)
+        self.assertNotIn("private", md)
+
     def test_warmup_excluded_and_rates_weighted_by_time(self):
         md, rows = self.render(example())
         self.assertIn("18.18 | 25.000 | 55.00 | 32.50 | 77.50 | 45.00", md)

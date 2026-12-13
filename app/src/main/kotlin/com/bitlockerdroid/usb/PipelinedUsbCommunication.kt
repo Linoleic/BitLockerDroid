@@ -32,6 +32,9 @@ class PipelinedUsbCommunication(
         private external fun nativeBulkTransfer(fd: Int, endpoint: Int, bytes: ByteArray, length: Int, timeoutMs: Int): Int
 
         @JvmStatic
+        private external fun nativeUsbSpeed(fd: Int): Int
+
+        @JvmStatic
         private external fun nativeResetDevice(fd: Int): Boolean
 
         @JvmStatic
@@ -68,6 +71,19 @@ class PipelinedUsbCommunication(
             throw IOException("Could not select USB alternate ${usbInterface.alternateSetting}")
         }
         Log.i(TAG, "Selected BOT interface ${usbInterface.id} alternate ${usbInterface.alternateSetting}")
+    }
+
+    /** Called once before publishing the holder, never during storage transfers. */
+    internal fun readLink(): UsbLink {
+        val speed = nativeUsbSpeed(deviceConnection.fileDescriptor)
+        val bos = runCatching {
+            val raw = deviceConnection.rawDescriptors
+            if (raw.size < 18 || ((raw[3].toInt() and 255) * 256 + (raw[2].toInt() and 255)) < 0x0201) null
+            else UsbBos.read { bytes ->
+                deviceConnection.controlTransfer(0x80, 6, 0x0f00, 0, bytes, bytes.size, 180)
+            }
+        }.getOrNull()
+        return UsbLink.fromHost(speed, inEndpoint.maxPacketSize, bos)
     }
 
     @Synchronized

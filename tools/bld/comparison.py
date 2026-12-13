@@ -6,7 +6,7 @@ from statistics import mean, median
 
 from .benchmark import verify_rotation
 from .client import CliError, PROFILE_ROUNDS
-from .report import _TESTS, _label, _rate, apk_digest, partition_note
+from .report import _TESTS, _label, _rate, apk_digest, partition_note, usb_link_speed
 
 
 def _require(condition, reason):
@@ -176,7 +176,14 @@ def _compare(before, after):
     if not crypto:
         missing = set()
         for key in left:
-            missing.update(check_storage_groups([*left[key].values(), *right[key].values()], signature[-2]))
+            groups = [*left[key].values(), *right[key].values()]
+            missing.update(check_storage_groups(groups, signature[-2]))
+            speeds = {usb_link_speed(g["result"]["summary"]) for g in groups} - {None}
+            if len(speeds) > 1:
+                mode = "Root" if groups[0]["mode"] == "root" else "免 Root"
+                rates = "、".join(str(speed) for speed in sorted(speeds))
+                lines.append(f"- {_label(groups[0]['volume'])} · {mode} 的 USB 连接速度记录不一致（{rates} Mbps），"
+                             "请核对链路及估算值，不能将性能差异直接归因于版本变化。")
         for name, data in (("前", before), ("后", after)):
             suspect = sum(bool(partition_note(g)) for g in data["groups"])
             if suspect:

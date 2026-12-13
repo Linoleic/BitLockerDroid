@@ -50,6 +50,7 @@ set_target_properties(dislocker_jni PROPERTIES
 add_executable(bitlocker_io_daemon
     daemon/io_daemon.c
     daemon/smart_reader.c
+    daemon/usb_link.c
 )
 
 target_link_options(bitlocker_io_daemon PRIVATE

@@ -114,6 +114,32 @@ def _logical_reads(result):
                for k, m in row["measurements"].items() if k.endswith("_read"))
 
 
+def _usb_mbps(value):
+    return value if type(value) is int and value > 0 else None
+
+
+def usb_link_speed(summary):
+    return _usb_mbps(summary.get("usb_link_speed_mbps"))
+
+
+def _usb_note(summary):
+    speed = usb_link_speed(summary)
+    capability = _usb_mbps(summary.get("usb_max_speed_mbps"))
+    transport = summary.get("usb_transport")
+    parts = []
+    if speed:
+        estimate = "（估算）" if summary.get("usb_speed_estimated") is True else ""
+        parts.append(f"当前 {speed} Mbps{estimate}")
+    if capability:
+        parts.append(f"设备最高 {capability} Mbps")
+    if transport in ("BOT", "UAS"):
+        parts.append(transport)
+    # The device decides whether an estimate is sufficient evidence of a slower link.
+    if speed and capability and speed < capability and summary.get("usb_speed_limited") is True:
+        parts.append("**连接速度低于设备能力，请检查接口、线缆或转接头。**")
+    return "USB · " + " · ".join(parts) if parts else ""
+
+
 def partition_note(group):
     """Flag possible cache effects without inferring a hit rate from partition counters."""
     stats = group.get("partition_io")
@@ -152,6 +178,9 @@ def _storage(lines, number, group):
         lines.extend([f"{info.get('filesystem') or '未知文件系统'} · {info.get('cipher') or '未知算法'} · "
                         f"扇区 {info.get('sector_size_bytes') or '未知'} B · "
                         f"容量 {gib('size_bytes')} · 可用 {gib('free_bytes')}", ""])
+    usb = _usb_note(result["summary"])
+    if usb:
+        lines.extend([usb, ""])
     if group.get("recovered"):
         lines.extend(["续测时补导出原任务结果，分区读取计数不可用。", ""])
     elif group["mode"] == "root" and "partition_io" in group:
