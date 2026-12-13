@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 免 Root 模式跳过未使用的逻辑单元查询，避免部分 U 盘连接时额外等待约 5 秒。
 - Root 扫描读取失败时保留已有会话并提示，避免同一磁盘连续超时。关闭卷日志新增各阶段耗时。
 - 切换至免 Root 时不再提前解绑所有 USB 存储设备。更换设备后，旧连接的延迟重试自动失效。
 - 修复单项重测显示旧成绩或清空其他成绩的问题，避免测速文件清理成功后关闭卷误报传输失败。
@@ -46,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Skip the unused GET_MAX_LUN query to avoid a five-second delay on some USB drives in non-root mode.
 - Preserve sessions on Root read errors, show scan warnings and skip further probes on a stalled drive. Volume close logs now include stage timings.
 - Switching to non-root mode no longer detaches all USB storage drivers in advance. Pending scan retries expire when storage devices change.
 - Clear only the metrics being rerun and avoid false transfer errors on close after successful benchmark cleanup.

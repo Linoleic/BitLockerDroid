@@ -493,12 +493,8 @@ object UsbStorageManager {
             val communication = PipelinedUsbCommunication(conn, iface, inEp, outEp)
             comm = communication
 
-            // MAX LUN inquiry (Control transfer 161, 254)
-            val maxLunBuf = ByteArray(1)
-            try {
-                communication.controlTransfer(161, 254, 0, iface.id, maxLunBuf, 1)
-            } catch (_: Exception) {}
-
+            // Only LUN 0 is used. GET_MAX_LUN is needed for enumerating additional
+            // logical units and may time out even when LUN 0 is ready.
             val scsi = ScsiBlockDevice(communication, 0)
             try {
                 scsi.init()
