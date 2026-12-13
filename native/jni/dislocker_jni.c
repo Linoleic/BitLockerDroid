@@ -70,25 +70,14 @@ static jbyteArray read_bytes(JNIEnv *env, const void *data, size_t len)
 	return arr;
 }
 
-static jlong jptr(dis_ctx_t *ctx)
-{
-	return (jlong)(intptr_t)ctx;
-}
-
-static dis_ctx_t *ptrj(jlong h)
-{
-	return (dis_ctx_t *)(intptr_t)h;
-}
-
-/* ---------------- session handle registry ----------------
- * Raw ctx pointers handed to Java are validated against this table. After
- * nativeClose the slot is freed, so a stale or double-closed handle becomes a
- * clean IllegalStateException instead of a use-after-free. Each slot carries a
- * mutex so IO ops cannot run concurrently with close on the same ctx. */
+/* Volume and filesystem tokens share a namespace. A newly allocated ctx
+ * may have the same address as a closed one, even while a caller is waiting
+ * on the slot lock. Revalidate the token after obtaining that lock. */
 #define JNI_MAX_SESSIONS 16
 
 typedef struct {
 	dis_ctx_t *ctx;
+	jlong volume_token;
 	jlong ntfs_token;
 	jlong fatfs_token;
 	pthread_mutex_t lock;
@@ -98,7 +87,15 @@ typedef struct {
 
 static jni_slot_t g_sessions[JNI_MAX_SESSIONS];
 static pthread_mutex_t g_sessions_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_vfs_token_seq = 1;
+static uint64_t g_token_seq;
+
+/* Called with g_sessions_lock held. Zero is the invalid handle. */
+static jlong next_token_locked(void)
+{
+	if (++g_token_seq == 0)
+		++g_token_seq;
+	return (jlong)g_token_seq;
+}
 
 static jlong slot_register(dis_ctx_t *ctx)
 {
@@ -111,7 +108,7 @@ static jlong slot_register(dis_ctx_t *ctx)
 			g_sessions[i].fatfs_token = 0;
 			g_sessions[i].closing = 0;
 			g_sessions[i].used = 1;
-			h = jptr(ctx);
+			h = g_sessions[i].volume_token = next_token_locked();
 			break;
 		}
 	}
@@ -124,15 +121,14 @@ static jlong slot_register(dis_ctx_t *ctx)
  * target->lock -> g_sessions_lock). */
 static jni_slot_t *slot_acquire(jlong h)
 {
-	dis_ctx_t *ctx = ptrj(h);
-	if (!ctx)
+	if (!h)
 		return NULL;
 
 	jni_slot_t *target = NULL;
 	pthread_mutex_lock(&g_sessions_lock);
 	for (int i = 0; i < JNI_MAX_SESSIONS; i++) {
 		jni_slot_t *s = &g_sessions[i];
-		if (s->used && !s->closing && s->ctx == ctx) {
+		if (s->used && !s->closing && s->volume_token == h) {
 			target = s;
 			break;
 		}
@@ -144,7 +140,7 @@ static jni_slot_t *slot_acquire(jlong h)
 
 	pthread_mutex_lock(&target->lock);
 	pthread_mutex_lock(&g_sessions_lock);
-	int valid = (target->used && !target->closing && target->ctx == ctx);
+	int valid = (target->used && !target->closing && target->volume_token == h);
 	pthread_mutex_unlock(&g_sessions_lock);
 	if (!valid) {
 		pthread_mutex_unlock(&target->lock);
@@ -230,15 +226,14 @@ static void slot_release(jni_slot_t *s)
  * Returns the ctx for the caller to free, or NULL when the handle is stale. */
 static dis_ctx_t *slot_take(jlong h)
 {
-	dis_ctx_t *ctx = ptrj(h);
-	if (!ctx)
+	if (!h)
 		return NULL;
 
 	jni_slot_t *target = NULL;
 	pthread_mutex_lock(&g_sessions_lock);
 	for (int i = 0; i < JNI_MAX_SESSIONS; i++) {
 		jni_slot_t *s = &g_sessions[i];
-		if (s->used && !s->closing && s->ctx == ctx) {
+		if (s->used && !s->closing && s->volume_token == h) {
 			s->closing = 1;
 			target = s;
 			break;
@@ -253,6 +248,8 @@ static dis_ctx_t *slot_take(jlong h)
 	pthread_mutex_lock(&target->lock);
 
 	pthread_mutex_lock(&g_sessions_lock);
+	dis_ctx_t *ctx = target->ctx;
+	target->volume_token = 0;
 	target->used = 0;
 	target->closing = 0;
 	target->ntfs_token = 0;
@@ -604,8 +601,7 @@ static jlong native_ntfsMount(JNIEnv *env, jobject thiz, jlong handle, jboolean 
 		return 0;
 	}
 	pthread_mutex_lock(&g_sessions_lock);
-	jlong token = (jlong)(++g_vfs_token_seq);
-	if (token == 0) token = (jlong)(++g_vfs_token_seq);
+	jlong token = next_token_locked();
 	slot->ntfs_token = token;
 	pthread_mutex_unlock(&g_sessions_lock);
 	slot_release(slot);
@@ -783,8 +779,7 @@ static jlong native_fatfsMount(JNIEnv *env, jobject thiz, jlong handle, jboolean
 		return 0;
 	}
 	pthread_mutex_lock(&g_sessions_lock);
-	jlong token = (jlong)(++g_vfs_token_seq);
-	if (token == 0) token = (jlong)(++g_vfs_token_seq);
+	jlong token = next_token_locked();
 	slot->fatfs_token = token;
 	pthread_mutex_unlock(&g_sessions_lock);
 	slot_release(slot);

@@ -83,7 +83,8 @@ static void test_lifetime(void)
 	mount_error = 0;
 	jlong n = native_ntfsMount(NULL, NULL, h, 1);
 	jlong f = native_fatfsMount(NULL, NULL, h, 0);
-	assert(n && f && n != f);
+	assert(n && f && n != f && h != n && h != f);
+	assert(!slot_acquire(n) && !slot_acquire(f));
 	assert(!native_ntfsMount(NULL, NULL, h, 1));
 	assert(!native_fatfsMount(NULL, NULL, h, 0));
 	assert(native_ntfsSync(NULL, NULL, f) < 0);
@@ -128,6 +129,23 @@ static void test_lifetime(void)
 	expect("NFIM"); /* even a failed unmount consumes its handle */
 }
 
+/* Re-register the exact same address to model an allocator reusing a freed
+ * volume. Detach without freeing so the test never accesses freed memory. */
+static void test_reused_address(void)
+{
+	dis_ctx_t ctx = {0};
+	jlong stale = slot_register(&ctx);
+	assert(stale && slot_take(stale) == &ctx);
+	jlong current = slot_register(&ctx);
+	assert(current && current != stale);
+	assert(!slot_acquire(stale));
+	assert(!slot_take(stale));
+	jni_slot_t *held = slot_acquire(current);
+	assert(held && held->ctx == &ctx);
+	slot_release(held);
+	assert(slot_take(current) == &ctx);
+}
+
 static void *close_thread(void *arg)
 {
 	native_close(NULL, NULL, *(jlong *)arg);
@@ -169,6 +187,7 @@ int main(void)
 	for (int i = 0; i < JNI_MAX_SESSIONS; ++i)
 		assert(!pthread_mutex_init(&g_sessions[i].lock, NULL));
 	test_lifetime();
+	test_reused_address();
 	test_concurrent_close();
 	for (int i = 0; i < JNI_MAX_SESSIONS; ++i)
 		assert(!pthread_mutex_destroy(&g_sessions[i].lock));
