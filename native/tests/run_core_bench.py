@@ -96,7 +96,10 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--cpu", required=True, type=int, choices=range(64), metavar="N")
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--metadata", action="store_true", help="use the metadata benchmark binary")
     args = parser.parse_args()
+    if args.metadata:
+        import metadata_bench
     directory = args.output_dir / datetime.now(timezone.utc).strftime("core_%Y%m%d_%H%M%S_%fZ")
     directory.mkdir(parents=True)
     print(directory, flush=True)
@@ -121,6 +124,8 @@ def main():
     meta = dict(sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), cpu=args.cpu,
                 soc=adb("shell", "getprop ro.soc.model"), android=adb("shell", "getprop ro.build.version.release"),
                 kernel=adb("shell", "uname -r"), runs=[], state="running")
+    if args.metadata:
+        meta["workload"] = "metadata-v1"
     def save():
         (directory / "results.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     save()
@@ -134,20 +139,26 @@ def main():
             raise ValueError(f"Unexpected CPU affinity: {allowed}")
         for batch in (1, 2, 3):
             runs = []
-            order = ("hardware", "software")
-            for backend in order if batch % 2 else reversed(order):
+            if args.metadata:
+                order = ("forward" if batch % 2 else "reverse",)
+            else:
+                order = ("hardware", "software") if batch % 2 else ("software", "hardware")
+            for backend in order:
                 print(f"Batch {batch}: {backend}", flush=True)
                 before = snapshot()
                 text = adb("shell", "taskset", mask, remote, backend)
                 after = snapshot()
-                rows = validate(text, backend)
+                if args.metadata:
+                    runs = metadata_bench.summarize(text, backend)
+                else:
+                    runs.append((backend, validate(text, backend)))
                 (directory / f"{batch}_{backend}.csv").write_bytes((text + "\n").encode())
                 meta["runs"].append(dict(batch=batch, backend=backend, before=before, after=after))
-                runs.append((backend, rows))
                 save()
-            meta.setdefault("batches", []).append(summarize(runs))
+            meta.setdefault("batches", []).append(runs if args.metadata else summarize(runs))
             save()
-        (directory / "report.md").write_text(report(meta), encoding="utf-8")
+        render = metadata_bench.report if args.metadata else report
+        (directory / "report.md").write_text(render(meta), encoding="utf-8")
         meta["state"] = "completed"
         save()
     finally:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the crypto benchmark as an arm64 Android executable with NDK r26d.
+"""Build the crypto or metadata benchmark as an arm64 Android executable with NDK r26d.
 
 The NDK is selected from --ndk, ANDROID_NDK_HOME/ANDROID_NDK_ROOT, or
 ANDROID_HOME/ANDROID_SDK_ROOT/ndk/26.3.11579264, in that order. The output
@@ -91,12 +91,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="destination path for the Android arm64 executable")
     parser.add_argument("--ndk", help="NDK root (defaults to ANDROID_NDK_HOME/SDK discovery)")
+    parser.add_argument("--metadata", action="store_true", help="build the metadata parser workload")
     args = parser.parse_args()
 
     tests_dir = Path(__file__).resolve().parent
     native_dir = tests_dir.parent
     repo_root = native_dir.parent
-    source = tests_dir / "core_bench.c"
+    source = tests_dir / ("metadata_probe.c" if args.metadata else "core_bench.c")
     if not source.is_file():
         parser.error(f"benchmark source does not exist: {source}")
 
@@ -147,6 +148,11 @@ def main() -> int:
         (mbedtls / "library" / "platform_util.c", False),
         (mbedtls / "library" / "error.c", False),
     ]
+    if args.metadata:
+        sources = [(source, False), (dislocker / "src/dislocker.c", False),
+                   (dislocker / "src/metadata/metadata.c", False),
+                   (dislocker / "src/crypto/crypto_mbedtls.c", False)]
+        base_flags.remove("-DHAVE_ARMV8_CE=1")
     missing = [str(path) for path, _ in sources if not path.is_file()]
     if missing:
         raise FileNotFoundError("required project source file(s) missing: " + ", ".join(missing))
@@ -155,6 +161,10 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="core-bench-build-") as temp_name:
         temp = Path(temp_name)
+        if args.metadata:
+            import metadata_bench
+            metadata_bench.write_images(temp / "metadata_images.h")
+            base_flags.extend(["-DMETADATA_BENCH", f"-I{temp}"])
         objects: list[Path] = []
         for index, (src, arm_crypto) in enumerate(sources):
             obj = temp / f"{index:02d}-{src.stem}.o"

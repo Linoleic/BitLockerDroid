@@ -45,6 +45,35 @@ python native/tests/run_core_bench.py docs/validation/core-v140/core_bench --ser
 
 Rust 对照应先通过相同向量和全区输出比对，再固定核心、加速开关、数据布局、复制边界与批次顺序比较。保留同机 C 版本做配对复测。两次观测偏差仅描述本次重复性，不直接用作回归阈值。整盘性能仍按下节单独测量。
 
+### L1 元数据解析
+
+[解析探针](native/tests/metadata_probe.c)链接生产版 `dis_metadata_parse`、CRC-32 和清理函数。仅用内存读取替代块设备，输入由 [Python 样本生成器](native/tests/metadata_cases.py)按字节构造，使用 `zlib.crc32` 生成校验值。样本用数据集计数器区分选中的副本。测试范围截止到数据集和算法识别，不包含密钥保护器遍历、解锁、恢复包写回或实际磁盘 I/O。
+
+```bash
+bash native/tests/run_host_tests.sh
+STRICT_METADATA=1 bash native/tests/run_host_tests.sh
+```
+
+两种方式都运行全部样本。v1.4.0 的 53 个解析用例中，49 个通过，覆盖普通卷、To Go、Vista、算法识别、扇区大小、截断、CRC 错误、副本回退和错误分类。另有四个 CRC 正确的异常样本被解析器接受：元数据签名错误、版本号为零、数据集短于头部、数据集超出记录。默认标为 `XFAIL`，严格模式将这四项计为失败并返回非零退出码。解析成功不等于成功解锁。迁移时应单独验证这些拒绝条件。
+
+#### 复测与参考值
+
+```bash
+python native/tests/build_core_bench.py --metadata docs/validation/core-v140/metadata_bench
+python native/tests/run_core_bench.py --metadata docs/validation/core-v140/metadata_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v140
+```
+
+使用同一台小米平板 6S Pro、CPU 7 和上节编译参数。合成 v2 样本的扇区大小为 512 字节，算法为 AES-XTS-128。每次计时包含上下文初始化、卷头解析、副本读取和校验、结果检查与清理。回退场景下前面的副本 CRC 错误，全部失败要求返回 `DIS_RET_ERROR_METADATA_CHECK`。
+
+每次执行三批，第二批反转场景顺序。每个场景预热 3 轮、正式 10 轮，每轮连续解析 1,024 次。表中为 2026-12-13 两次执行共六批的每批平均耗时中位数，单位为微秒/次。分组计时不能推算单次解析的尾延迟。
+
+| 每份元数据大小 | 首份有效 | 第二份有效 | 第三份有效 | 全部 CRC 错误 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 9.262 | 18.595 | 27.951 | 28.006 |
+| 16 KiB | 37.086 | 74.416 | 110.799 | 111.206 |
+
+相同场景的两次三批中位数相对首次偏差最大为 5.30%。Rust 对照时应保持同一组输入、返回码与副本选择，统一计时边界，再比较各场景的耗时。
+
 ## 2. 运行存储测试
 
 在「设置 → 高级选项 → ADB 命令访问」中授权目标设备，解锁测试卷。从仓库根目录使用 Python 3 和 ADB，替换下方的卷 ID 和任务 ID。确认 `status` 中的 `benchmark_version` 为 2。一次运行一个任务，完成后导出结果。
