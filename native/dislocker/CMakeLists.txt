@@ -30,13 +30,18 @@ add_library(dislocker_core STATIC
     src/encryption/vmkey.c
     src/access/access.c
     src/io.c
+)
+
+target_include_directories(dislocker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(dislocker_core PUBLIC bld_crypto)
+
+# Mounts borrow the core volume. No filesystem symbols are needed by the core.
+add_library(bld_filesystem STATIC
     src/fs_session.c
     src/ntfs3g_device.c
     src/fatfs_device.c
 )
-
-target_include_directories(dislocker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(dislocker_core
-    PUBLIC bld_crypto
+target_link_libraries(bld_filesystem
+    PUBLIC dislocker_core
     PRIVATE ntfs3g_core fatfs_core
 )

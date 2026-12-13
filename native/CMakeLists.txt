@@ -29,6 +29,7 @@ target_include_directories(dislocker_jni PRIVATE
 
 target_link_libraries(dislocker_jni
     dislocker_core
+    bld_filesystem
     log
 )
 
@@ -70,6 +71,7 @@ target_include_directories(bitlocker_fuse_daemon PRIVATE
 
 target_link_libraries(bitlocker_fuse_daemon PRIVATE
     dislocker_core
+    bld_filesystem
     ntfs3g_core
     fatfs_core
     log
