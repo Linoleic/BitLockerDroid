@@ -8,53 +8,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.4.0] - 2026-12-13
+
 ### 中文
 
 #### 新增
 
-- 主页和测速页显示 USB 连接速率与传输协议，低于设备支持速率时提示。性能报告同步记录链路信息。
-- 性能评估支持断点续测，跳过已完成的组，写入状态不明时停止。
-- 性能评估支持多卷选择、读写量预览、分批交替测试、波动分析和离线对比。多批测试默认轮换读取区域，可避开历史窗口并提示 Root 读取可能受缓存影响。
-- APK 内置 `bld` 命令行客户端，可直接在 ADB Shell 中使用。支持切换访问模式、调整硬件加速和测试密钥拉伸。
+- 主页和测速页显示 USB 连接速率与传输协议，连接速率低于设备能力时提示。
+- APK 内置 `bld` 命令行工具，可在 ADB Shell 中切换模式、调整硬件加速和测试密钥拉伸。
+- 性能评估支持多卷、分批测试、断点续测和离线对比。写入状态不明时停止续测。
 
 #### 变更
 
-- 电脑端工具更名为 `bld_cli.py` 和 `bld_bench.py`，保留旧入口。性能评估接入新版测速，默认只读，写入需显式指定 `--write`。
-- 基准测速提供快速和标准预设，按总工作量和耗时汇总成绩，写入后自动回读校验。
-- ADB 测速支持设置预热轮数和随机种子，导出逐轮计时、同步耗时和随机访问延迟分布。
+- 基准测速新增快速和标准预设，支持预热、轮换读取区域和写入回读校验。
+- 电脑端工具更名为 `bld_cli.py` 和 `bld_bench.py`，保留旧入口。性能评估默认只读。
 
 #### 修复
 
-- 免 Root 模式跳过未使用的逻辑单元查询，避免部分 U 盘连接时额外等待约 5 秒。
-- Root 扫描读取失败时保留已有会话并提示，避免同一磁盘连续超时。关闭卷日志新增各阶段耗时。
-- 切换至免 Root 时不再提前解绑所有 USB 存储设备。更换设备后，旧连接的延迟重试自动失效。
-- 修复单项重测显示旧成绩或清空其他成绩的问题，避免测速文件清理成功后关闭卷误报传输失败。
-- 修复跨模式测速时硬件加速设置丢失、读取区域规划偏差和写入任务被拒绝后无法续测的问题。
-- 离线分析会拒绝摘要不符或含重复任务的报告。
+- 消除部分 U 盘在免 Root 模式下连接时约 5 秒的额外等待。
+- Root 扫描读取失败时保留已有会话并提示，避免同一磁盘连续超时。
+- 切换至免 Root 时不再提前解绑所有 USB 存储设备。
+- 修复单项重测结果显示错误、跨模式测速设置丢失和测速后关闭卷误报传输失败的问题。
+
+> 已知问题：P202 从 Root 切换到免 Root 时，内核可能报告缓存同步失败。本次跨模式文件校验通过，警告原因仍待确认。
 
 ### English
 
 #### Added
 
-- Show USB link speed and transport on the home and benchmark screens, flag slower connections and include link details in benchmark reports.
-- Resume interrupted benchmarks without repeating completed groups or retrying unconfirmed writes.
-- Select volumes, preview I/O, alternate benchmark order, analyze variability and compare reports offline. Multi-batch tests rotate read windows by default, can avoid prior regions and flag possible cache effects on Root reads.
-- Run the bundled `bld` client from ADB Shell. Both clients can switch access modes, configure hardware acceleration and benchmark key stretching.
+- Show USB link speed and transport on the home and benchmark screens and warn when the link is slower than the device supports.
+- Use the bundled `bld` tool in ADB Shell to switch modes, adjust hardware acceleration and benchmark key stretching.
+- Benchmark multiple volumes in batches, resume interrupted runs and compare reports offline. Resume stops if a write outcome is unknown.
 
 #### Changed
 
-- Renamed the host tools to `bld_cli.py` and `bld_bench.py`. Both legacy entry points remain available. Benchmark v2 evaluations require `--write` to enable writes.
-- Quick and Standard benchmarks now report total work over measured time and verify writes by reading them back.
-- ADB benchmarks accept warmup counts and random seeds, and export per-round timings, sync time and random I/O latency percentiles.
+- Benchmarks now offer quick and standard presets, warmup rounds, rotating read regions and read-back verification.
+- Renamed the desktop tools to `bld_cli.py` and `bld_bench.py`. The old entry points remain available. Benchmarks default to read-only in the desktop tool.
 
 #### Fixed
 
-- Skip the unused GET_MAX_LUN query to avoid a five-second delay on some USB drives in non-root mode.
-- Preserve sessions on Root read errors, show scan warnings and skip further probes on a stalled drive. Volume close logs now include stage timings.
-- Switching to non-root mode no longer detaches all USB storage drivers in advance. Pending scan retries expire when storage devices change.
-- Clear only the metrics being rerun and avoid false transfer errors on close after successful benchmark cleanup.
-- Restore acceleration settings across mode switches, plan reads using raw volume size and allow resuming explicitly rejected writes.
-- Reject reports with inconsistent digests or duplicate jobs during offline analysis.
+- Removed a five-second connection delay on some USB drives in non-root mode.
+- Preserve sessions and warn on Root scan errors without repeatedly probing a stalled drive.
+- Switching to non-root mode no longer detaches all USB storage drivers in advance.
+- Fixed stale results on individual reruns, lost settings across mode switches and false transfer errors when closing volumes after benchmarks.
+
+> Known issue: The kernel may report a cache flush failure when switching the P202 from Root to non-root mode. Cross-mode file checks passed in testing. The cause remains under investigation.
 
 ## [v1.3.0] - 2026-12-12
 
@@ -532,7 +530,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unlock with passwords or 48-digit recovery keys in root or non-root USB mode.
 - Provide SAF access, virtual mounting, benchmarks, read-only settings, and light/dark themes.
 
-[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.4.0...HEAD
+[v1.4.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.4...v1.3.0
 [v1.2.4]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.3...v1.2.4
 [v1.2.3]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.2...v1.2.3
