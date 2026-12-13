@@ -1,17 +1,17 @@
-add_library(dislocker_core STATIC
-    src/dislocker.c
-    src/metadata/metadata.c
+# Keep the crypto backend usable without volume, filesystem or device code.
+add_library(bld_crypto STATIC
     src/encryption/aes_xts.c
     src/encryption/aes_xts_armv8ce.c
     src/encryption/sha256_armv8ce.c
-    src/encryption/vmkey.c
-    src/access/access.c
-    src/io.c
     src/crypto/crypto_mbedtls.c
-    src/ntfs3g_device.c
-    src/fatfs_device.c
 )
 
+# The public crypto contexts embed mbedTLS types.
+target_include_directories(bld_crypto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bld_crypto PUBLIC mbedtls_core PRIVATE log)
+
+# Only these implementations can emit optional instructions. vmkey.c also
+# needs the feature macro for runtime dispatch, but must remain baseline ARMv8.
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set_source_files_properties(
         src/encryption/aes_xts_armv8ce.c
@@ -19,11 +19,21 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
         PROPERTIES
         COMPILE_FLAGS "-march=armv8-a+crypto"
     )
-    target_compile_definitions(dislocker_core PUBLIC HAVE_ARMV8_CE=1)
+    target_compile_definitions(bld_crypto PUBLIC HAVE_ARMV8_CE=1)
 endif()
 
-target_include_directories(dislocker_core PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+add_library(dislocker_core STATIC
+    src/dislocker.c
+    src/metadata/metadata.c
+    src/encryption/vmkey.c
+    src/access/access.c
+    src/io.c
+    src/ntfs3g_device.c
+    src/fatfs_device.c
 )
 
-target_link_libraries(dislocker_core PUBLIC mbedtls_core ntfs3g_core fatfs_core)
+target_include_directories(dislocker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(dislocker_core
+    PUBLIC bld_crypto
+    PRIVATE ntfs3g_core fatfs_core
+)
