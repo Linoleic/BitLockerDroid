@@ -2,7 +2,7 @@
 
 正式回归使用同一版测试引擎、相同工作负载和优化后的 Release 构建，逐卷比较。**吞吐按总工作量除以总计时计算，等待时间同时看中位数和平均值，稳定性看分布，正确性单独验收。**
 
-v1.3.0 的短时测试使用 1 轮预热、10 轮正式采样、固定位置读取 16 MiB、写入 8 MiB、随机读写各 50 / 25 次。[架构文档](ARCHITECTURE_zh.md)还收录了其他早期测试。两者均为历史参考。迁移原生核心前，先用新引擎在现有实现上重新建立对照组。
+当前存储回归以 [v1.4.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) 的 [P202 六卷结果](ARCHITECTURE_zh.md#61-p202-存储基线)为参考。v1.3.0 使用固定位置短测，工作负载不同，仅供历史参考。
 
 ## 1. 选择测试范围
 
@@ -48,6 +48,21 @@ python tools/bld_cli.py bench run '<VOLUME_ID>' --profile standard --write
 - 估算设备写入负担时计入预热与初始化。例如一轮完整的双模式六卷 `standard` 测试仅顺序写入就有 `12 × 13 × 64 MiB = 9.75 GiB`，还需另计随机写入、预分配与文件系统开销。
 - 自定义 `--warmup`、`--samples` 或 `--seed` 时记录实际参数。只读、读写、不同预设或不同轮数的结果分组保存。完成校准前，将预设视为候选工作负载。
 
+### 复现 v1.4.0 存储基线
+
+2026-12-13 使用 GitHub 的 `app-release.apk`（versionCode 189，提交 `0d65b80`）。首尾 APK SHA-256 均为 `f2b9a2a9437975c87e4a53bda44c4330bcde95b912d9a546e6bb852177bae88d`。同版本号的本地构建可能不同。
+
+1. 使用小米平板 6S Pro 和同一块 P202，确认实际连接为 5 Gbps，开启 AES 和 SHA-2 硬件加速。从 Root 开始，仅授权目标盘，解锁 NC、NX、EC、EX、FC、FX 六卷。勾选“运行写入基准测试”和“修改应用设置或切换访问模式”。
+2. 先用 `plan` 核对六卷、36 组和约 34.20 GiB 逻辑写入。将下方 `<SERIAL>` 替换为平板的 ADB 序列号。**`run` 会在所有选中卷创建临时文件、写入、回读并清理。**
+3. 每次切换模式后重新授权同一盘并确认六卷解锁。三批顺序为 Root → 免 Root、免 Root → Root、Root → 免 Root。保留页缓存。窗口种子为 Root 142、155、168，免 Root 181、194、207。不要加 `--avoid` 或改用默认种子 42。
+
+```bash
+python tools/bld_bench.py plan --serial '<SERIAL>' --mode both --all-volumes --profile standard --batches 3 --write --windows rotate --seed 142
+python tools/bld_bench.py run --serial '<SERIAL>' --mode both --all-volumes --profile standard --batches 3 --write --windows rotate --seed 142 --authorization-timeout 600 --output-dir docs/validation/baseline-v140
+```
+
+保存命令输出目录中的 `results.json`。用 `stability` 查看同版波动，再用 `compare` 配对同卷、同模式、同批次的结果（命令见下节）。原始报告未随仓库分发，缺少原报告时需先复测正式包。候选版本使用独立输出目录。若要判断原生核心改动的影响，还要用固定输入单测 L1，并按需补测 SAF、FUSE 或实际复制。
+
 ### 多卷和双模式实验
 
 使用 Python 3.8+、ADB 和支持 Benchmark v2 及 `config.get` 的应用构建。电脑端两个入口共用 [ADB 客户端](tools/bld/client.py)。[`bld_cli.py`](tools/bld_cli.py) 适合手动发起或查看任务，[`bld_bench.py`](tools/bld_bench.py) 负责按实验条件提交、等待、校验并保存报告。GitHub v1.3.0 正式包不支持新版评估流程。
@@ -67,7 +82,7 @@ python tools/bld_bench.py compare '<BEFORE>/results.json' '<AFTER>/results.json'
 ```
 
 - `plan` 只预览。在线时读取授权状态和已解锁卷，不会测速、改设置、清缓存或写盘。加 `--start-mode` 可离线估算，单卷按 1 个计算，`--all-volumes` 还需提供 `--volume-count`。离线预览不核实设备、卷或权限。步骤中的 `targets` 为硬件加速开关，`null` 表示保持原设置。运行时移除这两个离线参数，并将 `plan` 改为 `run`。
-- 上例共 36 组，预计逻辑写入约 34.20 GiB，含预热、随机写和各组初始化。读取量不含写后校验，均不计文件系统开销或设备内部写放大。`reauthorizations` 仅统计实验中途重新授权次数，结束恢复模式另见 `restore_mode`。
+- 上述六卷三批的离线预览共 36 组，预计逻辑写入约 34.20 GiB，含预热、随机写和各组初始化。读取量不含写后校验，均不计文件系统开销或设备内部写放大。`reauthorizations` 仅统计实验中途重新授权次数，结束恢复模式另见 `restore_mode`。
 - `--batches` 默认 1，可选 1–30。偶数批反转双模式和硬件加速对照顺序，保持卷序。相邻批次模式相同时沿用现有连接。每组单独预热，连续批次不自动冷却、重启或切换 APK，不能据此认定各批相互独立。
 - **默认只读**。两种模式均需明确传入 `--write` 并在平板授权才会写入。旧命令 `python tools/perf_eval.py --volume-label NC` 转发到 `bld_bench.py run`，也改为默认只读。默认使用 Quick 的 1+3 轮，原脚本的 1+10 轮需显式传入 `--warmup 1 --samples 10`，工作负载仍采用新版引擎。
 - 用 `--serial` 选择 ADB 设备。可重复使用 `--volume-label` 指定多个卷，每个卷标须唯一匹配一个已解锁卷。也可用当前模式的 `--device-path`，或用 `--all-volumes` 测试已授权设备上当前所有已解锁卷。切换模式前先结束其他存储操作。

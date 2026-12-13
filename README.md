@@ -76,17 +76,14 @@ The application provides two underlying driver paths that can be switched in Set
 
 ## Performance Summary
 
-See [Architecture & Performance](ARCHITECTURE.md) for historical six-partition results and the [Performance Evaluation Specification (v2)](perf_eval.md) for current workloads, warmup and metrics.
+We tested the [v1.4.0 release](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) on a Xiaomi Pad 6S Pro with a HIKSEMI P202 connected at 5 Gbps. The six encrypted volumes covered NTFS, exFAT and FAT32.
 
-These historical results were collected on a Snapdragon 8 Gen 2 (Android 16, Linux 5.15, USB 3.0). Media and cache conditions vary across rows. Use a fresh run for v2 regression comparisons.
+| Mode | Seq. read (MiB/s) | Seq. write (MiB/s) | Random read (IOPS) | Random write (IOPS) |
+| --- | ---: | ---: | ---: | ---: |
+| Root (UAS) | 350.2 | 178.1 | 4,372.5 | 154.0 |
+| Non-Root (BOT) | 64.5 | 41.2 | 1,813.8 | 167.3 |
 
-| Benchmark Scenario | Mode & Configuration | Measured Result |
-| :--- | :--- | :--- |
-| **BitLocker Key Stretching** (1,048,576 rounds SHA-256) | ARMv8-CE Hardware vs Pure C Software | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
-| **Tier 1 Portable SSD** (HIKSEMI P202 1TB / UAS) | **Root Mode** · NTFS / exFAT (AES-XTS) | Seq Read **77.0 ~ 78.8 MB/s** (Peak 100.4 MB/s) · Seq Write **50.3 ~ 53.2 MB/s** |
-| **Tier 2 USB Flash Drive** (Lexar 32GB / BOT) | **Root Mode** · NTFS / exFAT (AES-XTS) | Seq Read **52.2 ~ 66.5 MB/s** (Peak 79.5 MB/s) · Seq Write **16.0 ~ 16.9 MB/s** |
-| **Tier 2 USB Flash Drive** (USB 3.0 / BOT) | **Non-Root Mode** · USB Host + SAF Double-Buffer | Seq Read **43.25 MB/s** · Seq Write **12.97 MB/s** (50MB E2E Read **13.76 MB/s** / Write **8.14 MB/s**) |
-| **4K Random Latency** (Tier 1 PSSD / Tier 2 Flash) | **Root Mode** vs **Non-Root Mode** | Root: Read **1.32 ~ 1.40 ms** (~740 IOPS) / Write **7.13 ms** · Non-Root: Read **1.33 ms** (752 IOPS) / Write **9.25 ms** (108 IOPS) |
+The app reads decrypted blocks and writes temporary files inside the volume. Random operations use 4 KiB blocks. Each value is the median across six volumes after taking the median of three batch rates per volume. File copy speeds depend on the access path. See [per-volume results and limitations](ARCHITECTURE.md#61-p202-storage-baseline) and the [test procedure](perf_eval.md).
 
 ---
 
@@ -154,8 +151,9 @@ For environment setup, NDK CMake build options, and Linux host verification tool
   **A**: A drive may have multiple historical recovery keys. The unlock dialog displays the volume's Recovery Key ID so you can match it against your Microsoft account ([account.microsoft.com/devices/recoverykey](https://account.microsoft.com/devices/recoverykey)).
 - **Q: Why do some apps not see `/storage/XXXX-XXXX` after virtual mounting?**  
   **A**: Global mount injects the FUSE mount into the PID 1 mount namespace, which is accessible to any app that reads standard file paths (MT Manager, Termux, VLC, etc.). Gallery apps that rely exclusively on Android's `MediaStore` index do not scan custom external mount paths.
-- **Q: Why is Non-Root transfer speed lower than Root mode?**  
-  **A**: Non-Root mode is constrained by Android's sandbox to synchronous 16 KB `USBDEVFS_BULK` transfers over user-space `usbfs`, sequential half-duplex BOT handshakes (`CBW -> DATA -> CSW`), SAF stream bridging, and the absence of kernel Page Cache write coalescing. While the 64 KB LRU block cache and 512 KB SAF double-buffered write queue reduce this overhead, Root mode is recommended for saturating high-speed external SSDs. See [Architecture & Performance Overview §6.4](ARCHITECTURE.md#64-root-vs-non-root-architectural-comparison--bottleneck-breakdown) for details.
+- **Q: Why do the two modes perform differently?**
+
+  On this P202, Root accessed the block device through the kernel UAS driver. Non-Root used the BOT protocol through Android USB Host. Drivers, caching and command scheduling can all affect throughput. This test does not isolate their individual effects.
 - **Q: How should I report a device or filesystem issue?**  
   **A**: Open a [GitHub Issue](https://github.com/Linoleic/BitLockerDroid/issues) and attach the diagnostic log from **Settings → Advanced Options → System & Diagnostics → Diagnostic Log** (**Copy Log**). The log never records passwords or recovery keys, though it includes volume GUIDs, device paths, and file names—please review before posting.
 

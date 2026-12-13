@@ -76,17 +76,14 @@
 
 ## 性能概览
 
-[架构与性能概览](ARCHITECTURE_zh.md) 收录了早期六分区实测数据。新版测速的工作负载、预热与统计方法见[性能评估规范（第二版）](perf_eval.md)。
+[v1.4.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) 在小米平板 6S Pro 上实测，HIKSEMI P202 以 5 Gbps 连接。测试覆盖 NTFS、exFAT 和 FAT32 共六个加密卷。
 
-下表为骁龙 8 Gen 2（Android 16，Linux 5.15，USB 3.0）上的历史结果。各行的介质和缓存条件不同，仅供参考，不能直接用于新版性能回归。
+| 模式 | 顺序读 (MiB/s) | 顺序写 (MiB/s) | 随机读 (IOPS) | 随机写 (IOPS) |
+| --- | ---: | ---: | ---: | ---: |
+| Root (UAS) | 350.2 | 178.1 | 4,372.5 | 154.0 |
+| 免 Root (BOT) | 64.5 | 41.2 | 1,813.8 | 167.3 |
 
-| 测试项目与场景 | 运行模式与配置 | 实测指标 |
-| :--- | :--- | :--- |
-| **BitLocker 密钥拉伸** (1,048,576 轮 SHA-256) | ARMv8-CE 硬件加速 vs 纯 C 软件实现 | **197.7 ~ 207.5 ms** vs 801.7 ~ 815.6 ms (**3.86x ~ 4.13x**) |
-| **Tier 1 移动固态硬盘** (HIKSEMI P202 1TB / UAS) | **Root 模式** · NTFS / exFAT (AES-XTS) | 连续读 **77.0 ~ 78.8 MB/s**（峰值 100.4 MB/s）· 连续写 **50.3 ~ 53.2 MB/s** |
-| **Tier 2 主流闪存 U 盘** (Lexar 32GB / BOT) | **Root 模式** · NTFS / exFAT (AES-XTS) | 连续读 **52.2 ~ 66.5 MB/s**（峰值 79.5 MB/s）· 连续写 **16.0 ~ 16.9 MB/s** |
-| **Tier 2 主流闪存 U 盘** (USB 3.0 / BOT) | **免 Root 模式** · USB Host + SAF 双缓冲 | 连续读 **43.25 MB/s** · 连续写 **12.97 MB/s**（50MB 端到端读 **13.76 MB/s** / 写 **8.14 MB/s**） |
-| **4K 随机访问延迟** (Tier 1 PSSD / Tier 2 U 盘) | **Root 模式** vs **免 Root 模式** | Root: 读 **1.32 ~ 1.40 ms** (~740 IOPS) / 写 **7.13 ms** · 免 Root: 读 **1.33 ms** (752 IOPS) / 写 **9.25 ms** (108 IOPS) |
+顺序项测量解密读取和卷内临时文件写入，随机项使用 4 KiB 块。先对每个卷取三批有效速率的中位数，再对六个卷取中位数。实际文件复制还受访问方式影响。详见[逐卷结果与限制](ARCHITECTURE_zh.md#61-p202-存储基线)和[复测方法](perf_eval.md)。
 
 ---
 
@@ -154,8 +151,9 @@ cd BitLockerDroid
   **A**: 同一加密盘在不同时期可能生成过多个恢复密钥。解锁弹窗显示的恢复标识符可用于同微软账户页面（[account.microsoft.com/devices/recoverykey](https://account.microsoft.com/devices/recoverykey)）中的标识符核对。
 - **Q: 为什么部分第三方应用在全局挂载后看不到 `/storage/XXXX-XXXX`？**  
   **A**: 全局挂载将 FUSE 挂载点注入 PID 1 挂载命名空间，支持标准文件路径访问的应用（如 MT 管理器、Termux、VLC 等）可直接读写；但仅读取 Android `MediaStore` 媒体数据库的相册类应用不会主动索引自定义外置挂载目录。
-- **Q: 为什么免 Root 模式的读写速率低于 Root 模式？**  
-  **A**: 免 Root 模式受限于 Android 沙箱，必须通过用户态 `usbfs` 进行最大 16 KB 分片的同步 `USBDEVFS_BULK` 传输、在用户态执行半双工 BOT 停等握手，并通过 SAF 管道跨进程传输数据，且缺乏 Linux 内核页缓存合并小写入。BitLockerDroid 通过 64 KB LRU 块缓存与 SAF 512 KB 双缓冲写队列缓解了部分开销，但若追求发挥外置 SSD 的物理总线带宽，建议使用 Root 模式。详见 [架构与性能概览文档 §6.4](ARCHITECTURE_zh.md#64-root-模式-vs-免-root-模式性能对比与成因拆解)。
+- **Q: 为什么两种模式的测速结果不同？**
+
+  本次测试中，Root 通过内核 UAS 驱动访问块设备，免 Root 通过 Android USB Host 使用 BOT 协议。驱动、缓存和命令调度都会影响结果。仅凭这组数据无法判断各因素的贡献。
 - **Q: 遇到设备兼容或挂载问题如何反馈？**  
   **A**: 欢迎提交 [GitHub Issues](https://github.com/Linoleic/BitLockerDroid/issues)，建议附上应用内「**设置 → 高级选项 → 系统环境与诊断 → 运行诊断日志**」导出的日志文本（日志不含密码或恢复密钥明文，但包含卷 GUID、设备路径和文件名，提交前请自行审阅）。
 

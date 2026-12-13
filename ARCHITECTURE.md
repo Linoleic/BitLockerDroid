@@ -28,10 +28,10 @@ This document describes the internal system architecture, I/O transport pipeline
   - [5.2 JNI Session Registry (Use-After-Free Prevention)](#52-jni-session-registry-use-after-free-prevention)
   - [5.3 Compiler Hardening & 16 KB Page Size Alignment](#53-compiler-hardening--16-kb-page-size-alignment)
 - [6. Empirical Benchmark Datasets](#6-empirical-benchmark-datasets)
-  - [6.1 Cryptographic Microbenchmark](#61-cryptographic-microbenchmark)
-  - [6.2 Tier 1: 1TB Portable SSD (USB 3.0 / UAS)](#62-tier-1-1tb-portable-ssd-usb-30--uas)
-  - [6.3 Tier 2: Mainstream USB Flash Drive (USB 3.0 / BOT)](#63-tier-2-mainstream-usb-flash-drive-usb-30--bot)
-  - [6.4 Root vs Non-Root Architectural Comparison & Bottleneck Breakdown](#64-root-vs-non-root-architectural-comparison--bottleneck-breakdown)
+  - [6.1 P202 storage baseline](#61-p202-storage-baseline)
+  - [6.2 Historical key stretching results](#62-historical-key-stretching-results)
+  - [6.3 Historical Lexar flash drive results](#63-historical-lexar-flash-drive-results)
+  - [6.4 Historical flash drive mode comparison](#64-historical-flash-drive-mode-comparison)
 
 ---
 
@@ -194,12 +194,36 @@ Rather than dereferencing raw `jlong` pointers passed from Java, `dislocker_jni.
 
 ## 6. Empirical Benchmark Datasets
 
-> [!NOTE]
-> The following tables are historical. Run both builds under the [v2 performance specification](perf_eval.md) before comparing them. Workloads and cache conditions differ from those used here.
-> Sections 6.1–6.3 used a Snapdragon 8 Gen 2, Android 16 and Linux 5.15. Each result is an arithmetic mean of five runs after one warmup.
-> Storage tests used Root and USB 3.0 with `echo 3 > /proc/sys/vm/drop_caches` before reads and `sync` included in write timing. Section 6.4 used a separate procedure.
+### 6.1 P202 storage baseline
 
-### 6.1 Cryptographic Microbenchmark
+We tested the [v1.4.0 release](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) (189) on 2026-12-13 using a Xiaomi Pad 6S Pro running Android 16 and Linux 5.15. AES and SHA-2 acceleration were enabled on the Snapdragon 8 Gen 2. The 1 TB HIKSEMI P202 supports 10 Gbps and negotiated 5 Gbps. Root used the kernel UAS driver. Non-Root used BOT through Android USB Host.
+
+The [Standard workload](perf_eval.md) retained the page cache and rotated read regions. Each volume ran three batches per mode with three warmups and ten measured rounds per batch. Each cell gives the median of three batch rates, each calculated as total measured work divided by total measured time. Sequential rates are in **MiB/s** and 4 KiB random rates in **IOPS**. Cipher names follow the app export.
+
+| Mode | Volume | Filesystem | Cipher | Seq. read | Seq. write | Random read | Random write |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Root | NC | NTFS | AES-128 | 353.5 | 170.0 | 4352.5 | 245.1 |
+| Root | NX | NTFS | AES-XTS-128 | 342.9 | 179.9 | 4743.9 | 246.1 |
+| Root | EC | exFAT | AES-128 | 323.7 | 178.5 | 4111.7 | 168.2 |
+| Root | EX | exFAT | AES-XTS-128 | 355.3 | 188.1 | 4392.5 | 135.9 |
+| Root | FC | FAT32 | AES-128 | 346.8 | 165.9 | 4477.8 | 138.7 |
+| Root | FX | FAT32 | AES-XTS-128 | 442.9 | 177.6 | 3697.9 | 139.8 |
+| Non-Root | NC | NTFS | AES-128 | 67.1 | 30.7 | 1956.7 | 244.8 |
+| Non-Root | NX | NTFS | AES-XTS-128 | 63.3 | 32.0 | 1756.1 | 230.4 |
+| Non-Root | EC | exFAT | AES-128 | 64.1 | 53.9 | 1852.8 | 320.6 |
+| Non-Root | EX | exFAT | AES-XTS-128 | 62.6 | 44.9 | 1592.9 | 90.7 |
+| Non-Root | FC | FAT32 | AES-128 | 66.3 | 41.7 | 1774.8 | 102.0 |
+| Non-Root | FX | FAT32 | AES-XTS-128 | 64.9 | 40.6 | 1898.9 | 104.2 |
+
+- **Scope.** Reads end at the decrypted buffer. Writes use temporary files inside the volume. Timing includes one final sync for sequential writes and a sync after each random write. Verification runs outside the timer. Isolated AES and file copies through SAF or FUSE require separate tests.
+- **Variation.** On EX in Non-Root mode, the relative range (maximum minus minimum, divided by the median) reached 45.7% for random reads and 40.7% for random writes. Compare batches within the same volume and mode before judging regressions.
+- **Verification.** All 36 groups passed read-back verification. The kernel logged `Synchronize Cache(10) failed` (`hostbyte=0x07`) on both transitions from Root to Non-Root. The cause remains unknown. This run did not test persistence after power loss.
+
+**Historical context.** Earlier Root tests on the P202 cleared caches before reads and averaged five runs after one warmup. NTFS and exFAT AES-XTS volumes reached 77.02–78.77 MB/s for sequential reads and 50.29–53.17 MB/s for writes. Different units and procedures preclude a direct speedup calculation.
+
+### 6.2 Historical key stretching results
+
+The key stretching and Lexar tests used a Snapdragon 8 Gen 2, Android 16 and Linux 5.15. Each figure averages five runs after one warmup.
 
 BitLocker key stretching uses 1,048,576 rounds of SHA-256.
 
@@ -208,31 +232,9 @@ BitLocker key stretching uses 1,048,576 rounds of SHA-256.
 | **ARMv8 CE Hardware Acceleration** | **197.65 ~ 207.51** | 158.97 | 227.50 | **3.86x ~ 4.13x** | ±11.9% |
 | **Pure C Software Fallback** | 801.73 ~ 815.56 | 734.77 | 938.64 | 1.00x (Baseline) | ±10.3% |
 
-### 6.2 Tier 1: 1TB Portable SSD (HIKSEMI P202 1TB / USB 3.0 / UAS)
+### 6.3 Historical Lexar flash drive results
 
-#### Sequential Throughput (MB/s)
-
-| Partition & Cipher | Seq Read Mean (MB/s) | Read Peak (MB/s) | Read RSD | Seq Write Mean (MB/s) | Write Peak (MB/s) | Write RSD |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **NTFS (AES-XTS)** | **78.77** | 100.36 | ±20.2% | **50.29** | 57.52 | ±13.3% |
-| **NTFS (AES-CBC)** | **63.16** | 67.64 | ±6.7% | **40.93** | 47.49 | ±9.6% |
-| **exFAT (AES-XTS)** | **77.02** | 99.50 | ±20.3% | **53.17** | 58.29 | ±10.1% |
-| **exFAT (AES-CBC)** | **100.58** | 145.55 | ±29.4% | **48.20** | 66.66 | ±21.9% |
-| **FAT32 (AES-XTS)** | **61.54** | 67.44 | ±5.6% | **56.59** | 61.83 | ±9.1% |
-| **FAT32 (AES-CBC)** | **82.91** | 115.00 | ±25.1% | **41.88** | 43.89 | ±3.3% |
-
-#### 4K Random Access Performance
-
-| Partition & Cipher | 4K Read Latency / IOPS | Read Latency RSD | 4K Write Latency / IOPS | Write Latency RSD |
-| :--- | :--- | :--- | :--- | :--- |
-| **NTFS (AES-XTS)** | **1.40 ms** (718.0 IOPS) | ±7.9% | **7.13 ms** (140.4 IOPS) | ±4.3% |
-| **NTFS (AES-CBC)** | **1.36 ms** (744.7 IOPS) | ±14.5% | **7.47 ms** (134.1 IOPS) | ±4.6% |
-| **exFAT (AES-XTS)** | **1.32 ms** (759.7 IOPS) | ±8.3% | **10.87 ms** (92.0 IOPS) | ±2.1% |
-| **exFAT (AES-CBC)** | **1.37 ms** (731.2 IOPS) | ±5.4% | **10.22 ms** (98.8 IOPS) | ±10.5% |
-| **FAT32 (AES-XTS)** | **1.40 ms** (717.1 IOPS) | ±7.2% | **8.05 ms** (126.0 IOPS) | ±13.5% |
-| **FAT32 (AES-CBC)** | **1.42 ms** (706.9 IOPS) | ±9.3% | **9.16 ms** (109.2 IOPS) | ±2.4% |
-
-### 6.3 Tier 2: Mainstream USB Flash Drive (Lexar JumpDrive 32GB / USB 3.0 / BOT)
+Lexar JumpDrive 32 GB, USB 3.0 BOT, Root mode. Caches were cleared before reads and write timings included synchronization.
 
 #### Sequential Throughput (MB/s)
 
@@ -256,7 +258,7 @@ BitLocker key stretching uses 1,048,576 rounds of SHA-256.
 | **FAT32 (AES-XTS)** | **1.97 ms** (508.1 IOPS) | ±4.3% | **8.62 ms** (126.2 IOPS) | ±30.4% |
 | **FAT32 (AES-CBC)** | **2.40 ms** (427.6 IOPS) | ±19.6% | **9.65 ms** (106.4 IOPS) | ±17.4% |
 
-### 6.4 Root vs Non-Root Architectural Comparison & Bottleneck Breakdown
+### 6.4 Historical flash drive mode comparison
 
 > [!NOTE]
 > This earlier comparison used Tier 2 USB 3.0 flash media and the arithmetic mean of ten runs. Page caches were retained between reads, so caching and readahead may have affected Root sequential throughput.
@@ -269,10 +271,3 @@ BitLocker key stretching uses 1,048,576 rounds of SHA-256.
 | **4K Random Write Latency** | 9.25 ms (108 IOPS) | **5.20 ms** (192 IOPS) | **43.8% lower latency** |
 | **50MB Large File E2E Write** | 8.14 MB/s | **34.52 MB/s** | **4.24x** |
 | **50MB Large File E2E Read** | 13.76 MB/s | **21.12 MB/s** | **1.53x** |
-
-#### Factors that may have affected the results
-
-1. **`usbfs` 16 KB Packet Slicing vs Kernel DMA**: Root mode accesses `/dev/block/*` via native Linux kernel block drivers and hardware DMA, transferring multi-megabyte buffers per request. Non-Root mode is constrained by the user-space `usbfs` 16 KB buffer ceiling, requiring large transfers to be split into many 16 KB `USBDEVFS_BULK` `ioctl` calls.
-2. **Half-Duplex BOT Stop-and-Wait vs UAS Command Queueing**: Non-Root mode executes half-duplex BOT in user space, waiting sequentially for `CBW -> DATA -> CSW` on every SCSI command. Root mode leverages kernel UAS command queueing (NCQ) on compatible external SSDs.
-3. **SAF Stream Bridging & JNI Boundary Crossings**: Non-Root mode serves files through Android's Storage Access Framework (SAF) and routes sector I/O across the JNI boundary between native C filesystem drivers and Kotlin `UsbBlockDevice` handlers. Root mode's FUSE daemon exposes a direct POSIX mount point (`/storage/XXXX-XXXX`).
-4. **Kernel Page Cache & Write Coalescing**: Root mode benefits from the Linux kernel Page Cache and `blk-mq` scheduler, which coalesce small metadata updates (such as FAT table or MFT bitmap writes). In Non-Root mode, metadata updates flush directly to the USB flash controller, increasing flash write amplification.
