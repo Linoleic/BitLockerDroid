@@ -147,7 +147,7 @@ Native libraries (`libdislocker.so`, etc.) are compiled for:
 
 ### 4.1 Run native regression tests
 
-Run this command from the repository root on Linux or WSL with GCC and Python 3 installed:
+Run this command from the repository root on Linux or WSL with GCC, Python 3 and a JDK installed. The session tests use JNI headers from `JAVA_HOME` or the JDK providing `javac`.
 
 ```bash
 bash native/tests/run_host_tests.sh

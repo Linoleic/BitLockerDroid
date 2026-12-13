@@ -147,7 +147,7 @@ ALLOW_DEBUG_RELEASE_SIGNING=true ./gradlew :app:assembleRelease
 
 ### 4.1 运行原生回归测试
 
-在安装了 GCC 和 Python 3 的 Linux 或 WSL 中，从仓库根目录运行以下命令。
+在安装了 GCC、Python 3 和 JDK 的 Linux 或 WSL 中，从仓库根目录运行以下命令。会话测试从 `JAVA_HOME` 或 `javac` 所属的 JDK 获取 JNI 头文件。
 
 ```bash
 bash native/tests/run_host_tests.sh

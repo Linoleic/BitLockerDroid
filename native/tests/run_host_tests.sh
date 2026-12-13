@@ -46,6 +46,13 @@ build_test core_bench "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 \
     "$mbedtls/library/platform_util.c" "$mbedtls/library/error.c"
 "$build_dir/core_bench" check
 
+# The JNI lifecycle tests use the JDK headers only, no JVM or Android runtime.
+jdk=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
+run_test session_test "${core_headers[@]}" -I. -Itests/host_include \
+    -I"$jdk/include" -I"$jdk/include/linux" -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/session_test.c "$dislocker/src/dislocker.c" -pthread
+
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread
 
