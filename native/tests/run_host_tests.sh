@@ -56,6 +56,8 @@ run_test session_test "${core_headers[@]}" -I. -Itests/host_include \
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread
 
+run_test io_direct_test "${core_headers[@]}" tests/io_direct_test.c "$dislocker/src/io.c" -pthread
+
 run_test io_fd_test "${core_headers[@]}" -DIO_RESPONSE_TIMEOUT_MS=1000 \
     tests/io_fd_test.c "$dislocker/src/io.c" -pthread
 

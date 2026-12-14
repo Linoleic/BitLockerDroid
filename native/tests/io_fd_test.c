@@ -97,16 +97,21 @@ static void *fake_worker(void *opaque)
 
 	uint8_t req[13] = {0};
 	if (args->mode == WORK_SUCCESS) {
+		uint64_t address;
 		uint32_t length = 0;
 		int32_t status = TEST_DATA_LEN;
 		uint8_t payload[TEST_DATA_LEN];
 		memset(payload, 0x5a, sizeof(payload));
 		if (expect_cmd(args->fd, CMD_READ, req, 12) != 0) goto fail;
+		memcpy(&address, req + 1, sizeof(address));
+		if (address != 512) goto fail;
 		memcpy(&length, req + 9, sizeof(length));
 		if (length != TEST_DATA_LEN || write_exact(args->fd, &status, sizeof(status)) ||
 			write_exact(args->fd, payload, sizeof(payload))) goto fail;
 
 		if (expect_cmd(args->fd, CMD_WRITE, req, 12) != 0) goto fail;
+		memcpy(&address, req + 1, sizeof(address));
+		if (address != 4608) goto fail;
 		memcpy(&length, req + 9, sizeof(length));
 		if (length != TEST_DATA_LEN) goto fail;
 		uint8_t written[TEST_DATA_LEN];
@@ -181,7 +186,7 @@ static int start_context(dis_ctx_t *ctx, int *peer_fd, enum worker_mode mode,
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
 	memset(ctx, 0, sizeof(*ctx));
 	ctx->fd = -1;
-	ctx->offset = 0;
+	ctx->offset = 512;
 	snprintf(ctx->device_path, sizeof(ctx->device_path), "fd:%d", sv[0]);
 	args->fd = sv[1];
 	args->mode = mode;
