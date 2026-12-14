@@ -91,7 +91,7 @@ BitLockerDocumentsProvider  LanWebServer / WebDAV    bitlocker_fuse_daemon (Root
    - **消除进程派生开销**：块设备仅在会话建立时打开一次，后续扇区读写通过二进制协议（魔数 `0x4249544C`）在标准输入/输出匿名管道上传输，避免 `su -c dd` 每次请求产生约 30~50 ms 的 `fork`/`exec` 开销。
    - **管道扩容与向量化写入**：初始化时通过 `fcntl(fd, F_SETPIPE_SZ, ...)` 将内核管道缓冲区阶梯式扩容至最高 **4 MB**，并使用 `writev` 合并响应头与数据载荷，减少系统调用次数。
    - **内核块队列参数调优**：守护进程打开块设备后，自动向 `/sys/dev/block/<maj>:<min>/queue/` 写入调优参数（`read_ahead_kb = 2048`、`max_sectors_kb = 1024`、`nr_requests = 256`），提升顺序预读与请求合并效率。
-3. **Tier 3 — 单次命令回退 (`su -c dd`)**：当常驻守护进程不可用时，回退至单次 `dd` 命令调用。
+3. **Tier 3 — 单次命令回退 (`su -c dd`)**：仅在找不到可信的守护进程文件时回退。握手期间管道中断，在任何块操作前重试一次。握手未成功则中止打开卷，已建立的会话不会重放写入。
 
 ### 2.2 免 Root 模式：用户态 USB BOT 状态机与 SAF 双缓冲队列
 

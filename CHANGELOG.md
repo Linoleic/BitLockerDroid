@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复 Root 守护进程握手失败后仍打开卷，导致关闭时无法同步的问题。
 - 修复 FAT32 空文件写入后，清除缓存可能导致原文档 ID 无法读取的问题。
 - 修复删除 exFAT 文件后，旧文档 ID 仍能读取已删除文件或相邻文件的问题。
 - 防止旧卷句柄在内存地址复用后误操作新打开的卷。
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Prevent Root volumes from opening without a working sync channel after a failed daemon handshake.
 - Keep FAT32 documents readable by their original ID after the first write and cache refresh.
 - Prevent a deleted exFAT file’s document ID from reading stale data or an adjacent file.
 - Prevent stale handles from accessing a newly opened volume after memory reuse.

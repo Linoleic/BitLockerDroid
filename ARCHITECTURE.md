@@ -91,7 +91,7 @@ Implemented in `native/dislocker/src/io.c` and `native/daemon/io_daemon.c`, Root
    - **Zero Per-Sector Process Spawning**: The block device is opened once per session. Subsequent sector reads and writes are serviced over anonymous stdin/stdout pipes using a binary protocol (magic `0x4249544C`), eliminating the ~30–50 ms `fork`/`exec` overhead of invoking `su -c dd` per operation.
    - **Pipe Buffer Expansion & Vectorized Writes**: On initialization, `fcntl(fd, F_SETPIPE_SZ, ...)` expands the kernel pipe capacity up to **4 MB**, and `writev` coalesces response headers with payload data to minimize syscall overhead.
    - **Kernel Block Queue Tuning**: When opening a block device, the daemon tunes `/sys/dev/block/<maj>:<min>/queue/` parameters (`read_ahead_kb = 2048`, `max_sectors_kb = 1024`, `nr_requests = 256`) to improve sequential readahead and request merging.
-3. **Tier 3 — Single-Invocation Fallback (`su -c dd`)**: Retained only as a last-resort fallback if the persistent daemon cannot be initialized.
+3. **Tier 3 — Single-Invocation Fallback (`su -c dd`)**: Used only when the trusted helper binary is unavailable. If its startup pipe closes during the handshake, initialization retries once before any block operation. A failed handshake aborts the open. Established sessions never replay writes.
 
 ### 2.2 Non-Root Mode: Userspace USB BOT State Machine & SAF Double-Buffering
 

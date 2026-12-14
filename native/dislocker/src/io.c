@@ -314,6 +314,8 @@ static int set_nonblocking(int fd)
 	return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
 }
 
+static int start_root_daemon(dis_ctx_t *ctx, const char *cmd);
+
 int dis_io_init(dis_ctx_t *ctx)
 {
 	if (!ctx) return -1;
@@ -393,6 +395,18 @@ int dis_io_init(dis_ctx_t *ctx)
 		return -1;
 	}
 
+	/* Only a broken startup pipe is retryable. No block command has been
+	 * sent yet. Never reconnect an established session or replay writes. */
+	int rc = start_root_daemon(ctx, cmd);
+	if (rc == -EPIPE) {
+		usleep(100000);
+		rc = start_root_daemon(ctx, cmd);
+	}
+	return rc;
+}
+
+static int start_root_daemon(dis_ctx_t *ctx, const char *cmd)
+{
 	int p_to_child[2];
 	int p_from_child[2];
 	if (pipe(p_to_child) != 0) {
@@ -487,10 +501,13 @@ int dis_io_init(dis_ctx_t *ctx)
 	close(p_to_child[1]);
 	close(p_from_child[0]);
 	kill(pid, SIGKILL);
-	waitpid(pid, NULL, 0);
+	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
 
-	// Not fatal: will fall back to single su -c dd if needed
-	return 0;
+	/* A failed handshake cannot silently become a dd session: it has no
+	 * persistent handle for CMD_SYNC when the user closes the volume. */
+	dis_set_error("Root I/O handshake failed for %s (result=%d, reply=%d)",
+		ctx->device_path, r, (int)magic);
+	return (r == 0 || r == -EIO) ? -EPIPE : -1;
 }
 
 void dis_io_destroy(dis_ctx_t *ctx)
