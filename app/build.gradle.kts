@@ -29,6 +29,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf(
+                    "-DBLD_FVE_SHADOW=" + if (providers.gradleProperty("bldFveShadow").orNull == "true") "ON" else "OFF",
                     "-DANDROID_STL=none",
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"

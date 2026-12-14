@@ -39,6 +39,13 @@ add_library(dislocker_core STATIC
 target_include_directories(dislocker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dislocker_core PUBLIC bld_crypto PRIVATE bld_block_device)
 
+option(BLD_FVE_SHADOW "Compare Rust metadata results with C" OFF)
+if(BLD_FVE_SHADOW)
+    add_subdirectory(../rust fve_shadow)
+    target_compile_definitions(dislocker_core PRIVATE BLD_FVE_SHADOW)
+    target_link_libraries(dislocker_core PRIVATE bld_fve_shadow)
+endif()
+
 # Mounts borrow the core volume. No filesystem symbols are needed by the core.
 add_library(bld_filesystem STATIC
     src/fs_session.c
