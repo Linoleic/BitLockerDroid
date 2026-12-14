@@ -75,6 +75,36 @@ python native/tests/run_core_bench.py --metadata docs/validation/core-v140/metad
 
 相同场景的两次三批中位数相对首次偏差最大为 5.30%。Rust 对照时应保持同一组输入、返回码与副本选择，统一计时边界，再比较各场景的耗时。
 
+#### C 与 Rust 对照（2026-12-14）
+
+Rust 需要安装 `aarch64-linux-android` 标准库目标。以下命令在同一台设备上交替运行两份 ARM64 程序，第一份必须为 C，第二份必须为 Rust。构建只涉及独立测试程序。
+
+```bash
+rustup target add aarch64-linux-android
+python native/tests/build_core_bench.py --metadata --parser c docs/validation/fve/c
+python native/tests/build_core_bench.py --metadata --parser rust docs/validation/fve/rust
+python native/tests/run_core_bench.py --metadata docs/validation/fve/c --compare-rust docs/validation/fve/rust --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/fve
+```
+
+小米平板 6S Pro（SM8550，Android 16），CPU 7，NDK 26.3.11579264，rustc 1.98.1，均为 O3。解析器取自 `33bab2f`。两版共用 C 计时循环和合成输入，Rust 经测试专用 C ABI 入口调用。每对交替先后，第二、五对反转场景顺序。沿用上方预热、轮次和每轮次数。下表为六批平均耗时的中位数（微秒/次），变化按 Rust / C − 1 计算。每批前后 Android 热状态均为 0。
+
+| 记录 | 首份有效副本 | C | Rust | 耗时变化 |
+| --- | --- | ---: | ---: | ---: |
+| 4 KiB | 1 | 10.682 | 9.084 | −14.96% |
+| 4 KiB | 2 | 19.783 | 18.112 | −8.45% |
+| 4 KiB | 3 | 28.952 | 27.342 | −5.56% |
+| 4 KiB | 无 | 27.737 | 27.256 | −1.74% |
+| 16 KiB | 1 | 42.138 | 36.160 | −14.19% |
+| 16 KiB | 2 | 78.701 | 72.625 | −7.72% |
+| 16 KiB | 3 | 115.435 | 109.119 | −5.47% |
+| 16 KiB | 无 | 110.227 | 109.116 | −1.01% |
+
+成功场景的六对结果方向一致。4 KiB 全部 CRC 错误时有一对 Rust 慢 0.64%，不宜据此认定失败路径有稳定优势。
+
+两版检查相同的结果字段，但生命周期不同。C 创建卷上下文、复制记录并在成功后擦除释放，Rust 借用输入并返回字段摘要。独立诊断程序在链接时包裹 `malloc/realloc/free`，逐场景执行一次，正反序复核。C 每尝试一份副本分配一次，增量峰值为一份记录（4 或 16 KiB），首次全失败另有两次分配、返回时多保留 399 字节。Rust 未观察到这些堆分配。此测量不含栈、共享输入和进程常驻内存。
+
+用 NDK `llvm-strip --strip-all` 去除符号后，C、Rust 独立程序分别为 455,504 和 450,816 字节。`llvm-size -A` 显示 `.text` 分别为 4,236 和 1,916 字节。程序内嵌约 440 KB 的合成数据，体积差不能推算 APK 增量。上述时间包含实现及内存管理差异，不能外推到实际解锁、密钥恢复或磁盘吞吐量。
+
 ## 2. 运行存储测试
 
 在「设置 → 高级选项 → ADB 命令访问」中授权目标设备，解锁测试卷。从仓库根目录使用 Python 3 和 ADB，替换下方的卷 ID 和任务 ID。确认 `status` 中的 `benchmark_version` 为 2。一次运行一个任务，完成后导出结果。
