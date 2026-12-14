@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复删除 exFAT 文件后，旧文档 ID 仍能读取已删除文件或相邻文件的问题。
 - 防止旧卷句柄在内存地址复用后误操作新打开的卷。
 - 刷新虚拟挂载时，若旧文件系统卸载失败则停止重新挂载。
 - 跳过签名损坏的 BitLocker 元数据副本，拒绝无效版本和长度异常的数据集。
@@ -22,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Prevent a deleted exFAT file’s document ID from reading stale data or an adjacent file.
 - Prevent stale handles from accessing a newly opened volume after memory reuse.
 - Stop FUSE cache refresh if unmounting the previous filesystem fails.
 - Skip BitLocker metadata copies with invalid signatures and reject invalid versions and inconsistent dataset lengths.

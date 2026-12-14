@@ -183,6 +183,72 @@ class FilesystemReadersPhase2Test {
     }
 
     @Test
+    fun exFatDeletedPositionNeverAliasesThePrecedingEntry() {
+        val boot = ExFatVolume.BootSector(512, 1, 512L, 1024L, 2L)
+        val disk = ByteArray(6 * 512)
+        val root = boot.clusterByte(2).toInt()
+        val bytes = ByteBuffer.wrap(disk).order(ByteOrder.LITTLE_ENDIAN)
+        fun file(start: Int, name: String, cluster: Int) {
+            disk[start] = 0x85.toByte()
+            disk[start + 1] = 2
+            disk[start + 32] = 0xc0.toByte()
+            disk[start + 33] = 2
+            disk[start + 35] = name.length.toByte()
+            bytes.putInt(start + 52, cluster)
+            bytes.putLong(start + 56, if (cluster == 0) 0L else 1L)
+            disk[start + 64] = 0xc1.toByte()
+            name.toByteArray(Charsets.UTF_16LE).copyInto(disk, start + 66)
+        }
+        file(root, "a", 3)
+        file(root + 96, "b", 0)
+        disk[boot.clusterByte(3).toInt()] = 41
+        disk[boot.clusterByte(4).toInt()] = 42
+        val source = ArrayBlockSource(disk)
+        val reader = ExFatReader(source, boot)
+        val oldId = reader.listDirectory(2L).last().ref
+        val out = ByteArray(1)
+
+        // The ID issued before allocation must still refer to B after writing.
+        file(root + 96, "b", 4)
+        reader.invalidateCache()
+        assertEquals("b", reader.readEntry(oldId)?.fileName)
+        assertEquals(1, reader.readFile(oldId, 0, out, 0, 1))
+        assertEquals(42, out[0].toInt())
+
+        // FUSE deletes B while A remains. Check both unmount and reopen.
+        for (offset in 96..160 step 32) {
+            disk[root + offset] = (disk[root + offset].toInt() and 0x7f).toByte()
+        }
+        reader.invalidateCache()
+        for (view in listOf(reader, ExFatReader(source, boot))) {
+            assertEquals(listOf("a"), view.listDirectory(2L).map { it.name })
+            assertNull(view.readEntry(oldId))
+            assertEquals(0, view.readFile(oldId, 0, out, 0, 1))
+            assertEquals(1, view.readFile(3L, 0, out, 0, 1))
+            assertEquals(41, out[0].toInt())
+        }
+    }
+
+    @Test
+    fun fat32DeletedPositionDoesNotAliasItsNeighbor() {
+        val boot = Fat32Volume.BootSector(512, 1, 1, 1, 1, 2L)
+        val disk = ByteArray(5 * 512)
+        val root = boot.clusterByte(2).toInt()
+        "A       BIN".toByteArray().copyInto(disk, root)
+        disk[root + 26] = 3
+        "B       BIN".toByteArray().copyInto(disk, root + 32)
+        val reader = Fat32Reader(ArrayBlockSource(disk), boot)
+        val oldId = reader.listDirectory(2L).last().ref
+        disk[root + 32 + 26] = 4
+        reader.invalidateCache()
+        assertEquals(4L, reader.readEntry(oldId)?.ref)
+        disk[root + 32] = 0xe5.toByte()
+        reader.invalidateCache()
+        assertNull(reader.readEntry(oldId))
+        assertEquals(3L, reader.listDirectory(2L).single().ref)
+    }
+
+    @Test
     fun exFatNoFatChainDirectoryAndCycleStop() {
         val boot = ExFatVolume.BootSector(
             bytesPerSector = 512,

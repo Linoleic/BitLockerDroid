@@ -349,7 +349,6 @@ class ExFatReader(
         } else {
             fullString.trimEnd('\u0000')
         }
-        val posRef = 0x4000000000000000L or ((cluster and 0xFFFFFFL) shl 24) or (pos.toLong() and 0xFFFFFFL)
         val startRef = 0x4000000000000000L or ((cluster and 0xFFFFFFL) shl 24) or (start.toLong() and 0xFFFFFFL)
         val ref = if (firstCluster >= 2) firstCluster else startRef
         val modTime = le16(buf, start + 12)
@@ -366,12 +365,8 @@ class ExFatReader(
         noFatChainMap[ref] = noFatChain
         entryCache[ref] = entry
 
-        // Also map directory-offset pseudo-refs so document IDs issued before cluster allocation
-        // continue to resolve consistently after the file is written to:
-        startClusterMap[posRef] = firstCluster
-        noFatChainMap[posRef] = noFatChain
-        entryCache[posRef] = entry
-
+        // A pre-allocation ID names the primary entry. The cursor after
+        // the set can be the next file's primary entry, never an alias.
         startClusterMap[startRef] = firstCluster
         noFatChainMap[startRef] = noFatChain
         entryCache[startRef] = entry
