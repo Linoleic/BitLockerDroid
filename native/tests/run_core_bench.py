@@ -97,7 +97,11 @@ def main():
     parser.add_argument("--cpu", required=True, type=int, choices=range(64), metavar="N")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--metadata", action="store_true", help="use the metadata benchmark binary")
+    parser.add_argument("--compare-rust", type=Path, metavar="RUST_BINARY",
+                        help="pair the C metadata binary with the Rust implementation")
     args = parser.parse_args()
+    if args.compare_rust and not args.metadata:
+        parser.error("--compare-rust requires --metadata")
     if args.metadata:
         import metadata_bench
     directory = args.output_dir / datetime.now(timezone.utc).strftime("core_%Y%m%d_%H%M%S_%fZ")
@@ -126,17 +130,40 @@ def main():
                 kernel=adb("shell", "uname -r"), runs=[], state="running")
     if args.metadata:
         meta["workload"] = "metadata-v1"
+    binaries = {"c": (args.binary, remote, meta["sha256"])}
+    if args.compare_rust:
+        digest = hashlib.sha256(args.compare_rust.read_bytes()).hexdigest()
+        if digest == meta["sha256"]:
+            parser.error("the comparison binaries must differ")
+        binaries["rust"] = (args.compare_rust, remote + "_rust", digest)
+        meta.update(workload="metadata-paired-v1", rust_sha256=digest)
     def save():
         (directory / "results.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     save()
     try:
-        adb("push", str(args.binary), remote)
-        if adb("shell", "sha256sum", remote).split()[0] != meta["sha256"]:
-            raise ValueError("Binary digest mismatch")
-        adb("shell", "chmod", "700", remote)
+        for path, target, digest in binaries.values():
+            adb("push", str(path), target)
+            if adb("shell", "sha256sum", target).split()[0] != digest:
+                raise ValueError("Binary digest mismatch")
+            adb("shell", "chmod", "700", target)
         allowed = adb("shell", "taskset", mask, "grep Cpus_allowed_list /proc/self/status")
         if allowed.split()[-1] != str(args.cpu):
             raise ValueError(f"Unexpected CPU affinity: {allowed}")
+        if args.compare_rust:
+            for batch, backend, implementation in metadata_bench.schedule():
+                print(f"Pair {batch}: {implementation} {backend}", flush=True)
+                before = snapshot()
+                text = adb("shell", "taskset", mask, binaries[implementation][1], backend)
+                after = snapshot()
+                rows = metadata_bench.summarize(text, backend)
+                (directory / f"{batch}_{implementation}_{backend}.csv").write_bytes((text + "\n").encode())
+                meta["runs"].append(dict(batch=batch, backend=backend, implementation=implementation,
+                                         before=before, after=after, cases=rows))
+                save()
+            (directory / "report.md").write_text(metadata_bench.comparison(meta), encoding="utf-8")
+            meta["state"] = "completed"
+            save()
+            return
         for batch in (1, 2, 3):
             runs = []
             if args.metadata:
@@ -162,7 +189,7 @@ def main():
         meta["state"] = "completed"
         save()
     finally:
-        adb("shell", "rm", "-f", remote)
+        adb("shell", "rm", "-f", *(item[1] for item in binaries.values()))
 
 
 if __name__ == "__main__":

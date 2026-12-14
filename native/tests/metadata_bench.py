@@ -77,3 +77,36 @@ def report(meta):
         lines.append(f"| {case[0]['block_bytes']} | {case[0]['valid_copy'] or 'none'} | "
                      f"{cells} | {median:.3f} | {spread:.1%} |")
     return "\n".join(lines) + "\n"
+
+
+def schedule():
+    """Repeat the three-batch baseline with the opposite implementation first."""
+    for pair in range(1, 7):
+        order = "reverse" if pair in (2, 5) else "forward"
+        for impl in (("c", "rust") if pair % 2 else ("rust", "c")):
+            yield pair, order, impl
+
+
+def comparison(meta):
+    runs = meta["runs"]
+    if [(r["batch"], r["backend"], r["implementation"]) for r in runs] != list(schedule()):
+        raise ValueError("Incomplete or reordered comparison")
+    lines = [
+        "# ARM64 metadata comparison", "",
+        f"{meta['soc']} · Android {meta['android']} · CPU {meta['cpu']}",
+        f"C SHA-256: {meta['sha256']}", f"Rust SHA-256: {meta['rust_sha256']}", "",
+        "Median of six batch means in microseconds per parse. Negative delta favors Rust.",
+        "Range is (max − min) / median. Each pair alternates which binary runs first.", "",
+        "| Bytes | Copy | C | Rust | Rust / C − 1 | C range | Rust range |",
+        "| ---: | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for index, (size, copy) in enumerate((s, c) for s in BLOCKS for c in COPIES):
+        def stats(impl):
+            samples = [run["cases"][index]["mean_us"] for run in runs if run["implementation"] == impl]
+            med = statistics.median(samples)
+            return med, (max(samples) - min(samples)) / med
+        c, cs = stats("c")
+        rust, rs = stats("rust")
+        lines.append(f"| {size} | {copy or 'none'} | {c:.3f} | {rust:.3f} | "
+                     f"{rust/c-1:+.2%} | {cs:.1%} | {rs:.1%} |")
+    return "\n".join(lines) + "\n"
