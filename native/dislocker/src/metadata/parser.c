@@ -4,7 +4,27 @@
 #include "dislocker/crypto.h"
 #include <string.h>
 
-int fve_decode_header(const volume_header_t *vh, uint16_t *sector_size,
+#ifdef BLD_FVE_SHADOW
+#include "fve_abi.h"
+#ifdef BLD_FVE_STRICT
+#include <stdlib.h>
+#include <stdio.h>
+static void compare(const char *stage, int match)
+{
+	if (!match) { fprintf(stderr, "FVE mismatch: %s\n", stage); abort(); }
+}
+#else
+#include <android/log.h>
+static void compare(const char *stage, int match)
+{
+	/* No device paths, identifiers or record contents. C remains authoritative. */
+	__android_log_print(match ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+		"FveShadow", "%s %s", stage, match ? "match" : "mismatch");
+}
+#endif
+#endif
+
+static int decode_header(const volume_header_t *vh, uint16_t *sector_size,
 	uint64_t regions[3], int *needs_vista_block)
 {
 	/* Windows 10 1903+ exFAT may leave the logical sector size unset. */
@@ -31,18 +51,40 @@ int fve_decode_header(const volume_header_t *vh, uint16_t *sector_size,
 	return DIS_RET_SUCCESS;
 }
 
+int fve_decode_header(const volume_header_t *vh, uint16_t *sector_size,
+	uint64_t regions[3], int *needs_vista_block)
+{
+	int rc = decode_header(vh, sector_size, regions, needs_vista_block);
+#ifdef BLD_FVE_SHADOW
+	bld_fve_header_v1 h;
+	int other = bld_fve_decode_v1((const uint8_t *)vh, sizeof(*vh), &h);
+	compare("header", other == rc && (rc != DIS_RET_SUCCESS ||
+		(h.sector_size == *sector_size && h.needs_vista == *needs_vista_block &&
+		 !memcmp(h.regions, regions, *needs_vista_block ? sizeof(uint64_t) : sizeof(h.regions)))));
+#endif
+	return rc;
+}
+
 size_t fve_record_size(const bitlocker_information_t *info)
 {
-	return info->version == V_SEVEN ? (size_t)info->size << 4 : info->size;
+	size_t size = info->version == V_SEVEN ? (size_t)info->size << 4 : info->size;
+#ifdef BLD_FVE_SHADOW
+	compare("size", size == bld_fve_size_v1((const uint8_t *)info, sizeof(*info)));
+#endif
+	return size;
 }
 
 int fve_record_crc_valid(const uint8_t *record, size_t size,
 	const bitlocker_validations_t *validation)
 {
-	return size <= UINT32_MAX && crc32_buf(record, (uint32_t)size) == validation->crc32;
+	int valid = size <= UINT32_MAX && crc32_buf(record, (uint32_t)size) == validation->crc32;
+#ifdef BLD_FVE_SHADOW
+	compare("crc", valid == bld_fve_crc_v1(record, size, validation->crc32));
+#endif
+	return valid;
 }
 
-int fve_validate_record(const bitlocker_information_t *info, size_t size)
+static int validate_record(const bitlocker_information_t *info, size_t size)
 {
 	if (size <= sizeof(*info) || fve_record_size(info) != size ||
 	    memcmp(info->signature, BITLOCKER_SIGNATURE, sizeof(info->signature)))
@@ -71,4 +113,18 @@ int fve_validate_record(const bitlocker_information_t *info, size_t size)
 	default:
 		return DIS_RET_ERROR_CRYPTO_ALGORITHM_UNSUPPORTED;
 	}
+}
+
+int fve_validate_record(const bitlocker_information_t *info, size_t size)
+{
+	int rc = validate_record(info, size);
+#ifdef BLD_FVE_SHADOW
+	bld_fve_record_v1 m;
+	int other = bld_fve_validate_v1((const uint8_t *)info, size, &m);
+	compare("record", other == rc && (rc != DIS_RET_SUCCESS ||
+		(m.volume_size == info->encrypted_volume_size && m.metadata_size == size &&
+		 m.next_counter == info->dataset.next_counter && m.version == info->version &&
+		 m.algorithm == info->dataset.algorithm)));
+#endif
+	return rc;
 }
