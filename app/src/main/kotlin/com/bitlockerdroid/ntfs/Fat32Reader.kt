@@ -389,7 +389,12 @@ class Fat32Reader(
      * directory was never listed in this process), reads the chain until EOF.
      */
     override fun readFile(ref: Long, offset: Long, dst: ByteArray, dstPos: Int, len: Int): Int {
-        if (!isValidCluster(ref) || offset < 0L || len <= 0 || dstPos < 0 || dstPos >= dst.size) return 0
+        if (offset < 0L || len <= 0 || dstPos < 0 || dstPos >= dst.size) return 0
+        // An empty file gets a directory-position ID before its first cluster exists.
+        val firstCluster = if ((ref and 0x4000000000000000L) != 0L) {
+            readEntry(ref)?.ref ?: return 0
+        } else ref
+        if (!isValidCluster(firstCluster)) return 0
         val safeLen = minOf(len, dst.size - dstPos)
         val clusterSize = boot.clusterSize.toInt()
         val cachedSize = entryCache[ref]?.fileSize
@@ -401,9 +406,9 @@ class Fat32Reader(
         ).toInt()
 
         var filePos = 0L
-        var cluster = ref
+        var cluster = firstCluster
         var written = 0
-        var tortoise = ref
+        var tortoise = firstCluster
         var power = 1L
         var lam = 0L
         var tempBuf: ByteArray? = null

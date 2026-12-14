@@ -240,11 +240,17 @@ class FilesystemReadersPhase2Test {
         val reader = Fat32Reader(ArrayBlockSource(disk), boot)
         val oldId = reader.listDirectory(2L).last().ref
         disk[root + 32 + 26] = 4
+        disk[root + 32 + 28] = 1
+        disk[boot.clusterByte(4).toInt()] = 42
         reader.invalidateCache()
         assertEquals(4L, reader.readEntry(oldId)?.ref)
+        val out = ByteArray(1)
+        assertEquals(1, reader.readFile(oldId, 0, out, 0, 1))
+        assertEquals(42, out[0].toInt())
         disk[root + 32] = 0xe5.toByte()
         reader.invalidateCache()
         assertNull(reader.readEntry(oldId))
+        assertEquals(0, reader.readFile(oldId, 0, out, 0, 1))
         assertEquals(3L, reader.listDirectory(2L).single().ref)
     }
 
