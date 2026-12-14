@@ -22,6 +22,10 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_compile_definitions(bld_crypto PUBLIC HAVE_ARMV8_CE=1)
 endif()
 
+add_library(bld_block_device STATIC src/block_device.c)
+target_include_directories(bld_block_device PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bld_block_device PRIVATE log)
+
 add_library(dislocker_core STATIC
     src/dislocker.c
     src/metadata/metadata.c
@@ -33,7 +37,7 @@ add_library(dislocker_core STATIC
 )
 
 target_include_directories(dislocker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(dislocker_core PUBLIC bld_crypto)
+target_link_libraries(dislocker_core PUBLIC bld_crypto PRIVATE bld_block_device)
 
 # Mounts borrow the core volume. No filesystem symbols are needed by the core.
 add_library(bld_filesystem STATIC

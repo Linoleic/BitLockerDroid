@@ -36,7 +36,6 @@ static void sample(const char *op, int sector, int round, int bytes, int64_t ns)
 static void run_region(int xts, int sector, int check_only, const uint8_t expected[32])
 {
     dis_ctx_t ctx = {0};
-    ctx.fd = -1;
     ctx.volume_size = OFFSET + SIZE;
     ctx.sector_size = sector;
     ctx.algorithm = xts ? AES_XTS_128 : AES_128_NO_DIFFUSER;

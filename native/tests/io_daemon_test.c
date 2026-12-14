@@ -19,7 +19,7 @@ static int fake_exec(const char *path, const char *arg, ...);
 #define lstat fake_stat
 #define access(path, mode) 0
 #define execl fake_exec
-#include "../dislocker/src/io.c"
+#include "../dislocker/src/block_device.c"
 #undef execl
 #undef access
 #undef lstat
@@ -59,26 +59,24 @@ static void check(enum scenario mode)
 {
 	memset(counts, 0, sizeof(*counts));
 	scenario = mode;
-	dis_ctx_t ctx = {0};
-	strcpy(ctx.device_path, "/dev/null/not-a-device");
-	int rc = dis_io_init(&ctx);
+	dis_device_t *device = dis_device_open("/dev/null/not-a-device");
 	if (mode == EARLY_EXIT) {
-		assert(rc == 0 && ctx.io_pid > 0 && counts->starts == 2);
-		assert(dis_blk_sync(&ctx) == 0 && counts->syncs == 1);
+		assert(device && device->io_pid > 0 && counts->starts == 2);
+		assert(dis_device_sync(device) == 0 && counts->syncs == 1);
 	} else if (mode == ALWAYS_EXIT || mode == INVALID_REPLY) {
-		assert(rc < 0 && ctx.io_pid < 0 && ctx.io_in_fd < 0 && ctx.io_out_fd < 0);
+		assert(!device);
 		assert(counts->starts == (mode == INVALID_REPLY ? 1 : 2));
 	} else {
-		assert(rc == 0 && ctx.io_pid > 0);
+		assert(device && device->io_pid > 0);
 		uint8_t data[512] = {0};
 		if (mode == EXIT_ON_WRITE)
-			assert(dis_blk_write_raw(&ctx, data, 0, sizeof(data)) < 0);
-		assert(dis_blk_sync(&ctx) < 0 && io_is_poisoned(&ctx));
-		assert(dis_blk_write_raw(&ctx, data, 0, sizeof(data)) < 0);
+			assert(dis_device_write(device, data, 0, sizeof(data)) < 0);
+		assert(dis_device_sync(device) < 0 && io_is_poisoned(device));
+		assert(dis_device_write(device, data, 0, sizeof(data)) < 0);
 		assert(counts->starts == 1 && counts->writes == (mode == EXIT_ON_WRITE));
 		assert(counts->syncs == (mode == EXIT_ON_SYNC));
 	}
-	dis_io_destroy(&ctx);
+	dis_device_close(device);
 	assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
 }
 

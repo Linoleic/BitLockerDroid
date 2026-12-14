@@ -1,10 +1,10 @@
 /*
- * Socketpair regression harness for io.c's framed fd: transport.
+ * Socketpair regression harness for block_device.c's framed fd: transport.
  * Build with NDK aarch64-linux-android33-clang from the repository root:
  *   -std=c11 -Wall -Wextra -I native/dislocker/include
  *   -I native/third_party/mbedtls/include native/tests/io_fd_test.c
- *   native/dislocker/src/io.c -pthread -llog -o io-fd-test
- * For a short deadline regression run, compile both sources with:
+ *   native/dislocker/src/io.c native/dislocker/src/block_device.c -pthread -llog -o io-fd-test
+ * For a short deadline regression run, compile all sources with:
  *   -DIO_RESPONSE_TIMEOUT_MS=1000
  * The binary is intended to run on an Android/Linux host; it uses no block
  * devices and transfers only synthetic bytes.
@@ -38,7 +38,7 @@
 enum worker_mode { WORK_SUCCESS, WORK_NEGATIVE, WORK_TRUNCATED, WORK_LATE_PARTIAL, WORK_WRITE_LATE_ACK, WORK_WRITE_DELAYED_SUCCESS };
 
 typedef struct {
-	int fd;
+	int fd, owned_fd;
 	enum worker_mode mode;
 	int failed;
 } worker_args_t;
@@ -185,9 +185,9 @@ static int start_context(dis_ctx_t *ctx, int *peer_fd, enum worker_mode mode,
 	int sv[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
 	memset(ctx, 0, sizeof(*ctx));
-	ctx->fd = -1;
 	ctx->offset = 512;
 	snprintf(ctx->device_path, sizeof(ctx->device_path), "fd:%d", sv[0]);
+	args->owned_fd = sv[0];
 	args->fd = sv[1];
 	args->mode = mode;
 	args->failed = 0;
@@ -232,14 +232,14 @@ static int check_failure(enum worker_mode mode)
 	pthread_t thread;
 	worker_args_t args;
 	if (start_context(&ctx, &peer, mode, &thread, &args) != 0) return -1;
-	int owned_fd = ctx.io_in_fd;
+	int owned_fd = args.owned_fd;
 	uint8_t data[TEST_DATA_LEN];
 	memset(data, 0xcc, sizeof(data));
 	if (dis_blk_read(&ctx, data, 0, sizeof(data)) >= 0) return -1;
 	if (dis_blk_read(&ctx, data, 0, sizeof(data)) >= 0) return -1; /* poisoned: no reuse */
 	if (dis_blk_write_raw(&ctx, data, 4096, sizeof(data)) >= 0 ||
 		dis_blk_sync(&ctx) >= 0 || dis_blk_get_size(&ctx) != 0) return -1;
-	if (!__atomic_load_n(&ctx.io_poisoned, __ATOMIC_ACQUIRE) || ctx.io_in_fd != -1 || ctx.io_out_fd != -1) return -1;
+	if (fcntl(args.owned_fd, F_GETFD) != -1 || errno != EBADF) return -1;
 
 	/* Poisoning already closed the owned endpoint. Reuse its fd number and
 	 * ensure destroy does not close the unrelated descriptor. */
@@ -270,10 +270,10 @@ static int check_write_ack(enum worker_mode mode)
 		(end.tv_nsec - start.tv_nsec) / 1000000;
 	if (mode == WORK_WRITE_DELAYED_SUCCESS) {
 		if (result != TEST_DATA_LEN || elapsed_ms < IO_RESPONSE_TIMEOUT_MS / 2 ||
-			__atomic_load_n(&ctx.io_poisoned, __ATOMIC_ACQUIRE)) return -1;
+			fcntl(args.owned_fd, F_GETFD) < 0) return -1;
 	} else {
 		if (result >= 0 || elapsed_ms < IO_RESPONSE_TIMEOUT_MS - 50 || elapsed_ms > IO_RESPONSE_TIMEOUT_MS + 1000 ||
-			!__atomic_load_n(&ctx.io_poisoned, __ATOMIC_ACQUIRE) || ctx.io_in_fd != -1 || ctx.io_out_fd != -1) return -1;
+			fcntl(args.owned_fd, F_GETFD) != -1 || errno != EBADF) return -1;
 		if (dis_blk_read(&ctx, data, 0, sizeof(data)) >= 0 || dis_blk_sync(&ctx) >= 0) return -1;
 	}
 	dis_io_destroy(&ctx);

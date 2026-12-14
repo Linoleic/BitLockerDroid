@@ -56,12 +56,12 @@ run_test session_test "${core_headers[@]}" -I. -Itests/host_include \
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread
 
-run_test io_direct_test "${core_headers[@]}" tests/io_direct_test.c "$dislocker/src/io.c" -pthread
+run_test io_direct_test "${core_headers[@]}" tests/io_direct_test.c "$dislocker/src/io.c" "$dislocker/src/block_device.c" -pthread
 
 run_test io_fd_test "${core_headers[@]}" -DIO_RESPONSE_TIMEOUT_MS=1000 \
-    tests/io_fd_test.c "$dislocker/src/io.c" -pthread
+    tests/io_fd_test.c "$dislocker/src/io.c" "$dislocker/src/block_device.c" -pthread
 
-run_test io_daemon_test "${core_headers[@]}" -D_FILE_OFFSET_BITS=64 tests/io_daemon_test.c -pthread
+run_test io_daemon_test -I"$dislocker/include" -D_FILE_OFFSET_BITS=64 tests/io_daemon_test.c -pthread
 
 run_test spindown_test tests/spindown_test.c
 

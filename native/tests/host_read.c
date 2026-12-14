@@ -2,6 +2,7 @@
 #define _GNU_SOURCE 1
 #include "dislocker/dislocker_priv.h"
 #include <errno.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include <sys/ioctl.h>
 #endif
 
+struct dis_device { int fd; };
 static const char *image_path;
 
 void host_set_image(const char *path)
@@ -21,7 +23,6 @@ void host_set_image(const char *path)
 
 int dis_io_init(dis_ctx_t *ctx)
 {
-    ctx->fd = -1;
     if (!image_path) {
         dis_set_error("No image selected");
         return -EINVAL;
@@ -46,27 +47,33 @@ int dis_io_init(dis_ctx_t *ctx)
         dis_set_error("Expected an image file or block device");
         return -EINVAL;
     }
-    ctx->fd = fd;
+    ctx->device = malloc(sizeof(*ctx->device));
+    if (!ctx->device) {
+        close(fd);
+        return -ENOMEM;
+    }
+    ctx->device->fd = fd;
     return 0;
 }
 
 void dis_io_destroy(dis_ctx_t *ctx)
 {
-    if (ctx->fd >= 0) {
-        close(ctx->fd);
-        ctx->fd = -1;
+    if (ctx->device) {
+        close(ctx->device->fd);
+        free(ctx->device);
+        ctx->device = NULL;
     }
 }
 
 int dis_blk_read(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len)
 {
-    if (!ctx || ctx->fd < 0 || !buf || offset < 0 || len == 0 || len > INT_MAX) {
+    if (!ctx || !ctx->device || !buf || offset < 0 || len == 0 || len > INT_MAX) {
         dis_set_error("Invalid image read arguments");
         return -EINVAL;
     }
     ssize_t count;
     do {
-        count = pread(ctx->fd, buf, len, offset);
+        count = pread(ctx->device->fd, buf, len, offset);
     } while (count < 0 && errno == EINTR);
     if (count < 0) {
         int error = errno;
@@ -84,14 +91,14 @@ int dis_blk_read(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len)
 uint64_t dis_blk_get_size(dis_ctx_t *ctx)
 {
     struct stat st;
-    if (!ctx || ctx->fd < 0 || fstat(ctx->fd, &st) != 0)
+    if (!ctx || !ctx->device || fstat(ctx->device->fd, &st) != 0)
         return 0;
     if (S_ISREG(st.st_mode))
         return st.st_size >= 0 ? (uint64_t)st.st_size : 0;
 
 #ifdef BLKGETSIZE64
     uint64_t size = 0;
-    if (ioctl(ctx->fd, BLKGETSIZE64, &size) == 0)
+    if (ioctl(ctx->device->fd, BLKGETSIZE64, &size) == 0)
         return size;
 #endif
     return 0;
@@ -114,5 +121,5 @@ int dis_blk_write_raw(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t l
 
 int dis_blk_sync(dis_ctx_t *ctx)
 {
-    return ctx && ctx->fd >= 0 ? 0 : -EBADF;
+    return ctx && ctx->device ? 0 : -EBADF;
 }

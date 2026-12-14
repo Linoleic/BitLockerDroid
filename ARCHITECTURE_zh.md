@@ -82,9 +82,11 @@ BitLockerDocumentsProvider  LanWebServer / WebDAV    bitlocker_fuse_daemon (Root
 
 ## 2. 双模式底层 I/O 传输链路
 
+卷适配层 `io.c` 负责分区偏移、写保护和坏扇区恢复。独立的 `bld_block_device` 模块通过不透明句柄 `dis_device_t` 管理描述符、守护进程和通信锁。`block_device.h` 接口使用绝对字节偏移，只有完整传输才算成功。Root 管道和 USB Host 套接字共用分帧协议，协议失步后停用通道，不补零、不重放写入。调用方必须在关闭前显式同步，旧版 `dd` 回退路径无法确认同步成功。
+
 ### 2.1 Root 模式：三级块设备访问架构
 
-在 `native/dislocker/src/io.c` 与 `native/daemon/io_daemon.c` 中，Root 模式采用三级渐进式块设备访问机制：
+在 `native/dislocker/src/block_device.c` 与 `native/daemon/io_daemon.c` 中，Root 模式采用三级渐进式块设备访问机制：
 
 1. **Tier 1 — 直接文件描述符访问 (`pread` / `pwrite`)**：若当前进程上下文受 SELinux 策略允许直接打开块设备，则直接通过系统调用读写。
 2. **Tier 2 — 常驻特权 I/O 守护进程 (`bitlocker_io`)**：针对 Android 应用沙箱无法直接打开 `/dev/block/*` 的常规情况，通过 `su` 启动单一常驻守护进程 `libbitlocker_io.so`。

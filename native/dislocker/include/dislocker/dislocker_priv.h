@@ -3,6 +3,8 @@
 
 #include "dislocker/dislocker.h"
 #include "dislocker/crypto.h"
+#include "dislocker/block_device.h"
+#include "dislocker/error.h"
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -17,8 +19,7 @@
 
 /* Full definition of the opaque context (dislocker.h forward-declares it) */
 struct _dis_ctx {
-	/* block device fd (may be -1 if unreadable; reads go via su dd) */
-	int fd;
+	dis_device_t *device;
 	/* partition offset on the device */
 	off_t offset;
 	/* block device path (used by the su-based reader) */
@@ -54,13 +55,6 @@ struct _dis_ctx {
 	dis_metadata_state_t volume_state;
 
 	uint64_t volume_size;
-
-	/* Persistent I/O daemon (root helper over pipes) */
-	int io_in_fd;
-	int io_out_fd;
-	int io_poisoned;
-	pid_t io_pid;
-	pthread_mutex_t io_lock;
 };
 
 /* Dead-store elimination-proof memory wipe for sensitive key material */
@@ -89,7 +83,7 @@ int  dis_decrypt_sector(dis_ctx_t *ctx, uint8_t *sector, off_t sector_address);
 int  dis_encrypt_sector(dis_ctx_t *ctx, uint8_t *sector, off_t sector_address);
 int  dis_sector_write(dis_ctx_t *ctx, const uint8_t *sector, off_t sector_address);
 
-/* io.c -- root-based block device I/O via persistent daemon or direct fd */
+/* io.c -- volume-relative I/O and write protection */
 int      dis_io_init(dis_ctx_t *ctx);
 void     dis_io_destroy(dis_ctx_t *ctx);
 int      dis_blk_read(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len);
@@ -97,9 +91,6 @@ int      dis_blk_write(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t 
 int      dis_blk_write_raw(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t len);
 int      dis_blk_sync(dis_ctx_t *ctx);
 uint64_t dis_blk_get_size(dis_ctx_t *ctx);
-
-/* error.c */
-void dis_set_error(const char *fmt, ...);
 
 /* utf16 + password helpers */
 int  dis_ascii_to_utf16(const uint8_t *ascii, size_t ascii_len,

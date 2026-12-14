@@ -82,9 +82,11 @@ BitLockerDocumentsProvider      LanWebServer / WebDAV     bitlocker_fuse_daemon 
 
 ## 2. Dual-Mode Underlying I/O Transport
 
+The volume adapter in `io.c` applies the partition offset, checks protected writes and handles sector recovery. The `bld_block_device` target owns the descriptors, helper process and transport lock behind the opaque `dis_device_t` handle. Its `block_device.h` interface uses absolute byte offsets and exact transfers. Root pipes and USB Host sockets share a framed protocol. A broken frame ends the channel without sector recovery or write replay. Callers must explicitly sync before closing. The legacy `dd` fallback cannot acknowledge a sync.
+
 ### 2.1 Root Mode: 3-Tier Block Device Access
 
-Implemented in `native/dislocker/src/io.c` and `native/daemon/io_daemon.c`, Root mode accesses kernel block devices through a 3-tier hierarchy:
+Implemented in `native/dislocker/src/block_device.c` and `native/daemon/io_daemon.c`, Root mode accesses kernel block devices through a 3-tier hierarchy:
 
 1. **Tier 1 — Direct File Descriptor I/O (`pread` / `pwrite`)**: Used directly if the current process context is permitted by SELinux to open the block node.
 2. **Tier 2 — Persistent Privileged I/O Daemon (`bitlocker_io`)**: Because standard Android app sandboxes cannot open `/dev/block/*` directly, the engine spawns a persistent root helper (`libbitlocker_io.so`) via `su`.
