@@ -1,4 +1,4 @@
-//! Read-only synthetic image parser matching the C metadata probe.
+//! Read-only FVE decoding for borrowed buffers and synthetic images.
 //! Based on dislocker's metadata format and the project's C parser (GPL-2.0).
 #![no_std]
 
@@ -42,7 +42,8 @@ fn at(image: &[u8], offset: u64) -> Option<&[u8]> {
     image.get(usize::try_from(offset).ok()?..)
 }
 
-pub fn header(image: &[u8]) -> Result<Header, Error> {
+/// Vista needs a second read at regions[0] before the last two offsets are known.
+pub fn decode_header(image: &[u8]) -> Result<(Header, bool), Error> {
     let h = image.get(..512).ok_or(Error::HeaderRead)?;
     let sector_size = match u16::from_le_bytes([h[11], h[12]]) {
         0 => 512,
@@ -65,20 +66,40 @@ pub fn header(image: &[u8]) -> Result<Header, Error> {
                     .checked_mul(cluster)
                     .filter(|&pos| pos != 0 && pos <= i64::MAX as u64)
                     .ok_or(Error::MetadataOffset)?;
-                let info = at(image, first)
-                    .and_then(|s| s.get(..INFO_SIZE))
-                    .ok_or(Error::MetadataOffset)?;
-                [first, field(info, 0x28)?, field(info, 0x30)?]
+                return Ok((
+                    Header {
+                        sector_size,
+                        regions: [first, 0, 0],
+                    },
+                    true,
+                ));
             } else {
                 offsets
             }
         }
         _ => return Err(Error::HeaderCheck),
     };
-    Ok(Header {
-        sector_size,
-        regions,
-    })
+    Ok((
+        Header {
+            sector_size,
+            regions,
+        },
+        false,
+    ))
+}
+
+pub fn header(image: &[u8]) -> Result<Header, Error> {
+    let (mut result, vista) = decode_header(image)?;
+    if vista {
+        let info = at(image, result.regions[0])
+            .and_then(|s| s.get(..INFO_SIZE))
+            .ok_or(Error::MetadataOffset)?;
+        for i in 1..3 {
+            result.regions[i] =
+                u64::from_le_bytes(bytes(info, 0x20 + i * 8).ok_or(Error::MetadataOffset)?);
+        }
+    }
+    Ok(result)
 }
 
 const CRC_TABLE: [u32; 256] = {
@@ -97,9 +118,19 @@ const CRC_TABLE: [u32; 256] = {
     t
 };
 
-fn crc32(data: &[u8]) -> u32 {
+pub fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(u32::MAX, |crc, &b| {
         (crc >> 8) ^ CRC_TABLE[usize::from(crc as u8 ^ b)]
+    })
+}
+
+pub fn record_size(data: &[u8]) -> Option<usize> {
+    let declared = usize::from(u16::from_le_bytes(bytes(data, 8)?));
+    let version = u16::from_le_bytes(bytes(data, 10)?);
+    Some(if version == 2 {
+        declared * 16
+    } else {
+        declared
     })
 }
 
@@ -107,13 +138,7 @@ fn record(data: &[u8]) -> Option<&[u8]> {
     if !data.starts_with(SIGNATURE) {
         return None;
     }
-    let declared = usize::from(u16::from_le_bytes(bytes(data, 8)?));
-    let version = u16::from_le_bytes(bytes(data, 10)?);
-    let size = if version == 2 {
-        declared * 16
-    } else {
-        declared
-    };
+    let size = record_size(data)?;
     if size <= INFO_SIZE {
         return None;
     }
@@ -130,6 +155,16 @@ pub fn parse(image: &[u8]) -> Result<Metadata, Error> {
         .into_iter()
         .find_map(|pos| record(at(image, pos)?))
         .ok_or(Error::MetadataCheck)?;
+    validate_record(body, h.sector_size)
+}
+
+pub fn validate_record(body: &[u8], sector_size: u16) -> Result<Metadata, Error> {
+    if body.len() <= INFO_SIZE
+        || record_size(body) != Some(body.len())
+        || !body.starts_with(SIGNATURE)
+    {
+        return Err(Error::MetadataCheck);
+    }
     let word = |pos| {
         bytes(body, pos)
             .map(u16::from_le_bytes)
@@ -161,7 +196,7 @@ pub fn parse(image: &[u8]) -> Result<Metadata, Error> {
         return Err(Error::Algorithm);
     }
     Ok(Metadata {
-        sector_size: h.sector_size,
+        sector_size,
         algorithm,
         volume_size: u64::from_le_bytes(bytes(body, 16).ok_or(Error::MetadataCheck)?),
         metadata_size: body.len(),
