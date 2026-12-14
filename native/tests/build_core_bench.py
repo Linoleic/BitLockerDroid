@@ -92,7 +92,10 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="destination path for the Android arm64 executable")
     parser.add_argument("--ndk", help="NDK root (defaults to ANDROID_NDK_HOME/SDK discovery)")
     parser.add_argument("--metadata", action="store_true", help="build the metadata parser workload")
+    parser.add_argument("--parser", choices=("c", "rust"), help="metadata implementation (default c)")
     args = parser.parse_args()
+    if args.parser and not args.metadata:
+        parser.error("--parser requires --metadata")
 
     tests_dir = Path(__file__).resolve().parent
     native_dir = tests_dir.parent
@@ -154,6 +157,9 @@ def main() -> int:
                    (dislocker / "src/metadata/parser.c", False),
                    (dislocker / "src/crypto/crypto_mbedtls.c", False)]
         base_flags.remove("-DHAVE_ARMV8_CE=1")
+        if args.parser == "rust":
+            sources = [(source, False)]
+            base_flags.append("-DRUST_METADATA")
     missing = [str(path) for path, _ in sources if not path.is_file()]
     if missing:
         raise FileNotFoundError("required project source file(s) missing: " + ", ".join(missing))
@@ -175,6 +181,18 @@ def main() -> int:
             command += ["-c", str(src), "-o", str(obj)]
             run(command)
             objects.append(obj)
+
+        if args.parser == "rust":
+            # Keep the benchmark ABI shim outside the safe parser crate.
+            flags = ["rustc", "--edition=2021", "--target=aarch64-linux-android",
+                     "-Copt-level=3", "-Cpanic=abort", "-Ccodegen-units=1"]
+            library = temp / "libfve_probe.rlib"
+            adapter = temp / "libfve_bench.a"
+            run([*flags, "--crate-type=rlib", "--crate-name=fve_probe", "-Funsafe-code",
+                 str(native_dir / "rust/fve-probe/src/lib.rs"), "-o", str(library)])
+            run([*flags, "--crate-type=staticlib", "--extern", f"fve_probe={library}",
+                 str(tests_dir / "metadata_adapter.rs"), "-o", str(adapter)])
+            objects.append(adapter)
 
         run(
             [

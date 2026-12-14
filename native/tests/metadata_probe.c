@@ -11,6 +11,9 @@
 static const uint8_t *image;
 static size_t image_size;
 
+#ifdef RUST_METADATA
+extern int rust_check_metadata(const uint8_t *, size_t, size_t, unsigned);
+#else
 int dis_blk_read(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len)
 {
     (void)ctx;
@@ -21,6 +24,8 @@ int dis_blk_read(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len)
     memcpy(buf, image + offset, len);
     return (int)len;
 }
+
+#endif
 
 #ifndef METADATA_BENCH
 static const char *result_name(int result)
@@ -82,6 +87,9 @@ static int measure(size_t block, unsigned copy)
     for (int round = 0; round < 13; ++round) {
         int64_t start = now_ns();
         for (int i = 0; i < 1024; ++i) {
+#ifdef RUST_METADATA
+            int ok = rust_check_metadata(image, image_size, block, copy);
+#else
             dis_ctx_t ctx = {0};
             int rc = dis_metadata_parse(&ctx);
             int ok = copy == 0 ? rc == DIS_RET_ERROR_METADATA_CHECK :
@@ -90,8 +98,9 @@ static int measure(size_t block, unsigned copy)
                 ctx.algorithm == AES_XTS_128 && ctx.information->version == V_SEVEN &&
                 ctx.dataset->next_counter == copy;
             dis_metadata_free(&ctx);
+#endif
             if (!ok) {
-                fprintf(stderr, "Unexpected metadata result %d for %zu/%u\n", rc, block, copy);
+                fprintf(stderr, "Unexpected metadata result for %zu/%u\n", block, copy);
                 return 1;
             }
         }
