@@ -518,7 +518,7 @@ object VirtualStorageMountManager {
         } finally {
             // Once FUSE stops, SAF must drop data cached before its last writes.
             val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
-            openCores.forEach(DislockerCore::invalidateLocalCacheOnly)
+            openCores.forEach(DislockerCore::invalidateAfterVirtualUnmount)
             notifyStateChanged()
             if (openCores.isNotEmpty()) {
                 BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app)

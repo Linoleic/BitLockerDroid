@@ -205,9 +205,15 @@ class DislockerCore private constructor(
             pathToRecord[it] = effRecord
             return it
         }
-        // Fallback: search directory tree starting from root
-        val found = findPathRecursive(reader.rootRef, "/", effRecord)
-            ?: findPathRecursive(reader.rootRef, "/", record)
+        // A FAT position ID can outlive allocation of its first cluster.
+        // Rebuild its path from the current entry, never a previous cluster.
+        val lookup = if ((reader is ExFatReader || reader is Fat32Reader) &&
+            (effRecord and 0x4000000000000000L) != 0L
+        ) {
+            reader.readEntry(effRecord)?.ref ?: return null
+        } else effRecord
+        val found = findPathRecursive(reader.rootRef, "/", lookup)
+            ?: if (effRecord != record) findPathRecursive(reader.rootRef, "/", record) else null
         if (found != null) {
             pathCache[effRecord] = found
             pathCache[record] = found
@@ -428,6 +434,21 @@ class DislockerCore private constructor(
         reader.invalidateCache()
     }
 
+    /** The FUSE process may have deleted, moved or reallocated entries without
+     * going through our SAF mutation callbacks. Keep local write aliases during
+     * normal SAF flushes, but discard them at the external unmount boundary. */
+    fun invalidateAfterVirtualUnmount() {
+        invalidateLocalCacheOnly()
+        clearDocumentMappings()
+    }
+
+    private fun clearDocumentMappings() {
+        recordAliases.clear()
+        pathCache.clear()
+        pathToRecord.clear()
+        parentCache.clear()
+    }
+
     /** Invalidate all block and filesystem caches after a write/delete/rename operation */
     fun invalidateCache() {
         invalidateLocalCacheOnly()
@@ -542,8 +563,7 @@ class DislockerCore private constructor(
         }
         cachedSource.clear()
         createdEntries.clear()
-        pathCache.clear()
-        parentCache.clear()
+        clearDocumentMappings()
         cleanup {
             timing.stage("final_device_sync") {
                 if (NativeBridge.nativeSync(handle) != 0) throw java.io.IOException("Could not flush drive data during close")

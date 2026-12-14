@@ -215,9 +215,11 @@ class ExFatReader(
             if (isValidCluster(cluster)) {
                 try {
                     listDirectory(cluster)
-                    entryCache[ref]?.let { return it }
                 } catch (_: Exception) {}
             }
+            // This reference names a single directory slot. A tree scan cannot
+            // recover a deleted slot and could match an unrelated entry.
+            return entryCache[ref]
         }
 
         // Search directory tree recursively from root for subfolders
