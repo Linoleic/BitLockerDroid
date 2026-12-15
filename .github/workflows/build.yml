@@ -24,12 +24,9 @@ jobs:
           fetch-depth: 0
 
       - name: Run Python unit tests
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
-
-      - name: Run native host tests
         run: |
-          bash native/tests/run_host_tests.sh
-          bash native/tests/build_host.sh "$RUNNER_TEMP/bitlockerdroid-host-tools"
+          python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+          python3 -B -m unittest discover -s native/tests -p 'test_*.py'
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -38,12 +35,20 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Cache Android NDK
+      - name: Run native host tests
+        run: |
+          cargo test --manifest-path native/rust/fve-probe/Cargo.toml
+          BLD_FVE_SHADOW=1 bash native/tests/run_host_tests.sh
+          bash native/tests/build_host.sh "$RUNNER_TEMP/bitlockerdroid-host-tools"
+
+      - name: Cache Android NDK & CMake
         id: cache-ndk
         uses: actions/cache@v5
         with:
-          path: /usr/local/lib/android/sdk/ndk/26.3.11579264
-          key: ndk-26.3.11579264
+          path: |
+            /usr/local/lib/android/sdk/ndk/26.3.11579264
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: ndk-26.3.11579264-cmake-3.22.1
 
       - name: Install Android NDK & CMake
         if: steps.cache-ndk.outputs.cache-hit != 'true'
@@ -61,7 +66,7 @@ jobs:
       - name: Run unit tests
         run: |
           set -o pipefail
-          ./gradlew --no-daemon testDebugUnitTest --stacktrace 2>&1 | tee build.log || {
+          ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest --stacktrace 2>&1 | tee build.log || {
             echo "::error::Unit tests failed. Printing last 150 lines of log:"
             tail -n 150 build.log
             exit 1
