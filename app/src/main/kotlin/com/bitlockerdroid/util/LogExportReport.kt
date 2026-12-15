@@ -56,7 +56,7 @@ internal class LogExportRedactor {
         text = PRIVATE_TEXT.replace(text) { "${it.groupValues[1]}=${alias("value", it.groupValues[2])}" }
         text = ARG.replace(text) { match ->
             val value = match.groupValues[2]
-            val safeNode = value.matches(Regex("(?:/dev/(?:block|bus/usb)/[\\w/.:_-]+|usb://\\d+(?:/p?\\d+)?)"))
+            val safeNode = value.matches(Regex("(?:/dev/(?:block|bus/usb)/[\\w/.:_-]+|usb://\\d+(?:/l\\d+)?(?:/p?\\d+)?)"))
             "${match.groupValues[1]}=" + if (safeNode) value else alias("value", value)
         }
         text = REFERENCE.replace(text) { "${it.groupValues[1]}=${alias("value", it.groupValues[2])}" }

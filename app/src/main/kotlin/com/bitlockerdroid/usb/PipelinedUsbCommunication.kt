@@ -73,6 +73,17 @@ class PipelinedUsbCommunication(
         Log.i(TAG, "Selected BOT interface ${usbInterface.id} alternate ${usbInterface.alternateSetting}")
     }
 
+    /** Queries BOT GET_MAX_LUN (0xA1 / 0xFE) safely; returns 0 on STALL, timeout, or invalid replies. */
+    @Synchronized
+    internal fun queryMaxLun(timeoutMs: Int = 300): Int {
+        if (isClosed) return 0
+        val buf = ByteArray(1)
+        val result = runCatching {
+            deviceConnection.controlTransfer(0xA1, 0xFE, 0, usbInterface.id, buf, 1, timeoutMs)
+        }.getOrDefault(-1)
+        return UsbLunSupport.parseMaxLun(result, buf[0])
+    }
+
     /** Called once before publishing the holder, never during storage transfers. */
     internal fun readLink(deviceName: String? = null): UsbLink {
         val speed = nativeUsbSpeed(deviceConnection.fileDescriptor)

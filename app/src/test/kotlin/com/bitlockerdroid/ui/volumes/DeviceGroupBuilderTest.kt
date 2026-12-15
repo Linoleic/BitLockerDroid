@@ -73,4 +73,32 @@ class DeviceGroupBuilderTest {
         assertEquals(setOf("/dev/block/sda", "storage:AAAA-1111", "/dev/block/sdb"),
             groups.map { it.physicalDiskPath }.toSet())
     }
+
+    @Test
+    fun buildGroupsSeparatesMultiLunUsbPartitionsIntoDistinctCards() {
+        val detected = listOf(
+            DetectedVolume(
+                devicePath = "usb://2003/p1",
+                deviceName = "Dual Card Reader",
+                capacity = 64_000_000_000L,
+                guid = "11111111-1111-1111-1111-111111111111"
+            ),
+            DetectedVolume(
+                devicePath = "usb://2003/l1/p1",
+                deviceName = "Dual Card Reader (LUN 1)",
+                capacity = 128_000_000_000L,
+                guid = "22222222-2222-2222-2222-222222222222"
+            )
+        )
+
+        val groups = DeviceGroupBuilder.buildGroups(
+            unlockedVolumes = emptyList(),
+            detectedVolumes = detected,
+            unencryptedVolumes = emptyList()
+        )
+
+        assertEquals(2, groups.size)
+        assertEquals(listOf("usb://2003", "usb://2003/l1"), groups.map { it.physicalDiskPath })
+        assertEquals(listOf(2003, 2003), groups.map { it.usbDeviceId })
+    }
 }

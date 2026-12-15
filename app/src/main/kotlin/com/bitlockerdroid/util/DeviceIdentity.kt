@@ -311,11 +311,9 @@ object DeviceIdentity {
 
         parentDiskCache[devicePath]?.let { return it }
 
-        // 1. USB BOT URL: group by device prefix (usb://deviceId)
+        // 1. USB BOT URL: group by device prefix (and optional non-zero LUN)
         if (devicePath.startsWith("usb://")) {
-            val trimmed = devicePath.removePrefix("usb://")
-            val parts = trimmed.split('/')
-            val resolved = if (parts.size >= 2) "usb://${parts[0]}" else devicePath
+            val resolved = com.bitlockerdroid.usb.UsbPartitionPathSupport.parentDiskNode(devicePath)
             parentDiskCache[devicePath] = resolved
             return resolved
         }
@@ -393,10 +391,11 @@ object DeviceIdentity {
                 discoveredStartLba = discovered?.startLba
             ) ?: return PartitionPhysicalInfo()
             val partIdx = discovered?.partitionIndex ?: parsed.partitionIndex
+            val lun = discovered?.lun ?: parsed.lun
             val info = PartitionPhysicalInfo(
                 partitionIndex = partIdx,
                 startSector = parsed.startSector,
-                partitionNodeName = "p$partIdx"
+                partitionNodeName = if (lun > 0) "l${lun}p$partIdx" else "p$partIdx"
             )
             partitionInfoCache[devicePath] = info
             return info

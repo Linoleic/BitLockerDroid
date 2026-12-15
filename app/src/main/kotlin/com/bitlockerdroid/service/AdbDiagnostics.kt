@@ -23,7 +23,8 @@ internal object AdbDiagnostics {
     private fun usbPermission(context: Context, deviceId: String): Boolean? {
         val manager = context.getSystemService(UsbManager::class.java) ?: return null
         return try {
-            val device = manager.deviceList.values.singleOrNull { "usb://${it.deviceId}" == deviceId }
+            val targetId = deviceId.removePrefix("usb://").substringBefore('/').toIntOrNull()
+            val device = targetId?.let { id -> manager.deviceList.values.singleOrNull { it.deviceId == id } }
             device?.let { manager.hasPermission(it) }
         } catch (_: SecurityException) {
             null

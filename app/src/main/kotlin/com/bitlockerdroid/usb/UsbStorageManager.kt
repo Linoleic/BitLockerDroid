@@ -50,7 +50,8 @@ object UsbStorageManager {
         val guid: String?,
         val recoveryKeyId: String?,
         val vendor: String,
-        val model: String
+        val model: String,
+        val lun: Int = 0
     )
 
     data class UsbDeviceConnectionHolder(
@@ -59,7 +60,10 @@ object UsbStorageManager {
         val communication: UsbCommunication,
         val scsiDevice: ScsiBlockDevice,
         val link: UsbLink,
-        val partitions: MutableList<UsbPartitionInfo> = mutableListOf()
+        val partitions: MutableList<UsbPartitionInfo> = mutableListOf(),
+        val scsiDevices: Map<Int, ScsiBlockDevice> = linkedMapOf(0 to scsiDevice),
+        val maxLun: Int = 0,
+        val scsiLock: Any = Any()
     ) {
         /** Once BitLocker paths are discovered, keep them stable until physical detach. */
         @Volatile
@@ -94,6 +98,8 @@ object UsbStorageManager {
     private val activeDevices = ConcurrentHashMap<Int, UsbDeviceConnectionHolder>()
     /** Do not wake an explicitly stopped attachment on the next scan. */
     private val ejectedDeviceIds = ConcurrentHashMap.newKeySet<Int>()
+    /** Individually ejected LUNs (deviceId to lun) when other LUNs on the same USB device stay active. */
+    private val ejectedLuns = ConcurrentHashMap.newKeySet<Pair<Int, Int>>()
 
     fun getActiveHolder(deviceId: Int): UsbDeviceConnectionHolder? = activeDevices[deviceId]
     fun findHolderForDevice(usbDevice: UsbDevice): UsbDeviceConnectionHolder? = activeDevices[usbDevice.deviceId]
@@ -106,7 +112,7 @@ object UsbStorageManager {
             if (!holder.transportHealthy || activeSessions.keys.any { it.startsWith("usb://$deviceId/") }) {
                 return@synchronized null
             }
-            synchronized(holder.scsiDevice) { probe(holder) }
+            synchronized(holder.scsiLock) { probe(holder) }
         }
 
     /** Cache of discovered BitLocker USB partitions by devicePath */
@@ -397,6 +403,7 @@ object UsbStorageManager {
         val results = mutableListOf<UsbPartitionInfo>()
         val currentDeviceIds = deviceList.values.filter { isMassStorageDevice(it) }.map { it.deviceId }.toSet()
         ejectedDeviceIds.retainAll(currentDeviceIds)
+        ejectedLuns.removeIf { (devId, _) -> devId !in currentDeviceIds }
 
         // Clean up detached devices
         for ((devId, _) in activeDevices) {
@@ -571,30 +578,61 @@ object UsbStorageManager {
             val communication = PipelinedUsbCommunication(conn, iface, inEp, outEp)
             comm = communication
 
-            // Only LUN 0 is used. GET_MAX_LUN is needed for enumerating additional
-            // logical units and may time out even when LUN 0 is ready.
-            val scsi = ScsiBlockDevice(communication, 0)
-            try {
-                scsi.init()
-            } catch (initializationError: Exception) {
-                // Recovery is only safe before this holder is published and while this device has
-                // no worker session. Use the BOT class reset, never UsbCommunication.resetDevice(),
-                // which issues a device-wide USB reset in libaums.
-                if (hasActiveSessionForDevice(device.deviceId)) {
-                    throw initializationError
-                }
+            val maxLun = communication.queryMaxLun()
+            val readyLuns = LinkedHashMap<Int, ScsiBlockDevice>()
 
-                Log.w(TAG, "SCSI initialization failed for ${device.deviceName}; attempting one BOT reset and retry", initializationError)
+            if (maxLun == 0) {
+                val scsi = ScsiBlockDevice(communication, 0)
                 try {
-                    resetBotTransport(communication)
                     scsi.init()
-                } catch (recoveryError: Exception) {
-                    initializationError.addSuppressed(recoveryError)
-                    throw initializationError
+                } catch (initializationError: Exception) {
+                    // Recovery is only safe before this holder is published and while this device has
+                    // no worker session. Use the BOT class reset, never UsbCommunication.resetDevice(),
+                    // which issues a device-wide USB reset in libaums.
+                    if (hasActiveSessionForDevice(device.deviceId)) {
+                        throw initializationError
+                    }
+
+                    Log.w(TAG, "SCSI initialization failed for ${device.deviceName}; attempting one BOT reset and retry", initializationError)
+                    try {
+                        resetBotTransport(communication)
+                        scsi.init()
+                    } catch (recoveryError: Exception) {
+                        initializationError.addSuppressed(recoveryError)
+                        throw initializationError
+                    }
+                }
+                readyLuns[0] = scsi
+            } else {
+                Log.i(TAG, "Multi-LUN device ${device.deviceName} reports maxLun=$maxLun")
+                for (lun in 0..maxLun) {
+                    if (!communication.isTransportHealthy) break
+                    val scsi = ScsiBlockDevice(communication, lun.toByte())
+                    try {
+                        scsi.init()
+                        readyLuns[lun] = scsi
+                    } catch (e: Exception) {
+                        Log.i(TAG, "LUN $lun on ${device.deviceName} not ready (${e.message}); skipping")
+                    }
                 }
             }
 
-            val holder = UsbDeviceConnectionHolder(device, conn, communication, scsi, communication.readLink(device.deviceName))
+            if (readyLuns.isEmpty()) {
+                Log.w(TAG, "No ready LUNs on ${device.deviceName}")
+                try { communication.close() } catch (_: Throwable) {}
+                try { conn.close() } catch (_: Throwable) {}
+                return null
+            }
+
+            val holder = UsbDeviceConnectionHolder(
+                usbDevice = device,
+                connection = conn,
+                communication = communication,
+                scsiDevice = readyLuns.values.first(),
+                link = communication.readLink(device.deviceName),
+                scsiDevices = readyLuns,
+                maxLun = maxLun
+            )
             activeDevices[device.deviceId] = holder
             return holder
         } catch (e: Throwable) {
@@ -635,13 +673,34 @@ object UsbStorageManager {
      * Parses MBR, EBR (logical chain), and GPT partition tables to discover all partitions.
      */
     private fun discoverPartitions(holder: UsbDeviceConnectionHolder): PartitionDiscoveryResult =
-        synchronized(holder.scsiDevice) {
+        synchronized(holder.scsiLock) {
             discoverPartitionsLocked(holder)
         }
 
     private fun discoverPartitionsLocked(holder: UsbDeviceConnectionHolder): PartitionDiscoveryResult {
-        val scsi = holder.scsiDevice
         val dev = holder.usbDevice
+        val vendor = dev.manufacturerName ?: ""
+        val model = dev.productName ?: "USB Drive"
+        val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
+        var allLunsCompleted = true
+
+        for ((lun, scsi) in holder.scsiDevices.entries) {
+            if ((dev.deviceId to lun) in ejectedLuns) continue
+            val lunResult = discoverPartitionsForLun(dev, scsi, lun, vendor, model)
+            if (!lunResult.completed) allLunsCompleted = false
+            bitlockerPartitions.addAll(lunResult.partitions)
+        }
+
+        return PartitionDiscoveryResult(bitlockerPartitions, completed = allLunsCompleted)
+    }
+
+    private fun discoverPartitionsForLun(
+        dev: UsbDevice,
+        scsi: ScsiBlockDevice,
+        lun: Int,
+        vendor: String,
+        model: String
+    ): PartitionDiscoveryResult {
         val sectorSize = if (scsi.blockSize > 0) scsi.blockSize else 512
 
         val rawPartitions = mutableListOf<RawPartition>()
@@ -790,8 +849,6 @@ object UsbStorageManager {
         }
 
         // 4. Test each partition for BitLocker signature & extract metadata
-        val vendor = dev.manufacturerName ?: ""
-        val model = dev.productName ?: "USB Drive"
         val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
 
         for (part in rawPartitions) {
@@ -832,7 +889,7 @@ object UsbStorageManager {
                         continue
                     }
 
-                    val devPath = UsbPartitionPathSupport.format(dev.deviceId, part.index)
+                    val devPath = UsbPartitionPathSupport.format(dev.deviceId, part.index, lun)
                     bitlockerPartitions.add(
                         UsbPartitionInfo(
                             deviceId = dev.deviceId,
@@ -844,7 +901,8 @@ object UsbStorageManager {
                             guid = guids.volumeGuid,
                             recoveryKeyId = guids.recoveryKeyId,
                             vendor = vendor,
-                            model = model
+                            model = model,
+                            lun = lun
                         )
                     )
                 }
@@ -863,9 +921,10 @@ object UsbStorageManager {
     fun getDeviceInfo(devicePath: String): DeviceIdentity.DeviceInfo? {
         val part = discoveredPartitions[devicePath]
         if (part != null) {
+            val baseModel = if (part.lun > 0) "${part.model} (LUN ${part.lun})" else part.model
             return DeviceIdentity.DeviceInfo(
                 vendor = part.vendor,
-                model = if (part.partitionIndex > 1) "${part.model} (Part ${part.partitionIndex})" else part.model,
+                model = if (part.partitionIndex > 1) "$baseModel (Part ${part.partitionIndex})" else baseModel,
                 sizeBytes = part.sectorCount * part.sectorSize
             )
         }
@@ -875,10 +934,19 @@ object UsbStorageManager {
             if (devId != null) {
                 val holder = activeDevices[devId]
                 if (holder != null) {
-                    val matchingParts = discoveredPartitions.values.filter { it.deviceId == devId }
+                    val lun = UsbPartitionPathSupport.parseLun(devicePath)
+                    val matchingParts = discoveredPartitions.values.filter { it.deviceId == devId && it.lun == lun }
                     val vendor = matchingParts.firstOrNull()?.vendor ?: holder.usbDevice.manufacturerName ?: ""
-                    val model = matchingParts.firstOrNull()?.model ?: holder.usbDevice.productName ?: ""
-                    val totalBytes = matchingParts.sumOf { it.sectorCount * it.sectorSize }
+                    val rawModel = matchingParts.firstOrNull()?.model ?: holder.usbDevice.productName ?: ""
+                    val model = if (holder.maxLun > 0) {
+                        if (rawModel.isNotBlank()) "$rawModel (LUN $lun)" else "LUN $lun"
+                    } else {
+                        rawModel
+                    }
+                    val scsiBytes = holder.scsiDevices[lun]?.let { scsi ->
+                        if (scsi.blocks > 0L && scsi.blockSize > 0) scsi.blocks * scsi.blockSize else 0L
+                    }?.takeIf { it > 0L }
+                    val totalBytes = scsiBytes ?: matchingParts.sumOf { it.sectorCount * it.sectorSize }
                     return DeviceIdentity.DeviceInfo(
                         vendor = vendor,
                         model = model,
@@ -931,12 +999,18 @@ object UsbStorageManager {
 
         val rawNativeFd = nativePfd.detachFd() // Native dis_io_destroy will close this
 
+        val scsi = holder.scsiDevices[part.lun] ?: run {
+            Log.e(TAG, "openSession: LUN ${part.lun} not ready on USB device ${part.deviceId}")
+            return null
+        }
+
         val driver = PartitionBlockDeviceDriver(
-            scsiDevice = holder.scsiDevice,
+            scsiDevice = scsi,
             startLba = part.startLba,
             sectorCount = part.sectorCount,
             sectorSize = part.sectorSize,
-            transportHealth = { holder.transportHealthy }
+            transportHealth = { holder.transportHealthy },
+            scsiLock = holder.scsiLock
         )
 
         val worker = UsbBlockDeviceWorker(driver, workerPfd)
@@ -960,7 +1034,8 @@ object UsbStorageManager {
     private fun sendScsiCommandNoData(
         comm: UsbCommunication,
         cdb: ByteArray,
-        tag: Int
+        tag: Int,
+        lun: Int = 0
     ): Boolean {
         return try {
             val cbw = ByteBuffer.allocate(31).order(ByteOrder.LITTLE_ENDIAN)
@@ -968,7 +1043,7 @@ object UsbStorageManager {
             cbw.putInt(tag)
             cbw.putInt(0)          // Data transfer length: 0
             cbw.put(0.toByte())    // Direction: Out (no data)
-            cbw.put(0.toByte())    // LUN: 0
+            cbw.put((lun and 0x0F).toByte()) // LUN
             cbw.put(cdb.size.toByte()) // CDB length
             cbw.put(cdb)
             for (i in cdb.size until 16) {
@@ -1025,7 +1100,7 @@ object UsbStorageManager {
                 check(activeSessions.isEmpty()) { "USB volume workers are still active" }
                 val holder = activeDevices.getValue(deviceId)
                 check(holder.transportHealthy) { "USB transport is not healthy" }
-                synchronized(holder.scsiDevice) {
+                synchronized(holder.scsiLock) {
                     val syncCdb = byteArrayOf(0x35.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0)
                     check(sendScsiCommandNoData(holder.communication, syncCdb, 0x1101)) {
                         "SCSI cache flush failed; reset aborted"
@@ -1052,34 +1127,40 @@ object UsbStorageManager {
                 val holder = activeDevices[devId] ?: return false
                 if (!holder.transportHealthy) return false
 
-                // Check if any other sessions on this physical device are still active
+                val lun = UsbPartitionPathSupport.parseLun(devicePath)
+                val parentDisk = UsbPartitionPathSupport.parentDiskNode(devicePath)
+
+                // Check if any other sessions on this physical disk (device + LUN) are still active
                 val hasOtherActiveSessions = activeSessions.keys.any { otherPath ->
-                    otherPath.startsWith("usb://$devId/")
+                    DeviceIdentity.resolveParentDiskNode(otherPath) == parentDisk
                 }
                 if (hasOtherActiveSessions) {
-                    Log.i(TAG, "spindownDevice: skipping physical spindown for $devicePath as other sessions are active on device $devId")
+                    Log.i(TAG, "spindownDevice: skipping physical spindown for $devicePath as other sessions are active on $parentDisk")
                     return false
                 }
 
-                Log.i(TAG, "spindownDevice: issuing SCSI cache sync and START STOP UNIT to USB device $devId")
+                Log.i(TAG, "spindownDevice: issuing SCSI cache sync and START STOP UNIT to USB device $devId (LUN $lun)")
                 try {
                     val comm = holder.communication
-                    synchronized(holder.scsiDevice) {
+                    synchronized(holder.scsiLock) {
                         // Keep each complete CBW/CSW exchange atomic with partition worker I/O.
                         onStage(com.bitlockerdroid.service.VolumeOperationStage.SYNCING_DEVICE)
-                        val syncSuccess = ScsiCacheSync(comm::bulkOutTransfer, comm::bulkInTransfer) {
-                            LogFile.write("app", "USB eject: $it")
-                        }.synchronize()
+                        val syncSuccess = ScsiCacheSync(
+                            bulkOut = comm::bulkOutTransfer,
+                            bulkIn = comm::bulkInTransfer,
+                            log = { LogFile.write("app", "USB eject: $it") },
+                            lun = lun
+                        ).synchronize()
                         if (!syncSuccess) {
-                            Log.w(TAG, "spindownDevice: SCSI SYNCHRONIZE CACHE returned failure on USB device $devId. Aborting spindown.")
+                            Log.w(TAG, "spindownDevice: SCSI SYNCHRONIZE CACHE returned failure on USB device $devId LUN $lun. Aborting spindown.")
                             return false
                         }
 
                         onStage(com.bitlockerdroid.service.VolumeOperationStage.STOPPING_DEVICE)
                         val stopCdb = byteArrayOf(0x1B.toByte(), 0, 0, 0, 0x00.toByte(), 0)
-                        val stopSuccess = sendScsiCommandNoData(comm, stopCdb, 0x1002)
+                        val stopSuccess = sendScsiCommandNoData(comm, stopCdb, 0x1002, lun = lun)
                         if (!stopSuccess) {
-                            Log.w(TAG, "spindownDevice: SCSI START STOP UNIT returned error or unsupported on USB device $devId")
+                            Log.w(TAG, "spindownDevice: SCSI START STOP UNIT returned error or unsupported on USB device $devId LUN $lun")
                             return false
                         }
                     }
@@ -1088,8 +1169,21 @@ object UsbStorageManager {
                     return false
                 }
 
-                ejectedDeviceIds.add(devId)
-                closeDevice(devId)
+                ejectedLuns.add(devId to lun)
+                val remainingLuns = holder.scsiDevices.keys.any { it != lun && (devId to it) !in ejectedLuns }
+                if (remainingLuns) {
+                    val removedPaths = holder.partitions.filter { it.lun == lun }.map { it.devicePath }
+                    holder.partitions.removeAll { it.lun == lun }
+                    for (p in removedPaths) {
+                        discoveredPartitions.remove(p)
+                        DeviceIdentity.invalidate(p)
+                        UnlockManager.forgetDetected(p)
+                    }
+                    DeviceIdentity.invalidate(parentDisk)
+                } else {
+                    ejectedDeviceIds.add(devId)
+                    closeDevice(devId)
+                }
                 return true
             }
         }
@@ -1104,6 +1198,7 @@ object UsbStorageManager {
         nonBitLockerDeviceIds.remove(device.deviceId)
         deniedDeviceIds.remove(device.deviceId)
         ejectedDeviceIds.remove(device.deviceId)
+        ejectedLuns.removeIf { (devId, _) -> devId == device.deviceId }
         permissionQueue.onDeviceDetached(device.deviceId)
         closeDevice(device.deviceId)
     }
@@ -1148,7 +1243,8 @@ object UsbStorageManager {
         val startLba: Long,
         val sectorCount: Long,
         val sectorSize: Int = 512,
-        private val transportHealth: () -> Boolean = { true }
+        private val transportHealth: () -> Boolean = { true },
+        private val scsiLock: Any = scsiDevice
     ) {
         val isTransportHealthy: Boolean get() = transportHealth()
         val sizeBytes: Long = sectorCount * sectorSize
@@ -1185,7 +1281,7 @@ object UsbStorageManager {
         }
 
         private fun safeScsiRead(lba: Long, buf: ByteBuffer) {
-            synchronized(scsiDevice) {
+            synchronized(scsiLock) {
                 buf.position(0)
                 try {
                     scsiDevice.read(lba, buf)
@@ -1205,7 +1301,7 @@ object UsbStorageManager {
         }
 
         private fun safeScsiWrite(lba: Long, buf: ByteBuffer) {
-            synchronized(scsiDevice) {
+            synchronized(scsiLock) {
                 buf.position(0)
                 try {
                     scsiDevice.write(lba, buf)

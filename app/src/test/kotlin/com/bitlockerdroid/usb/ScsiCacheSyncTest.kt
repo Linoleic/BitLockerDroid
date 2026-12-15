@@ -42,6 +42,37 @@ class ScsiCacheSyncTest {
         assertTrue(d.sync()); assertEquals(listOf(0x35), d.opcodes)
     }
 
+    @Test fun nonZeroLunIsEncodedInCbwByte13() {
+        val luns = mutableListOf<Int>()
+        val inputs = ArrayDeque<ByteArray>()
+        val bot = UsbBotTransport({ input, bytes, size, _ ->
+            if (input) {
+                val reply = inputs.removeFirst()
+                reply.copyInto(bytes)
+                reply.size
+            } else {
+                luns.add(bytes[13].toInt() and 0xFF)
+                val tag = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply { getInt() }.int
+                val op = bytes[15].toInt() and 255
+                when (op) {
+                    0x35 -> inputs.add(ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN).putInt(0x53425355).putInt(tag).putInt(0).put(1).array())
+                    3 -> {
+                        inputs.add(sense())
+                        inputs.add(ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN).putInt(0x53425355).putInt(tag).putInt(0).put(0).array())
+                    }
+                    0x1a -> {
+                        val len = bytes[19].toInt() and 0xFF
+                        inputs.add(page().copyOf(len))
+                        inputs.add(ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN).putInt(0x53425355).putInt(tag).putInt(0).put(0).array())
+                    }
+                }
+                size
+            }
+        }, { true }, {})
+        assertTrue(ScsiCacheSync(bot::bulkOut, bot::bulkIn, {}, lun = 2).synchronize())
+        assertEquals(listOf(2, 2, 2, 2), luns)
+    }
+
     @Test fun explicitUnsupportedSyncAndCurrentWriteThroughPageCanComplete() {
         val d = Device { op, length -> when (op) {
             0x35 -> Reply(status = 1)

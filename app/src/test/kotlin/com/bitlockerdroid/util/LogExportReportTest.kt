@@ -21,6 +21,7 @@ class LogExportReportTest {
         val raw = """
             closing /dev/block/sda6 (Personal label, guid=$guid, rkId=$guid)
             BitLocker partition found -> usb://2002/p6 guid=$guid
+            call method=open arg=usb://2002/l1/p5
             password="odd,pass'word"
             recovery_key=123456-123456-123456-123456-123456-123456-123456-123456
             FVEK=deadbeef
@@ -37,7 +38,7 @@ class LogExportReportTest {
         for (privateValue in listOf(guid, "Personal label", "odd,pass", "123456-123456", "deadbeef", "PRIVATE-SERIAL", "search term", "family", "生日", "private file", "encodedRoot", "encodedDoc")) {
             assertFalse("Leaked: $privateValue\n$out", out.contains(privateValue))
         }
-        for (technical in listOf("/dev/block/sda6", "usb://2002/p6", "0bda:9210", "ASC=0x20", "/dev/bus/usb/002/002", "EIO 0x05", "offset 512", "Writer.kt:42")) {
+        for (technical in listOf("/dev/block/sda6", "usb://2002/p6", "arg=usb://2002/l1/p5", "0bda:9210", "ASC=0x20", "/dev/bus/usb/002/002", "EIO 0x05", "offset 512", "Writer.kt:42")) {
             assertTrue("Lost diagnostic value: $technical\n$out", out.contains(technical))
         }
         assertEquals(3, Regex("""\[id#1]""").findAll(out).count())

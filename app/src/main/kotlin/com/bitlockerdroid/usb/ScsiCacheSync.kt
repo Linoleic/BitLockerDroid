@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 internal class ScsiCacheSync(
     private val bulkOut: (ByteBuffer) -> Int,
     private val bulkIn: (ByteBuffer) -> Int,
-    private val log: (String) -> Unit
+    private val log: (String) -> Unit,
+    private val lun: Int = 0
 ) {
     private var nextTag = 0x1200
     private data class Response(val status: Int, val data: ByteArray)
@@ -53,7 +54,7 @@ internal class ScsiCacheSync(
         val tag = ++nextTag
         val cbw = ByteBuffer.allocate(31).order(ByteOrder.LITTLE_ENDIAN).apply {
             putInt(0x43425355); putInt(tag); putInt(allocation)
-            put(if (allocation == 0) 0 else 0x80.toByte()); put(0); put(cdb.size.toByte()); put(cdb)
+            put(if (allocation == 0) 0 else 0x80.toByte()); put((lun and 0x0F).toByte()); put(cdb.size.toByte()); put(cdb)
             position(31); flip()
         }
         if (bulkOut(cbw) != 31 || cbw.position() != 31) throw IOException("Incomplete cache command CBW")
