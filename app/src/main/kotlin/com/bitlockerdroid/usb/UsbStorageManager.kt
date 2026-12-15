@@ -126,11 +126,11 @@ object UsbStorageManager {
 
     fun getPartitionInfo(devicePath: String): UsbPartitionInfo? = discoveredPartitions[devicePath]
 
-    /** Devices probed or system-mounted and confirmed to contain NO BitLocker partitions. Keyed by "vid:pid" */
-    private val nonBitLockerDeviceKeys = ConcurrentHashMap.newKeySet<String>()
+    /** Devices probed or system-mounted and confirmed to contain NO BitLocker partitions. Keyed by UsbDevice.deviceId */
+    private val nonBitLockerDeviceIds = ConcurrentHashMap.newKeySet<Int>()
 
-    /** Devices where USB permission was denied by the user. Keyed by "vid:pid" */
-    private val deniedDeviceKeys = ConcurrentHashMap.newKeySet<String>()
+    /** Devices where USB permission was denied by the user. Keyed by UsbDevice.deviceId */
+    private val deniedDeviceIds = ConcurrentHashMap.newKeySet<Int>()
 
     private val scanLock = Any()
 
@@ -184,12 +184,16 @@ object UsbStorageManager {
             LogFile.write("app", "isDeviceMountedBySystem sysfs check error: ${e.message}")
         }
 
-        val devDesc = "${device.manufacturerName.orEmpty()} ${device.productName.orEmpty()}".trim().lowercase()
-        for (vol in mountedRemovableVolumes) {
-            val vDesc = vol.getDescription(context)?.trim()?.lowercase().orEmpty()
-            if (vDesc.isNotEmpty() && devDesc.isNotEmpty() && (devDesc.contains(vDesc) || vDesc.contains(devDesc))) {
-                LogFile.write("app", "isDeviceMountedBySystem: description matched '$vDesc' with '$devDesc'")
-                return true
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+        val singleMassStorageDevice = usbManager?.deviceList?.values?.count { isMassStorageDevice(it) } == 1
+        if (singleMassStorageDevice) {
+            val devDesc = "${device.manufacturerName.orEmpty()} ${device.productName.orEmpty()}".trim().lowercase()
+            for (vol in mountedRemovableVolumes) {
+                val vDesc = vol.getDescription(context)?.trim()?.lowercase().orEmpty()
+                if (vDesc.isNotEmpty() && devDesc.isNotEmpty() && (devDesc.contains(vDesc) || vDesc.contains(devDesc))) {
+                    LogFile.write("app", "isDeviceMountedBySystem: description matched '$vDesc' with '$devDesc'")
+                    return true
+                }
             }
         }
 
@@ -241,8 +245,8 @@ object UsbStorageManager {
 
     fun onPermissionDenied(device: UsbDevice) {
         val devKey = "${device.vendorId}:${device.productId}"
-        LogFile.write("app", "UsbStorageManager: USB permission denied by user for $devKey (${device.deviceName})")
-        deniedDeviceKeys.add(devKey)
+        LogFile.write("app", "UsbStorageManager: USB permission denied by user for $devKey (id=${device.deviceId}, ${device.deviceName})")
+        deniedDeviceIds.add(device.deviceId)
     }
 
     /**
@@ -297,7 +301,7 @@ object UsbStorageManager {
     fun requestPermission(context: Context, device: UsbDevice) {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
         // An explicit retry must also lift scan suppression from an earlier denial.
-        deniedDeviceKeys.remove("${device.vendorId}:${device.productId}")
+        deniedDeviceIds.remove(device.deviceId)
         if (usbManager.hasPermission(device)) return
 
         LogFile.write("app", "Requesting USB permission for ${device.deviceName} (vid=${device.vendorId}, pid=${device.productId})")
@@ -325,7 +329,6 @@ object UsbStorageManager {
         }
 
         val results = mutableListOf<UsbPartitionInfo>()
-        val currentKeys = deviceList.values.filter { isMassStorageDevice(it) }.map { "${it.vendorId}:${it.productId}" }.toSet()
         val currentDeviceIds = deviceList.values.filter { isMassStorageDevice(it) }.map { it.deviceId }.toSet()
         ejectedDeviceIds.retainAll(currentDeviceIds)
 
@@ -336,8 +339,8 @@ object UsbStorageManager {
                 closeDevice(devId)
             }
         }
-        nonBitLockerDeviceKeys.retainAll(currentKeys)
-        deniedDeviceKeys.retainAll(currentKeys)
+        nonBitLockerDeviceIds.retainAll(currentDeviceIds)
+        deniedDeviceIds.retainAll(currentDeviceIds)
 
         for (device in deviceList.values) {
             if (!isMassStorageDevice(device)) continue
@@ -361,19 +364,19 @@ object UsbStorageManager {
             }
 
             // If already verified to be an unencrypted/non-BitLocker drive, leave it to the Android OS
-            if (nonBitLockerDeviceKeys.contains(devKey)) {
+            if (nonBitLockerDeviceIds.contains(device.deviceId)) {
                 continue
             }
 
             // If user previously denied USB permission for this drive, do not ask again
-            if (deniedDeviceKeys.contains(devKey)) {
+            if (deniedDeviceIds.contains(device.deviceId)) {
                 continue
             }
 
             // Check if Android OS has already mounted this device as an unencrypted volume
             if (isDeviceMountedBySystem(context, device)) {
                 LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) is mounted by system as unencrypted volume. Leaving to OS.")
-                nonBitLockerDeviceKeys.add(devKey)
+                nonBitLockerDeviceIds.add(device.deviceId)
                 continue
             }
 
@@ -417,7 +420,7 @@ object UsbStorageManager {
                                 false
                             } else {
                                 LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) has NO BitLocker partitions. Releasing interface so Android OS can mount it.")
-                                nonBitLockerDeviceKeys.add(devKey)
+                                nonBitLockerDeviceIds.add(device.deviceId)
                                 closeDevice(device.deviceId)
                                 true
                             }
@@ -517,7 +520,7 @@ object UsbStorageManager {
                 }
             }
 
-            val holder = UsbDeviceConnectionHolder(device, conn, communication, scsi, communication.readLink())
+            val holder = UsbDeviceConnectionHolder(device, conn, communication, scsi, communication.readLink(device.deviceName))
             activeDevices[device.deviceId] = holder
             return holder
         } catch (e: Throwable) {
@@ -733,7 +736,7 @@ object UsbStorageManager {
                         }
                         val skipSectors = offBytes / sectorSize
                         val countSectors = cntBytes / sectorSize
-                        if (skipSectors + countSectors > part.sectorCount) {
+                        if (skipSectors < 0L || countSectors <= 0L || skipSectors > part.sectorCount - countSectors) {
                             return@extractMetadataGuidsFromReader null
                         }
                         val readBuf = ByteBuffer.allocate(cntBytes)
@@ -1024,8 +1027,8 @@ object UsbStorageManager {
     fun onDeviceDetached(device: UsbDevice) {
         val devKey = "${device.vendorId}:${device.productId}"
         LogFile.write("app", "UsbStorageManager: onDeviceDetached $devKey (${device.deviceName})")
-        nonBitLockerDeviceKeys.remove(devKey)
-        deniedDeviceKeys.remove(devKey)
+        nonBitLockerDeviceIds.remove(device.deviceId)
+        deniedDeviceIds.remove(device.deviceId)
         ejectedDeviceIds.remove(device.deviceId)
         closeDevice(device.deviceId)
     }

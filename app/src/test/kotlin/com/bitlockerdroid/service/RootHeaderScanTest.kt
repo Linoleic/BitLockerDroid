@@ -41,9 +41,14 @@ class RootHeaderScanTest {
     }
 
     @Test fun failedMetadataDoesNotClassifyBitLockerOrToGoAsPlain() {
+        val toGoGuidBytes = byteArrayOf(
+            0x3b, 0xd6.toByte(), 0x67, 0x49, 0x29, 0x2e, 0xd8.toByte(), 0x4a,
+            0x83.toByte(), 0x99.toByte(), 0xf6.toByte(), 0xa3.toByte(), 0x39, 0xe3.toByte(), 0xd0.toByte(), 0x01
+        )
         for (sig in listOf("-FVE-FS-", "MSWIN4.1")) {
             val boot = ByteArray(512)
             sig.toByteArray().copyInto(boot, 3)
+            if (sig == "MSWIN4.1") toGoGuidBytes.copyInto(boot, 0x1a8)
             boot[if (sig == "MSWIN4.1") 0x1b9 else 0xb1] = 16
             var failure = ""
             val scan = RootHeaderScan({ _, offset, _ -> if (offset == 0L) boot else ByteArray(32) },
@@ -52,5 +57,21 @@ class RootHeaderScanTest {
             assertTrue(scan.incomplete)
             assertEquals("metadata", failure)
         }
+    }
+
+    @Test fun plainWindowsFat32Mswin41IsAcceptedAsPlainWithoutIncomplete() {
+        val boot = ByteArray(512)
+        "MSWIN4.1".toByteArray().copyInto(boot, 3)
+        // Standard FAT32 x86 boot code bytes at 0x1b8..0x1bf (no STATIC_BDE_GUID_TOGO at 0x1a8)
+        for (i in 0x1b8..0x1bf) boot[i] = 0x55
+        var acceptedInfo: BitLockerDetector.BitLockerHeaderInfo? = BitLockerDetector.BitLockerHeaderInfo("sentinel", null)
+        val scan = RootHeaderScan({ _, offset, _ ->
+            if (offset == 0L) boot else { fail("Must not probe metadata offset on plain FAT32"); null }
+        }, { 0L }) { _, _, _ -> fail("Must not report read failure on plain FAT32") }
+        scan.probe(disk + 1) { acceptedInfo = it }
+        assertNotNull(acceptedInfo)
+        assertFalse(acceptedInfo!!.verifiedMetadata)
+        assertNull(acceptedInfo!!.guid)
+        assertFalse(scan.incomplete)
     }
 }

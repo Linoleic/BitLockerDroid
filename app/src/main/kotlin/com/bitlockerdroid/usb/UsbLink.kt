@@ -5,16 +5,29 @@ data class UsbLink(
     val speed: Int?,
     val maximum: Int?,
     val transport: String?,
-    val estimated: Boolean = false
+    val estimated: Boolean = false,
+    val hostMaximum: Int? = null
 ) {
+    val effectiveMaximum: Int? get() = when {
+        maximum != null && hostMaximum != null -> minOf(maximum, hostMaximum)
+        else -> maximum
+    }
+
+    val hostCapped: Boolean get() =
+        speed != null && maximum != null && hostMaximum != null &&
+            hostMaximum < maximum && speed >= hostMaximum
+
     // A 1024-byte bulk endpoint alone cannot distinguish 5, 10 and 20 Gbps.
-    val limited: Boolean? get() = when {
-        speed == null || maximum == null || estimated && speed >= 5000 -> null
-        else -> speed < maximum
+    val limited: Boolean? get() {
+        val expected = effectiveMaximum ?: return null
+        return when {
+            speed == null || (estimated && speed >= 5000 && expected > 5000) -> null
+            else -> speed < expected
+        }
     }
 
     companion object {
-        fun fromHost(kernelSpeed: Int, packetSize: Int, bos: ByteArray?): UsbLink {
+        fun fromHost(kernelSpeed: Int, packetSize: Int, bos: ByteArray?, hostMaximum: Int? = null): UsbLink {
             val speed = when (kernelSpeed) {
                 2 -> 12
                 3 -> 480
@@ -27,7 +40,28 @@ data class UsbLink(
                     else -> null
                 }
             }
-            return UsbLink(speed, UsbBos.maximum(bos, speed), "BOT", kernelSpeed !in setOf(2, 3, 5))
+            return UsbLink(speed, UsbBos.maximum(bos, speed), "BOT", kernelSpeed !in setOf(2, 3, 5), hostMaximum)
+        }
+
+        internal fun readHostMaximum(usbDeviceName: String?): Int? {
+            if (usbDeviceName.isNullOrBlank()) return null
+            val parts = usbDeviceName.trimEnd('/').split('/')
+            val bus = parts.getOrNull(parts.size - 2)?.toIntOrNull()?.takeIf { it in 1..999 } ?: return null
+            return runCatching {
+                val rootParent = java.io.File("/sys/bus/usb/devices/usb$bus").canonicalFile.parentFile ?: return@runCatching null
+                val usbRootRegex = Regex("""usb\d+""")
+                var maxSpeed: Int? = null
+                rootParent.listFiles()?.forEach { child ->
+                    if (usbRootRegex.matches(child.name)) {
+                        val speedFile = java.io.File(child, "speed")
+                        val s = runCatching { speedFile.readText().trim().toIntOrNull() }.getOrNull()
+                        if (s != null && s > 0 && (maxSpeed == null || s > maxSpeed!!)) {
+                            maxSpeed = s
+                        }
+                    }
+                }
+                maxSpeed
+            }.getOrNull()
         }
     }
 }
@@ -74,18 +108,20 @@ internal object UsbBos {
                         val pos = at + 12 + index * 4
                         val attr = b.u8(pos)
                         if (b.u8(pos + 1) ushr 6 != 1) return@lanes
-                        val rate = b.u8(pos + 2) * when ((attr ushr 4) and 3) {
-                            3 -> 1000
-                            2 -> 1
-                            else -> 0
+                        val mult = when ((attr ushr 4) and 3) {
+                            3 -> 1000L
+                            2 -> 1L
+                            else -> 0L
                         }
-                        val pair = (attr and 15) to rate
+                        val rateLong = b.u16(pos + 2).toLong() * mult
+                        if (rateLong !in 1L..Int.MAX_VALUE.toLong()) return@lanes
+                        val pair = (attr and 15) to rateLong.toInt()
                         when (attr ushr 6) {
                             0 -> rx.add(pair)
                             2 -> tx.add(pair)
                         }
                     }
-                    plus = rx.intersect(tx).maxOfOrNull { it.second }?.takeIf { it == 10000 } ?: return null
+                    plus = rx.intersect(tx).maxOfOrNull { it.second }?.takeIf { it in setOf(5000, 10000, 20000) } ?: return null
                 }
             }
             at += len

@@ -38,13 +38,17 @@ private fun UsbLinkText(link: com.bitlockerdroid.usb.UsbLink, showCapability: Bo
     }
     val actual = if (link.estimated) stringResource(R.string.usb_speed_estimated, rate(current)) else rate(current)
     val maximum = link.maximum
+    val expected = link.effectiveMaximum
     val description = listOfNotNull(label, actual, link.transport,
         if (showCapability && maximum != null && link.limited != true)
             stringResource(R.string.usb_speed_max, rate(maximum)) else null
     ).joinToString(" · ")
     Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (link.limited == true && maximum != null) {
-        Text(stringResource(R.string.usb_speed_limited, rate(maximum)),
+    if (link.limited == true && expected != null) {
+        Text(stringResource(R.string.usb_speed_limited, rate(expected)),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    } else if (link.hostCapped && link.hostMaximum != null && maximum != null) {
+        Text(stringResource(R.string.usb_speed_host_limited, rate(link.hostMaximum), rate(maximum)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

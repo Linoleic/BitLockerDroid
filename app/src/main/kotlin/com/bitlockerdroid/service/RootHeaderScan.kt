@@ -48,6 +48,11 @@ internal class RootHeaderScan(
     companion object {
         const val TIMEOUT_MS = 2500L
         private val partition = Regex("""(/dev/block/sd[a-z]+)[0-9]*""")
-        private fun diskKey(node: String) = partition.matchEntire(node)?.groupValues?.get(1) ?: node
+        private fun diskKey(node: String): String {
+            if (node.startsWith("/dev/block/vold/")) {
+                return com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(node)
+            }
+            return partition.matchEntire(node)?.groupValues?.get(1) ?: node
+        }
     }
 }

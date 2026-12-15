@@ -52,7 +52,7 @@ object DeviceIdentity {
         linkVersion.value += 1
     }
 
-    private fun diskKey(path: String) = if (path.startsWith("/dev/block/sd")) path.trimEnd { it.isDigit() } else path
+    private fun diskKey(path: String) = if (path.startsWith("/dev/block/")) resolveParentDiskNode(path) else path
 
     internal fun cachedDeviceInfo(devicePath: String): DeviceInfo? = cache[devicePath]
 
@@ -183,15 +183,16 @@ object DeviceIdentity {
                 }
             }
 
-            // Priority 3: Fallback to UsbManager only if sysfs could not provide vendor/model
+            // Priority 3: Fallback to UsbManager only when a single USB mass-storage device is attached
             if (vendor.isBlank() && model.isBlank()) {
                 try {
                     val ctx = try { ContextProvider.app } catch (_: Throwable) { null }
                     if (ctx != null) {
                         val usbManager = ctx.getSystemService(android.content.Context.USB_SERVICE) as? android.hardware.usb.UsbManager
-                        val massStorageDevice = usbManager?.deviceList?.values?.firstOrNull { dev ->
+                        val massStorageDevices = usbManager?.deviceList?.values?.filter { dev ->
                             (0 until dev.interfaceCount).any { dev.getInterface(it).interfaceClass == 8 }
-                        }
+                        }.orEmpty()
+                        val massStorageDevice = massStorageDevices.singleOrNull()
                         if (massStorageDevice != null) {
                             val mfg = massStorageDevice.manufacturerName?.trim().orEmpty()
                             val prod = massStorageDevice.productName?.trim().orEmpty()
@@ -339,7 +340,7 @@ object DeviceIdentity {
         } catch (_: Exception) {}
 
         // 3. Instant Regex fallback
-        val sdMatch = Regex("""^(/dev/block/sd[a-z])\d+$""").find(devicePath)
+        val sdMatch = Regex("""^(/dev/block/sd[a-z]+)\d+$""").find(devicePath)
         if (sdMatch != null) {
             val resolved = sdMatch.groupValues[1]
             parentDiskCache[devicePath] = resolved
@@ -453,10 +454,10 @@ object DeviceIdentity {
     fun detectUsbLink(path: String): UsbLink? {
         cachedUsbLink(path)?.let { return it }
         if (!path.startsWith("/dev/block/") || !DevicePathSecurity.isValid(path)) return null
-        val version = linkVersion.value
         return synchronized(probeLock) {
             cachedUsbLink(path)?.let { return it }
             if (!PreferenceHelper.useRootAccess || !RootAccess.hasSu()) return null
+            val version = linkVersion.value
             val link = runCatching {
                 val helper = RootAccess.ensureDaemonInstalled(ContextProvider.app) ?: return@runCatching null
                 if (helper.any { it == '\'' || it.isISOControl() }) return@runCatching null
@@ -464,12 +465,13 @@ object DeviceIdentity {
                     ?.takeIf { it.first == 0 } ?: return@runCatching null
                 val obj = org.json.JSONObject(result.second)
                 val speed = obj.optInt("speed").takeIf { it > 0 }
+                val hostMax = obj.optInt("host_max").takeIf { it > 0 }
                 val transport = obj.optString("transport").takeIf { it == "BOT" || it == "UAS" }
                 val hex = obj.optString("bos", "")
                 val bos = if (hex.length in 10..UsbBos.LIMIT * 2 && hex.length % 2 == 0) {
                     ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
                 } else null
-                UsbLink(speed, UsbBos.maximum(bos, speed), transport)
+                UsbLink(speed, UsbBos.maximum(bos, speed), transport, hostMaximum = hostMax)
             }.getOrNull() ?: return null
             synchronized(usbLinks) {
                 if (version != linkVersion.value) return null

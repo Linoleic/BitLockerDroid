@@ -38,6 +38,7 @@ internal object AdbStorageInfo {
             .put("usb_speed_estimate_mbps", link?.speed ?: JSONObject.NULL)
             .put("usb_link_speed_mbps", link?.speed ?: JSONObject.NULL)
             .put("usb_max_speed_mbps", link?.maximum ?: JSONObject.NULL)
+            .put("usb_host_max_speed_mbps", link?.hostMaximum ?: JSONObject.NULL)
             .put("usb_speed_limited", link?.limited ?: JSONObject.NULL)
             .put("usb_speed_estimated", link?.estimated ?: JSONObject.NULL)
             .put("volume_count", selected.size)

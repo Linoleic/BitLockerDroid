@@ -1,6 +1,7 @@
 /* Read USB link information without opening the block device or claiming an interface. */
 #define _GNU_SOURCE 1
 #include "usb_link.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/usb/ch9.h>
@@ -116,15 +117,52 @@ static unsigned read_bos(int dir, uint8_t *bytes) {
     return size;
 }
 
+static int is_usb_root_name(const char *name) {
+    if (!name || strncmp(name, "usb", 3) != 0 || name[3] < '0' || name[3] > '9') return 0;
+    for (const char *p = name + 4; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    return 1;
+}
+
+static int host_max_speed(int dev_dir) {
+    int bus = attribute(dev_dir, "busnum", 10);
+    if (bus < 1 || bus > 999) return -1;
+    char root_parent[64];
+    snprintf(root_parent, sizeof(root_parent), "/sys/bus/usb/devices/usb%d/..", bus);
+    int dir_fd = open(root_parent, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (dir_fd < 0) return -1;
+    DIR *d = fdopendir(dir_fd);
+    if (!d) {
+        close(dir_fd);
+        return -1;
+    }
+    int max_speed = -1;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (!is_usb_root_name(ent->d_name)) continue;
+        int sub = openat(dir_fd, ent->d_name, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+        if (sub < 0) continue;
+        int s = attribute(sub, "speed", 10);
+        close(sub);
+        if (s > max_speed) max_speed = s;
+    }
+    closedir(d);
+    return max_speed;
+}
+
 void print_usb_link(const char *block_path) {
     const char *transport = NULL;
     int dir = usb_parent(block_path, &transport);
     int speed = dir >= 0 ? attribute(dir, "speed", 10) : -1;
+    int host_max = dir >= 0 ? host_max_speed(dir) : -1;
     uint8_t bos[BOS_LIMIT];
     unsigned size = dir >= 0 ? read_bos(dir, bos) : 0;
     if (dir >= 0) close(dir);
     printf("{\"speed\":");
     if (speed > 0) printf("%d", speed); else printf("null");
+    printf(",\"host_max\":");
+    if (host_max > 0) printf("%d", host_max); else printf("null");
     printf(",\"transport\":");
     if (transport) printf("\"%s\"", transport); else printf("null");
     printf(",\"bos\":");

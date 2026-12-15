@@ -148,21 +148,13 @@ object DeviceGroupBuilder {
 
     private fun findDiskNodeForUnencrypted(
         unenc: UnencryptedVolume,
-        existingNodes: Set<String>
+        @Suppress("UNUSED_PARAMETER") existingNodes: Set<String>
     ): String? {
         val dev = unenc.blockDevice
-        if (!dev.isNullOrBlank()) {
+        if (!dev.isNullOrBlank() && dev.startsWith("/dev/block/")) {
             val resolved = DeviceIdentity.resolveParentDiskNode(dev)
             if (resolved.isNotBlank() && !resolved.startsWith("storage:")) {
                 return resolved
-            }
-        }
-        val uuid = unenc.uuid ?: unenc.id
-        // If only 1 physical disk exists, unencrypted removable volume on bus belongs to it
-        if (existingNodes.size == 1) {
-            val singleNode = existingNodes.first()
-            if (singleNode.startsWith("/dev/block/sd") || singleNode.startsWith("/dev/block/nvme")) {
-                return singleNode
             }
         }
         return null

@@ -55,4 +55,45 @@ class UsbLinkTest {
             5
         })
     }
+
+    @Test fun hostMaximumCapsWarningWithoutHidingDeviceCapability() {
+        val plus = bos + byteArrayOf(20, 16, 10, 0, 1, 0, 0, 0, 0, 17, 0, 0,
+            49, 64, 10, 0, -79, 64, 10, 0)
+        plus[2] = 42
+        plus[4] = 3
+
+        // 5 Gbps host + 10 Gbps drive connected at 5 Gbps -> not limited, hostCapped = true
+        val atHostMax = UsbLink.fromHost(5, 1024, plus, hostMaximum = 5000)
+        assertEquals(10000, atHostMax.maximum)
+        assertEquals(5000, atHostMax.hostMaximum)
+        assertEquals(5000, atHostMax.effectiveMaximum)
+        assertEquals(false, atHostMax.limited)
+        assertTrue(atHostMax.hostCapped)
+
+        // 5 Gbps host + 10 Gbps drive connected at 480 Mbps -> limited to 5 Gbps
+        val slowCable = UsbLink.fromHost(3, 512, plus, hostMaximum = 5000)
+        assertEquals(true, slowCable.limited)
+        assertFalse(slowCable.hostCapped)
+
+        // USB 2.0 host at 480 Mbps -> not limited, hostCapped = true
+        val usb2Host = UsbLink.fromHost(3, 512, plus, hostMaximum = 480)
+        assertEquals(false, usb2Host.limited)
+        assertTrue(usb2Host.hostCapped)
+    }
+
+    @Test fun sixteenBitLsmAndTwentyGbpsSspAreSupported() {
+        // LSE = 2 (Mbps, bits 5..4 = 2 => 0x20), LSM = 10000 (0x2710 => 0x10, 0x27)
+        val mbpsPlus = bos + byteArrayOf(20, 16, 10, 0, 1, 0, 0, 0, 0, 17, 0, 0,
+            0x21, 0x40, 0x10, 0x27, 0xA1.toByte(), 0x40, 0x10, 0x27)
+        mbpsPlus[2] = 42
+        mbpsPlus[4] = 3
+        assertEquals(10000, UsbBos.maximum(mbpsPlus, 5000))
+
+        // 20 Gbps SSP (LSE = 3 => Gbps, LSM = 20 = 0x14)
+        val ssp20 = bos + byteArrayOf(20, 16, 10, 0, 1, 0, 0, 0, 0, 17, 0, 0,
+            0x31, 0x40, 20, 0, 0xB1.toByte(), 0x40, 20, 0)
+        ssp20[2] = 42
+        ssp20[4] = 3
+        assertEquals(20000, UsbBos.maximum(ssp20, 10000))
+    }
 }

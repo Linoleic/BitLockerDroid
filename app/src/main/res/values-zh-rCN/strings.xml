@@ -259,6 +259,7 @@
     <string name="usb_speed_estimated">约 %1$s</string>
     <string name="usb_speed_max">设备最高 %1$s</string>
     <string name="usb_speed_limited">当前连接低于设备支持的 %1$s，请检查接口、线缆或转接头。</string>
+    <string name="usb_speed_host_limited">已达本机 USB 上限（%1$s），设备最高支持 %2$s。</string>
     <string name="usb_protocol">USB 传输协议</string>
     <string name="usb_protocol_copied">USB 传输协议已复制</string>
     <string name="usb_protocol_unknown">未知 / 非 USB 总线</string>

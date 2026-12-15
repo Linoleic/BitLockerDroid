@@ -273,7 +273,12 @@ object BitLockerDetector {
                     }
                 }
             } else if (sig == "MSWIN4.1") {
-                metaOffset = readLongLE(sector0, 0x1b8)
+                if (formatGuid(sector0, 0x1a8, uppercase = false) == STATIC_BDE_GUID_TOGO) {
+                    val candidate = readLongLE(sector0, 0x1b8)
+                    if (candidate > 0L && candidate % 512L == 0L) {
+                        metaOffset = candidate
+                    }
+                }
             }
 
             if (metaOffset > 0L) {
@@ -414,27 +419,11 @@ object BitLockerDetector {
         val results = mutableListOf<UnencryptedVolume>()
         val sm = context.getSystemService(android.content.Context.STORAGE_SERVICE) as? android.os.storage.StorageManager ?: return emptyList()
 
-        val mountsMap = mutableMapOf<String, String>()
-        val mountDevMap = mutableMapOf<String, String>()
-        try {
-            java.io.File("/proc/mounts").forEachLine { line ->
-                val parts = line.split("\\s+".toRegex())
-                if (parts.size >= 3) {
-                    val devNode = parts[0]
-                    val mountPoint = parts[1]
-                    val fs = parts[2]
-                    if (mountPoint.startsWith("/storage/") || mountPoint.startsWith("/mnt/media_rw/")) {
-                        mountsMap[mountPoint] = fs
-                        mountDevMap[mountPoint] = devNode
-                        val uuid = mountPoint.substringAfterLast('/')
-                        mountsMap["/storage/$uuid"] = fs
-                        mountDevMap["/storage/$uuid"] = devNode
-                        mountsMap["/mnt/media_rw/$uuid"] = fs
-                        mountDevMap["/mnt/media_rw/$uuid"] = devNode
-                    }
-                }
-            }
-        } catch (_: Exception) {}
+        val (mountsMap, mountDevMap) = try {
+            java.io.File("/proc/mounts").useLines { parseUnencryptedMounts(it) }
+        } catch (_: Exception) {
+            emptyMap<String, String>() to emptyMap<String, String>()
+        }
 
         for (vol in sm.storageVolumes) {
             if (!vol.isRemovable) continue
@@ -478,5 +467,31 @@ object BitLockerDetector {
             LogFile.write("app", "scanUnencryptedVolumes: found unencrypted volume -> $label ($fsType, dev=$blockDev, part=${partInfo.partitionIndex}) at $mountPath, total=$total, free=$free")
         }
         return results
+    }
+
+    internal fun parseUnencryptedMounts(lines: Sequence<String>): Pair<Map<String, String>, Map<String, String>> {
+        val mountsMap = mutableMapOf<String, String>()
+        val mountDevMap = mutableMapOf<String, String>()
+        val ws = Regex("\\s+")
+        for (line in lines) {
+            val parts = line.trim().split(ws)
+            if (parts.size < 3) continue
+            val devNode = parts[0]
+            val mountPoint = parts[1]
+            val fs = parts[2]
+            if (!mountPoint.startsWith("/storage/") && !mountPoint.startsWith("/mnt/media_rw/")) continue
+            val uuid = mountPoint.substringAfterLast('/')
+            val keys = listOf(mountPoint, "/storage/$uuid", "/mnt/media_rw/$uuid")
+            for (k in keys) {
+                val existingFs = mountsMap[k]
+                if (existingFs == null || (existingFs.equals("fuse", ignoreCase = true) && !fs.equals("fuse", ignoreCase = true))) {
+                    mountsMap[k] = fs
+                }
+                if (devNode.startsWith("/dev/block/") && !mountDevMap.containsKey(k)) {
+                    mountDevMap[k] = devNode
+                }
+            }
+        }
+        return mountsMap to mountDevMap
     }
 }

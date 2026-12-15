@@ -74,7 +74,7 @@ class PipelinedUsbCommunication(
     }
 
     /** Called once before publishing the holder, never during storage transfers. */
-    internal fun readLink(): UsbLink {
+    internal fun readLink(deviceName: String? = null): UsbLink {
         val speed = nativeUsbSpeed(deviceConnection.fileDescriptor)
         val bos = runCatching {
             val raw = deviceConnection.rawDescriptors
@@ -83,7 +83,7 @@ class PipelinedUsbCommunication(
                 deviceConnection.controlTransfer(0x80, 6, 0x0f00, 0, bytes, bytes.size, 180)
             }
         }.getOrNull()
-        return UsbLink.fromHost(speed, inEndpoint.maxPacketSize, bos)
+        return UsbLink.fromHost(speed, inEndpoint.maxPacketSize, bos, UsbLink.readHostMaximum(deviceName))
     }
 
     @Synchronized

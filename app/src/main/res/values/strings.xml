@@ -259,6 +259,7 @@
     <string name="usb_speed_estimated">~%1$s</string>
     <string name="usb_speed_max">Device maximum %1$s</string>
     <string name="usb_speed_limited">Connected below the supported %1$s. Check the port, cable or adapter.</string>
+    <string name="usb_speed_host_limited">At host USB limit (%1$s); device supports %2$s.</string>
     <string name="usb_protocol">USB Transmission Protocol</string>
     <string name="usb_protocol_copied">USB transmission protocol copied</string>
     <string name="usb_protocol_unknown">Unknown / Internal Bus</string>
