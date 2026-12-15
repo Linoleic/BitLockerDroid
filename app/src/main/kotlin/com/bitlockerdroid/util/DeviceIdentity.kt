@@ -169,16 +169,28 @@ object DeviceIdentity {
                     if (match != null) "${match.groupValues[1]}:${match.groupValues[2]}" else null
                 }
                 if (devMajMin != null) {
-                    val cmd = "cat /sys/dev/block/$devMajMin/size /sys/dev/block/$devMajMin/../device/vendor /sys/dev/block/$devMajMin/../device/model 2>/dev/null"
+                    val cmd = "s=/sys/dev/block/$devMajMin; " +
+                        "d=\"\$s/device\"; [ -d \"\$d\" ] || d=\"\$s/../device\"; " +
+                        "echo \"size=\$(cat \"\$s/size\" 2>/dev/null)\"; " +
+                        "echo \"vendor=\$(cat \"\$d/vendor\" 2>/dev/null)\"; " +
+                        "echo \"model=\$(cat \"\$d/model\" 2>/dev/null)\""
                     val res = RootAccess.exec(cmd)
-                    val lines = res?.second?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
-                    if (!lines.isNullOrEmpty()) {
-                        val sectors = lines.getOrNull(0)?.toLongOrNull() ?: 0L
-                        if (sectors > 0 && sizeBytes <= 0L) sizeBytes = sectors * 512L
-                        val rootVendor = lines.getOrNull(1).orEmpty()
-                        val rootModel = lines.getOrNull(2).orEmpty()
-                        if (rootVendor.isNotBlank() && vendor.isBlank()) vendor = rootVendor
-                        if (rootModel.isNotBlank() && model.isBlank()) model = rootModel
+                    res?.second?.lines()?.forEach { rawLine ->
+                        val line = rawLine.trim()
+                        when {
+                            line.startsWith("size=") -> {
+                                val sectors = line.removePrefix("size=").trim().toLongOrNull() ?: 0L
+                                if (sectors > 0 && sizeBytes <= 0L) sizeBytes = sectors * 512L
+                            }
+                            line.startsWith("vendor=") -> {
+                                val rootVendor = line.removePrefix("vendor=").trim()
+                                if (rootVendor.isNotBlank() && vendor.isBlank()) vendor = rootVendor
+                            }
+                            line.startsWith("model=") -> {
+                                val rootModel = line.removePrefix("model=").trim()
+                                if (rootModel.isNotBlank() && model.isBlank()) model = rootModel
+                            }
+                        }
                     }
                 }
             }
