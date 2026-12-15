@@ -444,7 +444,7 @@ object RootAccess {
             }
         } else null
         if (installedHash != null && installedHash.contentEquals(openSource().use(::sha256))) {
-            setOwnerOnlyExecutable(target)
+            ensureOwnerOnlyExecutable(target)
             return target.takeIf { it.canExecute() }
         }
 
@@ -472,7 +472,34 @@ object RootAccess {
         }
     }
 
+    private fun ensureOwnerOnlyExecutable(file: File) {
+        val stat = try { android.system.Os.lstat(file.path) } catch (_: Throwable) { null }
+        if (stat != null) {
+            if ((stat.st_mode and 0b111_111_111) != 0b111_000_000) {
+                android.system.Os.chmod(file.path, 0b111_000_000)
+            }
+            return
+        }
+        setOwnerOnlyExecutable(file)
+    }
+
     private fun setOwnerOnlyExecutable(file: File) {
+        val chmodOk = try {
+            android.system.Os.chmod(file.path, 0b111_000_000)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (chmodOk) return
+        try {
+            Files.setPosixFilePermissions(
+                file.toPath(),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")
+            )
+            return
+        } catch (_: UnsupportedOperationException) {
+            // Non-POSIX host (e.g., Windows unit test environment)
+        }
         file.setReadable(false, false)
         file.setReadable(true, true)
         file.setWritable(false, false)

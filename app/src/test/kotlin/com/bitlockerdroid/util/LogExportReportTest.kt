@@ -43,6 +43,17 @@ class LogExportReportTest {
         assertEquals(3, Regex("""\[id#1]""").findAll(out).count())
     }
 
+    @Test fun hidesUnprefixedDocIdsAndPunctuatedUserFilenames() {
+        val raw = """
+            queryDocument: SUCCESS for L29kZXYvYmxvY2svc2RhMQ:a1b2c3d4:5 (1 row)
+            File write failed for /Tax (2025), final.pdf: EIO 0x05 at offset 512
+        """.trimIndent()
+        val out = LogExportRedactor().redact(raw)
+        assertFalse(out.contains("L29kZXYvYmxvY2svc2RhMQ"))
+        assertFalse(out.contains("Tax (2025), final.pdf"))
+        assertTrue(out.contains("EIO 0x05 at offset 512"))
+    }
+
     @Test fun reportKeepsAliasesStableAcrossAppAndCrashSections() {
         val environment = LogExportReport.Environment("1", "16", "tablet", "Non-root", "now")
         val id = "12345678-1234-1234-1234-123456789abc"

@@ -12,6 +12,11 @@ internal object AdbLogExport {
     data class Page(val id: String, val text: String, val nextOffset: Int?)
 
     @Synchronized
+    fun revoke(owner: String) {
+        if (pending?.owner == owner) pending = null
+    }
+
+    @Synchronized
     fun page(owner: String, id: String?, offset: Int, capture: () -> String = LogExportReport::capture): Page {
         val snapshot = if (id == null) {
             require(offset == 0)
@@ -20,6 +25,11 @@ internal object AdbLogExport {
             requireNotNull(pending?.takeIf { it.owner == owner && it.id == id })
         }
         val report = snapshot.report
+        if (report.isEmpty()) {
+            require(offset == 0)
+            pending = null
+            return Page(snapshot.id, "", null)
+        }
         require(offset in report.indices && !report[offset].isLowSurrogate())
         var end = minOf(offset + PAGE_CHARS, report.length)
         if (end < report.length && report[end].isLowSurrogate()) end--

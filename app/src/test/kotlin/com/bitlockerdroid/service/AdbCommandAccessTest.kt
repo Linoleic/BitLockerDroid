@@ -21,4 +21,27 @@ class AdbCommandAccessTest {
         assertFalse(AdbCommandAccess.isCurrent(grant, original.copy(usbDevices = emptySet())))
         assertFalse(AdbCommandAccess.isCurrent(grant, original.copy(usbDevices = setOf("11:replacement"))))
     }
+
+    @Test fun `root authorization rejects swapped card with a different volume guid on same block path`() {
+        val original = AdbCommandAccess.Connection(root = true, usbDevices = emptySet())
+        val authVol = AdbCommandAccess.VolumeTarget(
+            path = "/dev/block/sda1",
+            deviceId = "/dev/block/sda",
+            guid = "11111111-1111-1111-1111-111111111111",
+            label = "Card A",
+            deviceLabel = "Reader",
+            unlocked = false
+        )
+        val grant = AdbCommandAccess.Authorization(
+            id = "grant",
+            deviceId = "/dev/block/sda",
+            deviceLabel = "Reader",
+            capabilities = emptySet(),
+            connection = original,
+            authorizedVolumeIds = setOf(authVol.id)
+        )
+        assertTrue(AdbCommandAccess.isVolumeAllowed(grant, authVol.copy(unlocked = true)))
+        val swapped = authVol.copy(guid = "22222222-2222-2222-2222-222222222222", label = "Card B")
+        assertFalse(AdbCommandAccess.isVolumeAllowed(grant, swapped))
+    }
 }

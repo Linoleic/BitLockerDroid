@@ -25,7 +25,8 @@ internal object AdbCommandAccess {
         val deviceId: String,
         val deviceLabel: String,
         val capabilities: Set<Capability>,
-        internal val connection: Connection
+        internal val connection: Connection,
+        internal val authorizedVolumeIds: Set<String> = emptySet()
     )
 
     data class UnlockRequest(
@@ -115,7 +116,7 @@ internal object AdbCommandAccess {
         val captured = device.connection ?: return false
         if (device !in targets(context) || captured != connection(context)) return false
         val grant = Authorization(UUID.randomUUID().toString(), device.id, device.label,
-            capabilities.toSet(), captured)
+            capabilities.toSet(), captured, device.volumeIds.toSet())
         val previous = synchronized(lock) {
             val old = mutableAuthorization.value
             // A revoke or a replacement while the device list was loading invalidates this edit.
@@ -124,7 +125,10 @@ internal object AdbCommandAccess {
             mutableAuthorization.value = grant
             old
         }
-        previous?.let { AdbBenchmarkJobs.revoke(it.id) }
+        previous?.let {
+            AdbBenchmarkJobs.revoke(it.id)
+            AdbLogExport.revoke(it.id)
+        }
         return true
     }
 
@@ -139,7 +143,10 @@ internal object AdbCommandAccess {
             if (mutablePendingUnlock.value?.owner == id) mutablePendingUnlock.value = null
             true
         }
-        if (revoked) AdbBenchmarkJobs.revoke(id)
+        if (revoked) {
+            AdbBenchmarkJobs.revoke(id)
+            AdbLogExport.revoke(id)
+        }
     }
 
     internal fun current(context: Context): Authorization? {
@@ -152,6 +159,12 @@ internal object AdbCommandAccess {
     }
 
     internal fun isCurrent(grant: Authorization, connection: Connection): Boolean = grant.connection == connection
+
+    internal fun isVolumeAllowed(grant: Authorization, volume: VolumeTarget): Boolean {
+        if (volume.deviceId != grant.deviceId) return false
+        if (grant.authorizedVolumeIds.isEmpty()) return true
+        return volume.id in grant.authorizedVolumeIds || volume.path in grant.authorizedVolumeIds
+    }
 
     internal fun onUsbTopologyChanged(context: Context) {
         current(context)

@@ -146,7 +146,10 @@ object AdbBenchmarkJobs {
     }
 
     fun revoke(owner: String) {
-        val record = synchronized(lock) { active?.takeIf { it.owner == owner } } ?: return
+        val record = synchronized(lock) {
+            if (active?.owner != owner && latest?.owner == owner) latest = null
+            active?.takeIf { it.owner == owner }
+        } ?: return
         synchronized(lock) {
             if (active === record && (record.state == "queued" || record.state == "running")) {
                 record.state = "cancelling"

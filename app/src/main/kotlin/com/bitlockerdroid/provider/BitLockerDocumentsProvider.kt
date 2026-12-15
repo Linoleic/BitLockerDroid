@@ -286,7 +286,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
 
         fun volumes(): List<AdbCommandAccess.VolumeTarget> {
             if (!isCurrent()) throw SecurityException("ADB command authorization is no longer active")
-            return AdbCommandAccess.volumes(appContext).filter { it.deviceId == grant.deviceId }
+            return AdbCommandAccess.volumes(appContext).filter { AdbCommandAccess.isVolumeAllowed(grant, it) }
         }
 
         fun volume(path: String): AdbCommandAccess.VolumeTarget =
@@ -312,13 +312,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
         if (!AdbCommands.isAdbCaller(callerUid)) throw SecurityException("Unauthorized provider call: $method")
         val capability = when (method) {
-            "create_document", "delete_document", "rename_document", "copy_document", "move_document" ->
+            "create_document", "delete_document", "rename_document", "copy_document", "move_document", "search_documents" ->
                 Capability.FILE_WRITE
             "unlock_volume" -> Capability.UNLOCK_WITH_CREDENTIAL
             "lock_volume" -> Capability.CLOSE
             "set_mount_read_only", "switch_mode_and_restart", "set_hardware_crypto", "set_hardware_accel",
             "set_hardware_aes", "set_hardware_sha2" -> Capability.CONFIGURE_APP
-            "get_volumes_info", "refresh_scan", "search_documents", "run_benchmark", "get_hardware_crypto",
+            "get_volumes_info", "refresh_scan", "run_benchmark", "get_hardware_crypto",
             "get_hardware_accel", "get_hardware_aes", "get_hardware_sha2", "benchmark_key_stretching" -> null
             else -> throw SecurityException("Unauthorized provider call: $method")
         }
@@ -571,10 +571,16 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             out.putBoolean("success", true)
             return out
         }
+        fun booleanArgument(key: String): Boolean {
+            if (extras?.containsKey(key) != true) return requireNotNull(arg?.toBooleanStrictOrNull())
+            // Android's typed Bundle getter silently returns the default on a type mismatch.
+            require(extras.getBoolean(key, true) == extras.getBoolean(key, false))
+            return extras.getBoolean(key)
+        }
         if (method == "set_mount_read_only") {
             val devPath = extras?.getString("device_path") ?: arg?.takeUnless { it == "true" || it == "false" }
             val guid = extras?.getString("guid")
-            val ro = if (extras != null && extras.containsKey("read_only")) extras.getBoolean("read_only") else (arg == "true")
+            val ro = booleanArgument("read_only")
             if (!devPath.isNullOrBlank() || !guid.isNullOrBlank()) {
                 if (scope != null) {
                     val target = scope.volumes().singleOrNull {
@@ -586,18 +592,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                     PreferenceHelper.setVolumeReadOnly(appContext, guid, devPath, ro)
                 }
             } else {
+                if (scope != null) throw SecurityException("Target volume is required for ADB read-only changes")
                 PreferenceHelper.mountReadOnly = ro
             }
             notifyRootsChanged(appContext)
             val out = Bundle()
             out.putBoolean("read_only", ro)
             return out
-        }
-        fun booleanArgument(key: String): Boolean {
-            if (extras?.containsKey(key) != true) return requireNotNull(arg?.toBooleanStrictOrNull())
-            // Android's typed Bundle getter silently returns the default on a type mismatch.
-            require(extras.getBoolean(key, true) == extras.getBoolean(key, false))
-            return extras.getBoolean(key)
         }
         if (method == "switch_mode_and_restart") {
             val target = booleanArgument("target_root")

@@ -60,6 +60,7 @@ internal class LogExportRedactor {
             "${match.groupValues[1]}=" + if (safeNode) value else alias("value", value)
         }
         text = REFERENCE.replace(text) { "${it.groupValues[1]}=${alias("value", it.groupValues[2])}" }
+        text = UNPREFIXED_DOC_ID.replace(text) { alias("docId", it.value) }
         text = CLOSE_LABEL.replace(text) { "${it.groupValues[1]}[label], guid=" }
         text = UNENCRYPTED_LABEL.replace(text, "volume -> [label] (")
         text = REJECTED_NAME.replace(text, "renameDocument: rejecting internal backup/rollback name: [name]")
@@ -80,9 +81,10 @@ internal class LogExportRedactor {
         private val PRIVATE_TEXT = Regex("""\b(displayName|query)=([^\r\n]*)""")
         private val ARG = Regex("""\b(arg)=([^\r\n]*)""")
         private val REFERENCE = Regex("""\b(docId|rootId|parent|child)=([^\s,;)]+)""")
+        private val UNPREFIXED_DOC_ID = Regex("""(?<![\w/:=])[A-Za-z0-9_-]{12,}:[0-9a-fA-F]{6,16}:[0-9a-fA-F]+(?:/[^\s,;)]+)?""")
         private val CLOSE_LABEL = Regex("""(closing (?:/dev/\S+|usb://\S+) \()[^\r\n,]*, guid=""")
         private val UNENCRYPTED_LABEL = Regex("""volume -> [^\r\n(]*\(""")
         private val REJECTED_NAME = Regex("""renameDocument: rejecting internal backup/rollback name: [^\r\n]*""")
-        private val PATH = Regex("""(?<![\w:/])/(?:dev/(?:block|bus/usb)|sys|proc)(?:/[\w.:-]+)*|(?<![\w:/])/(?!/)[^\r\n,;"'<>():]*""")
+        private val PATH = Regex("""(?<![\w:/])/(?:dev/(?:block|bus/usb)|sys|proc)(?:/[\w.:-]+)*|(?<![\w:/])/(?!/)(?:[^\r\n<>":]|:(?!\s))*""")
     }
 }

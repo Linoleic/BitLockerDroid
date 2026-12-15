@@ -97,7 +97,7 @@ internal object AdbCommands {
         }
 
         fun allowedVolumes(): List<VolumeTarget> = AdbCommandAccess.volumes(context, cachedOnly = operation in diagnosticQueries)
-            .filter { it.deviceId == grant.deviceId }
+            .filter { AdbCommandAccess.isVolumeAllowed(grant, it) }
 
         fun volume(): VolumeTarget {
             val id = requiredTarget(args)
@@ -117,7 +117,7 @@ internal object AdbCommands {
             }
             "log.export" -> {
                 checkCapability(Capability.EXPORT_LOG)
-                val page = AdbLogExport.page(owner, args.getString("snapshot_id"), args.getInt("offset", 0))
+                val page = AdbLogExport.page(owner, strictString(args, "snapshot_id"), strictInt(args, "offset", 0))
                 requireCommand(AdbCommandAccess.current(context)?.id == owner,
                     "AUTHORIZATION_REQUIRED", "ADB command access has ended")
                 JSONObject().put("snapshot_id", page.id).put("text", page.text)
@@ -187,10 +187,10 @@ internal object AdbCommands {
                     .put("ms", result.ms).put("hw_enabled", result.hardware)
             }
             "bench.run" -> {
-                val write = args.getBoolean("write", false)
+                val write = strictBoolean(args, "write", false)
                 if (write) checkCapability(Capability.WRITE_BENCHMARK)
                 // Bundle getters otherwise silently substitute defaults for mistyped extras.
-                fun integer(name: String) = if (args.containsKey(name)) args.getInt(name, -1) else null
+                fun integer(name: String) = if (args.containsKey(name)) strictInt(args, name, -1) else null
                 val plan = BenchmarkPlan.create(
                     profile = if (args.containsKey("profile")) required(args, "profile") else "quick",
                     warmup = integer("warmup"),
@@ -208,7 +208,7 @@ internal object AdbCommands {
                         (!write || !PreferenceHelper.isVolumeReadOnly(context, target.guid, target.path))
                 }
             }
-            "bench.status" -> AdbBenchmarkJobs.status(owner, args.getString("job_id"))
+            "bench.status" -> AdbBenchmarkJobs.status(owner, strictString(args, "job_id"))
             "bench.cancel" -> AdbBenchmarkJobs.cancel(owner, required(args, "job_id"))
             "bench.export" -> AdbBenchmarkJobs.export(owner, required(args, "job_id"))
             else -> error("Unrecognized command")
@@ -240,6 +240,23 @@ internal object AdbCommands {
         } finally {
             android.os.Binder.restoreCallingIdentity(identity)
         }
+    }
+
+    private fun strictBoolean(args: Bundle, key: String, default: Boolean): Boolean {
+        if (!args.containsKey(key)) return default
+        require(args.getBoolean(key, true) == args.getBoolean(key, false))
+        return args.getBoolean(key, default)
+    }
+
+    private fun strictInt(args: Bundle, key: String, default: Int): Int {
+        if (!args.containsKey(key)) return default
+        require(args.getInt(key, Int.MIN_VALUE) == args.getInt(key, Int.MAX_VALUE))
+        return args.getInt(key, default)
+    }
+
+    private fun strictString(args: Bundle, key: String): String? {
+        if (!args.containsKey(key)) return null
+        return requireNotNull(args.getString(key))
     }
 
     private fun requiredTarget(args: Bundle): String {
