@@ -211,7 +211,7 @@ class ExFatReader(
 
         // If this is a position-based synthetic ref (high bit 0x40):
         if ((ref and 0x4000000000000000L) != 0L) {
-            val cluster = (ref ushr 24) and 0xFFFFFFL
+            val cluster = (ref ushr 30) and 0xFFFFFFFFL
             if (isValidCluster(cluster)) {
                 try {
                     listDirectory(cluster)
@@ -351,7 +351,7 @@ class ExFatReader(
         } else {
             fullString.trimEnd('\u0000')
         }
-        val startRef = 0x4000000000000000L or ((cluster and 0xFFFFFFL) shl 24) or (start.toLong() and 0xFFFFFFL)
+        val startRef = 0x4000000000000000L or ((cluster and 0xFFFFFFFFL) shl 30) or (start.toLong() and 0x3FFFFFFFL)
         val ref = if (firstCluster >= 2) firstCluster else startRef
         val modTime = le16(buf, start + 12)
         val modDate = le16(buf, start + 14)

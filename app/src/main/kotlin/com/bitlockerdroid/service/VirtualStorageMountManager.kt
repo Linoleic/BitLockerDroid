@@ -466,9 +466,19 @@ object VirtualStorageMountManager {
             }
             if (!exited) throw java.io.IOException("Virtual mount is still closing; eject was cancelled")
         }
-        activeMounts.entries.removeIf { it.value.mountPoint == info.mountPoint }
+        val affectedPaths = mutableSetOf(devicePath, info.devicePath)
+        activeMounts.entries.removeIf { entry ->
+            val matches = entry.value.mountPoint == info.mountPoint || entry.value.volumeGuid == info.volumeGuid
+            if (matches) affectedPaths.add(entry.key)
+            matches
+        }
         RootAccess.exec("rmdir '${info.mountPoint}' 2>/dev/null")
+        val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
+        openCores.forEach { core -> runCatching { core.invalidateAfterVirtualUnmount() } }
         notifyStateChanged()
+        if (openCores.isNotEmpty()) {
+            runCatching { BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app) }
+        }
     }
 
     /** Unmounts a virtual storage mount point during best-effort cleanup. */
@@ -478,6 +488,7 @@ object VirtualStorageMountManager {
             ?: activeMounts.values.firstOrNull { it.devicePath == devicePath }
         val affectedPaths = mutableSetOf(devicePath)
         if (info != null) {
+            affectedPaths.add(info.devicePath)
             activeMounts.entries.removeIf { entry ->
                 val matches = entry.value.mountPoint == info.mountPoint || entry.value.volumeGuid == info.volumeGuid
                 if (matches) affectedPaths.add(entry.key)
@@ -518,10 +529,10 @@ object VirtualStorageMountManager {
         } finally {
             // Once FUSE stops, SAF must drop data cached before its last writes.
             val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
-            openCores.forEach(DislockerCore::invalidateAfterVirtualUnmount)
+            openCores.forEach { core -> runCatching { core.invalidateAfterVirtualUnmount() } }
             notifyStateChanged()
             if (openCores.isNotEmpty()) {
-                BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app)
+                runCatching { BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app) }
             }
         }
     }

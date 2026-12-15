@@ -268,7 +268,7 @@ class Fat32Reader(
 
         // If this is a position-based synthetic ref (high bit 0x40):
         if ((ref and 0x4000000000000000L) != 0L) {
-            val cluster = (ref ushr 24) and 0xFFFFFFL
+            val cluster = (ref ushr 30) and 0xFFFFFFFFL
             if (isValidCluster(cluster)) {
                 try {
                     listDirectory(cluster)
@@ -369,7 +369,7 @@ class Fat32Reader(
             val writeDate = le16(e, 24)
             val lastModified = VolumeTimestampUtil.dosDateTimeToMillis(writeDate, writeTime)
 
-            val posRef = 0x4000000000000000L or ((cluster and 0xFFFFFFL) shl 24) or (pos.toLong() and 0xFFFFFFL)
+            val posRef = 0x4000000000000000L or ((cluster and 0xFFFFFFFFL) shl 30) or (pos.toLong() and 0x3FFFFFFFL)
             val ref = if (firstCluster >= 2) firstCluster else posRef
             val entry = VolumeEntry(ref, isDir, name, size, lastModified)
             entryCache[ref] = entry

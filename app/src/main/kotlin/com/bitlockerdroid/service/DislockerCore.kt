@@ -32,8 +32,12 @@ class DislockerCore private constructor(
     private val readerDelegate = lazy { buildReader() }
     val reader: VolumeReader by readerDelegate
     internal val cachedReader: VolumeReader? get() = if (readerDelegate.isInitialized()) reader else null
-    private val writerDelegate = lazy {
-        try {
+    @Volatile
+    private var cachedWriter: com.bitlockerdroid.ntfs.VolumeWriter? = null
+    private var writerInitialized = false
+
+    private fun createWriter(): com.bitlockerdroid.ntfs.VolumeWriter? {
+        return try {
             val app = try { com.bitlockerdroid.util.ContextProvider.app } catch (_: Throwable) { null }
             val isRo = if (app != null) {
                 com.bitlockerdroid.util.PreferenceHelper.isVolumeReadOnly(app, volumeGuid, devicePath)
@@ -64,10 +68,15 @@ class DislockerCore private constructor(
             null
         }
     }
+
     val writer: com.bitlockerdroid.ntfs.VolumeWriter?
         get() = synchronized(this) {
             if (closed) throw java.io.IOException("Volume session is already closed")
-            writerDelegate.value
+            if (!writerInitialized) {
+                cachedWriter = createWriter()
+                writerInitialized = true
+            }
+            cachedWriter
         }
 
     val ntfsWriter: com.bitlockerdroid.ntfs.NtfsWriter?
@@ -215,9 +224,12 @@ class DislockerCore private constructor(
         val found = findPathRecursive(reader.rootRef, "/", lookup)
             ?: if (effRecord != record) findPathRecursive(reader.rootRef, "/", record) else null
         if (found != null) {
+            pathCache[lookup] = found
             pathCache[effRecord] = found
             pathCache[record] = found
-            pathToRecord[found] = effRecord
+            pathToRecord[found] = lookup
+            if (lookup != effRecord) setRecordAlias(effRecord, lookup)
+            if (lookup != record) setRecordAlias(record, lookup)
             return found
         }
         return null
@@ -393,9 +405,9 @@ class DislockerCore private constructor(
     /** Checks write capability without creating a writer for display. */
     fun canWriteWithoutInitializingWriter(readerSupportsWrite: Boolean): Boolean = synchronized(this) {
         if (closed) return@synchronized false
-        if (!writerDelegate.isInitialized()) return@synchronized readerSupportsWrite
+        if (!writerInitialized) return@synchronized readerSupportsWrite
         try {
-            writerDelegate.value?.isMounted == true
+            cachedWriter?.isMounted == true
         } catch (e: Exception) {
             Log.w(TAG, "Could not inspect initialized volume writer", e)
             false
@@ -431,7 +443,7 @@ class DislockerCore private constructor(
         spaceCache.invalidate()
         cachedSource.clear()
         createdEntries.clear()
-        reader.invalidateCache()
+        cachedReader?.invalidateCache()
     }
 
     /** The FUSE process may have deleted, moved or reallocated entries without
@@ -440,6 +452,18 @@ class DislockerCore private constructor(
     fun invalidateAfterVirtualUnmount() {
         invalidateLocalCacheOnly()
         clearDocumentMappings()
+        invalidateWriter()
+    }
+
+    private fun invalidateWriter() = synchronized(this) {
+        if (closed || !writerInitialized) return@synchronized
+        val staleWriter = cachedWriter
+        cachedWriter = null
+        writerInitialized = false
+        if (staleWriter != null) {
+            runCatching { staleWriter.close() }
+                .onFailure { Log.w(TAG, "Failed to close stale writer after virtual unmount", it) }
+        }
     }
 
     private fun clearDocumentMappings() {
@@ -511,8 +535,8 @@ class DislockerCore private constructor(
     private fun flush(timing: VolumeCloseTiming) {
         if (closed) throw java.io.IOException("Volume session is already closed")
         if (usbSession?.isTransportHealthy == false) throw java.io.IOException("USB transport failed; reconnect required before safe eject")
-        if (writerDelegate.isInitialized()) {
-            val mountedWriter = writer
+        if (writerInitialized) {
+            val mountedWriter = cachedWriter
             if (mountedWriter?.isMounted == true) {
                 timing.stage("filesystem_sync") {
                     if (!mountedWriter.sync()) throw java.io.IOException("Could not flush filesystem data")
@@ -556,9 +580,12 @@ class DislockerCore private constructor(
         }
         if (!reportFailure) cleanup { flush(timing) }
         closed = true
-        if (writerDelegate.isInitialized()) {
+        if (writerInitialized) {
+            val staleWriter = cachedWriter
+            cachedWriter = null
+            writerInitialized = false
             cleanup {
-                writerDelegate.value?.let { writer -> timing.stage("writer_close") { writer.close() } }
+                staleWriter?.let { writer -> timing.stage("writer_close") { writer.close() } }
             }
         }
         cachedSource.clear()

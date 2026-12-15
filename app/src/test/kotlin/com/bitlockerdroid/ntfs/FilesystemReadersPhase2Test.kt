@@ -314,4 +314,13 @@ class FilesystemReadersPhase2Test {
         // Reading an unindexed cluster with self-loop stops after 1 cluster = 512 bytes
         assertEquals(512, reader.readFile(6L, 0L, buf, 0, buf.size))
     }
+
+    @Test
+    fun thirtyTwoBitClusterSyntheticIdsDoNotTruncate() {
+        val highCluster = 0x02000005L // > 24-bit (16,777,216)
+        val startOffset = 128L
+        val packed = 0x4000000000000000L or ((highCluster and 0xFFFFFFFFL) shl 30) or (startOffset and 0x3FFFFFFFL)
+        assertEquals(highCluster, (packed ushr 30) and 0xFFFFFFFFL)
+        assertEquals(startOffset, packed and 0x3FFFFFFFL)
+    }
 }

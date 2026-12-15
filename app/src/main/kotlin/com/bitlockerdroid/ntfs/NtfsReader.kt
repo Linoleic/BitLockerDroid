@@ -115,9 +115,12 @@ class NtfsReader(
         for (attr in record.attributes.filterIsInstance<NonResidentDataAttribute>().filter { it.name.isEmpty() }) {
             if (!add(attr)) return null
         }
-        for (entry in loadAttributeList(record).orEmpty().filter { it.type == NtfsFileRecord.TYPE_DATA && it.name.isEmpty() }) {
+        val hasAttrList = record.attributeList != null ||
+            record.attributes.any { it is NonResidentAttributeListAttribute }
+        val attrList = if (hasAttrList) loadAttributeList(record) ?: return null else emptyList()
+        for (entry in attrList.filter { it.type == NtfsFileRecord.TYPE_DATA && it.name.isEmpty() }) {
             val number = entry.mftReference and 0x0000FFFFFFFFFFFFL
-            val child = if (number == record.recordNumber) record else readRecord(number) ?: continue
+            val child = if (number == record.recordNumber) record else readRecord(number) ?: return null
             val attr = child.attributes.filterIsInstance<NonResidentDataAttribute>().firstOrNull {
                 it.name.isEmpty() && it.lowestVcn == entry.lowestVcn && it.instance == entry.instance
             } ?: return null
@@ -126,7 +129,7 @@ class NtfsReader(
         val runs = ArrayList<DataRun>()
         var nextVcn = 0L
         for (extent in extents.values) {
-            if (extent.lowestVcn != nextVcn) break
+            if (extent.lowestVcn != nextVcn) return null
             runs.addAll(extent.runs)
             nextVcn = extent.highestVcn + 1L
         }
@@ -304,28 +307,18 @@ class NtfsReader(
         return written == dst.size
     }
 
-    /** Non-resident lists are streams too; read individual entries rather than allocating their declared size. */
+    /** Non-resident lists are streams too; cap size and read in a single buffered transfer. */
     private fun loadAttributeList(record: NtfsFileRecord): List<AttributeListEntry>? {
         record.attributeList?.let { return it }
         val attr = record.attributes.filterIsInstance<NonResidentAttributeListAttribute>().firstOrNull() ?: return null
-        if (attr.lowestVcn != 0L || attr.size < 0L || attr.size > source.size ||
+        val maxAttrListBytes = 1024L * 1024L
+        if (attr.lowestVcn != 0L || attr.size < 0L || attr.size > maxAttrListBytes || attr.size > source.size ||
             !validExtent(attr.runs, attr.lowestVcn, attr.highestVcn)) return null
         val allocatedBytes = (attr.highestVcn + 1L) * boot.clusterSize
         if (attr.size > allocatedBytes) return null
-        val entries = ArrayList<AttributeListEntry>()
-        val header = ByteArray(26)
-        var offset = 0L
-        while (offset < attr.size) {
-            if (attr.size - offset < header.size || !readMappedBytes(attr.runs, offset, header)) return null
-            val length = le16(header, 4)
-            if (length < header.size || length > attr.size - offset) return null
-            val entry = ByteArray(length)
-            if (!readMappedBytes(attr.runs, offset, entry)) return null
-            val parsed = NtfsFileRecordParser.parseAttributeList(entry, 0, length) ?: return null
-            entries.addAll(parsed)
-            offset += length
-        }
-        return entries
+        val listBytes = ByteArray(attr.size.toInt())
+        if (!readMappedBytes(attr.runs, 0L, listBytes)) return null
+        return NtfsFileRecordParser.parseAttributeList(listBytes, 0, listBytes.size)
     }
 
     private fun getMftMapping(): MftMapping? {
