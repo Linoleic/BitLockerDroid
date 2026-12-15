@@ -1076,17 +1076,17 @@ object UsbStorageManager {
             iface.interfaceClass == 8 && iface.interfaceProtocol == 0x62
         }
 
-    internal fun kernelHandoffResetTarget(): Int? {
-        val holder = activeDevices.values.singleOrNull() ?: return null
-        if (!holder.hasCachedBitLockerPartitions) return null
-        return holder.usbDevice.deviceId.takeIf {
-            UsbKernelHandoffPolicy.needsReset(holder.usbDevice.vendorId, holder.usbDevice.productId, exposesUas(holder))
-        }
-    }
+    internal fun kernelHandoffResetTargets(): List<Int> =
+        activeDevices.values
+            .filter { holder ->
+                holder.hasCachedBitLockerPartitions &&
+                    UsbKernelHandoffPolicy.needsReset(holder.usbDevice.vendorId, holder.usbDevice.productId, exposesUas(holder))
+            }
+            .map { it.usbDevice.deviceId }
+            .sorted()
 
     internal fun validateKernelHandoffTarget(deviceId: Int) {
         val holder = activeDevices[deviceId] ?: throw java.io.IOException("USB device not connected")
-        check(activeDevices.size == 1) { "Kernel handoff requires one USB storage connection" }
         check(holder.hasCachedBitLockerPartitions && UsbKernelHandoffPolicy.needsReset(
             holder.usbDevice.vendorId, holder.usbDevice.productId, exposesUas(holder)
         )) { "USB device is not a verified kernel handoff target" }
@@ -1102,8 +1102,10 @@ object UsbStorageManager {
                 check(holder.transportHealthy) { "USB transport is not healthy" }
                 synchronized(holder.scsiLock) {
                     val syncCdb = byteArrayOf(0x35.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                    check(sendScsiCommandNoData(holder.communication, syncCdb, 0x1101)) {
-                        "SCSI cache flush failed; reset aborted"
+                    for ((index, lun) in holder.scsiDevices.keys.sorted().withIndex()) {
+                        check(sendScsiCommandNoData(holder.communication, syncCdb, 0x1101 + index, lun = lun)) {
+                            "SCSI cache flush failed on LUN $lun; reset aborted"
+                        }
                     }
                     val communication = holder.communication as? PipelinedUsbCommunication
                         ?: throw java.io.IOException("Unexpected USB transport")

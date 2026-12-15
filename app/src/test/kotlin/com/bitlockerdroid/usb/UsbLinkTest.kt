@@ -104,4 +104,29 @@ class UsbLinkTest {
         assertEquals(20000, UsbLink.parseDtMaximumSpeed("super-speed-plus-gen2x2\u0000"))
         assertNull(UsbLink.parseDtMaximumSpeed("unknown-speed"))
     }
+
+    @Test fun readHostMaximumFromBusDirCapsByAncestorDeviceTreeAndFallsBackToDirectBusSpeed() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("usblink-dt-test").toFile()
+        try {
+            val dwc3 = java.io.File(tempRoot, "a600000.dwc3").apply { mkdirs() }
+            java.io.File(dwc3, "of_node").apply { mkdirs() }.let {
+                java.io.File(it, "maximum-speed").writeText("super-speed\u0000")
+            }
+            val xhci = java.io.File(dwc3, "xhci-hcd.2.auto").apply { mkdirs() }
+            val usb1 = java.io.File(xhci, "usb1").apply { mkdirs() }
+            val usb2 = java.io.File(xhci, "usb2").apply { mkdirs() }
+            java.io.File(usb1, "speed").writeText("480\n")
+            java.io.File(usb2, "speed").writeText("10000\n")
+
+            assertEquals(5000, UsbLink.readHostMaximumFromBusDir(usb2, usb2))
+
+            // Fallback when parent has no usb* sibling directories (or readdir unavailable).
+            val isolatedRoot = java.io.File(tempRoot, "isolated").apply { mkdirs() }
+            val busLink = java.io.File(isolatedRoot, "bus_node").apply { mkdirs() }
+            java.io.File(busLink, "speed").writeText("5000\n")
+            assertEquals(5000, UsbLink.readHostMaximumFromBusDir(busLink, busLink))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

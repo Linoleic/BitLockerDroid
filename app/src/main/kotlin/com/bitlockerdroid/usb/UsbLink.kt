@@ -56,36 +56,57 @@ data class UsbLink(
             }
         }
 
+        internal fun readHostMaximumFromBusDir(
+            busDir: java.io.File,
+            resolvedBusDir: java.io.File? = null
+        ): Int? = runCatching {
+            val resolved = resolvedBusDir
+                ?: runCatching { busDir.canonicalFile }.getOrNull()
+                ?: busDir
+            val rootParent = resolved.parentFile
+            val usbRootRegex = Regex("""usb\d+""")
+            var maxSpeed: Int? = null
+            rootParent?.listFiles()?.forEach { child ->
+                if (usbRootRegex.matches(child.name)) {
+                    val s = runCatching { java.io.File(child, "speed").readText().trim().toIntOrNull() }.getOrNull()
+                    if (s != null && s > 0 && (maxSpeed == null || s > maxSpeed!!)) {
+                        maxSpeed = s
+                    }
+                }
+            }
+            if (maxSpeed == null) {
+                for (candidate in listOf(busDir, resolved)) {
+                    val s = runCatching { java.io.File(candidate, "speed").readText().trim().toIntOrNull() }.getOrNull()
+                    if (s != null && s > 0 && (maxSpeed == null || s > maxSpeed!!)) {
+                        maxSpeed = s
+                    }
+                }
+            }
+            var dtCap: Int? = null
+            var cur: java.io.File? = rootParent
+            repeat(4) {
+                val dir = cur ?: return@repeat
+                val dtFile = java.io.File(dir, "of_node/maximum-speed")
+                val parsed = runCatching { if (dtFile.exists()) parseDtMaximumSpeed(dtFile.readText()) else null }.getOrNull()
+                if (parsed != null && (dtCap == null || parsed < dtCap!!)) {
+                    dtCap = parsed
+                }
+                cur = dir.parentFile
+            }
+            if (dtCap != null && (maxSpeed == null || dtCap!! < maxSpeed!!)) dtCap else maxSpeed
+        }.getOrNull()
+
         internal fun readHostMaximum(usbDeviceName: String?): Int? {
             if (usbDeviceName.isNullOrBlank()) return null
             val parts = usbDeviceName.trimEnd('/').split('/')
             val bus = parts.getOrNull(parts.size - 2)?.toIntOrNull()?.takeIf { it in 1..999 } ?: return null
-            return runCatching {
-                val rootParent = java.io.File("/sys/bus/usb/devices/usb$bus").canonicalFile.parentFile ?: return@runCatching null
-                val usbRootRegex = Regex("""usb\d+""")
-                var maxSpeed: Int? = null
-                rootParent.listFiles()?.forEach { child ->
-                    if (usbRootRegex.matches(child.name)) {
-                        val speedFile = java.io.File(child, "speed")
-                        val s = runCatching { speedFile.readText().trim().toIntOrNull() }.getOrNull()
-                        if (s != null && s > 0 && (maxSpeed == null || s > maxSpeed!!)) {
-                            maxSpeed = s
-                        }
-                    }
-                }
-                var dtCap: Int? = null
-                var cur: java.io.File? = rootParent
-                repeat(3) {
-                    val dir = cur ?: return@repeat
-                    val dtFile = java.io.File(dir, "of_node/maximum-speed")
-                    val parsed = runCatching { if (dtFile.exists()) parseDtMaximumSpeed(dtFile.readText()) else null }.getOrNull()
-                    if (parsed != null && (dtCap == null || parsed < dtCap!!)) {
-                        dtCap = parsed
-                    }
-                    cur = dir.parentFile
-                }
-                if (dtCap != null && (maxSpeed == null || dtCap!! < maxSpeed!!)) dtCap else maxSpeed
-            }.getOrNull()
+            val busDir = java.io.File("/sys/bus/usb/devices/usb$bus")
+            val resolved = runCatching { busDir.canonicalFile }.getOrNull()
+                ?: runCatching {
+                    val linkTarget = android.system.Os.readlink(busDir.path)
+                    java.io.File("/sys/bus/usb/devices", linkTarget).canonicalFile
+                }.getOrNull()
+            return readHostMaximumFromBusDir(busDir, resolved)
         }
     }
 }

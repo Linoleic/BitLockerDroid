@@ -927,17 +927,12 @@ object UnlockManager {
     }
 
     /** Already inside the transition gate: no new scan or worker can enter here. */
-    private fun prepareUsbKernelHandoff(deviceId: Int) {
-        com.bitlockerdroid.usb.UsbStorageManager.validateKernelHandoffTarget(deviceId)
-        val paths = synchronized(lock) { sessions.keys.toList() }
-        check(paths.all { it.startsWith("usb://$deviceId/") }) {
-            "Another disk has open volume sessions"
-        }
-        paths.forEach {
-            closeVolume(it, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
-        }
+    private fun prepareUsbKernelHandoff(targets: List<Int>) {
         check(synchronized(lock) { sessions.isEmpty() }) { "Volume sessions remain open" }
-        com.bitlockerdroid.usb.UsbStorageManager.resetAndReleaseForKernelHandoff(deviceId)
+        for (deviceId in targets) {
+            com.bitlockerdroid.usb.UsbStorageManager.validateKernelHandoffTarget(deviceId)
+            com.bitlockerdroid.usb.UsbStorageManager.resetAndReleaseForKernelHandoff(deviceId)
+        }
     }
 
     /** Quiesces sessions and shared USB state before changing connection mode. */
@@ -945,18 +940,18 @@ object UnlockManager {
         ProcessSessionTransition.gate.prepare {
             // Validate ADB scope after blocking new sessions, before closing any volume.
             beforeClose()
-            val handoffTarget = if (!PreferenceHelper.useRootAccess && targetRoot) {
-                com.bitlockerdroid.usb.UsbStorageManager.kernelHandoffResetTarget()
-            } else null
-            if (handoffTarget != null) {
-                prepareUsbKernelHandoff(handoffTarget)
-            } else {
-                // A mode change hands the same disk to another backend; STOP UNIT
-                // and disk offlining belong only to an explicit user eject.
-                val paths = synchronized(lock) { sessions.keys.toList() }
-                paths.forEach {
-                    closeVolume(it, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
-                }
+            // A mode change hands disks to another backend; STOP UNIT
+            // and disk offlining belong only to an explicit user eject.
+            val paths = synchronized(lock) { sessions.keys.toList() }
+            paths.forEach {
+                closeVolume(it, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
+            }
+            check(synchronized(lock) { sessions.isEmpty() }) { "Volume sessions remain open" }
+            val handoffTargets = if (!PreferenceHelper.useRootAccess && targetRoot) {
+                com.bitlockerdroid.usb.UsbStorageManager.kernelHandoffResetTargets()
+            } else emptyList()
+            if (handoffTargets.isNotEmpty()) {
+                prepareUsbKernelHandoff(handoffTargets)
             }
             check(synchronized(lock) { sessions.isEmpty() }) { "Volume sessions remain open" }
             sessionCredentials.clear()
