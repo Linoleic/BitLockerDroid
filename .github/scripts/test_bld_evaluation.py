@@ -289,6 +289,20 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(1, len(list(Path(tmp).glob("*/report.md"))))
             adb.assert_not_called()
 
+    def test_finally_hardware_restore_does_not_require_reunlocking_volumes(self):
+        self.client.aes = False
+        orig_cmd = self.client.command
+
+        def cmd(name, extras=(), **kwargs):
+            if name == "volume.list" and self.client.switches and self.client.switches[-1] == "root":
+                return {"volumes": []}
+            return orig_cmd(name, extras, **kwargs)
+
+        with patch.object(self.client, "command", side_effect=cmd):
+            report = self.evaluate("--mode", "both")
+        self.assertEqual("completed", report["state"])
+        self.assertFalse(self.client.aes)
+
 
 class ConditionsTest(unittest.TestCase):
     def test_android_units_and_unknowns(self):

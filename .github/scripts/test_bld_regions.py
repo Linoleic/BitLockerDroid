@@ -150,3 +150,9 @@ class RegionTests(unittest.TestCase):
             regions.allocate("quick", 0, 1, 1, {"ab": (None, 512)}, prior)
         with self.assertRaises(CliError):
             regions.allocate("quick", 2147483647, 1, 1, {"ab": (SIZE, 512)}, {"ab": [(0, SIZE)]})
+
+    def test_verify_history_handles_missing_volume_guid(self):
+        result = trial()
+        result["volume_guid"] = None
+        with self.assertRaisesRegex(CliError, "exclusion plan"):
+            regions.verify_history(result, {"ab": []})

@@ -203,3 +203,40 @@ class ResumeTests(unittest.TestCase):
                 self.fail()
         with checkpoint.exclusive(self.root):
             pass
+
+    def test_active_compare_crypto_toggled_off_job_resumes_and_restores_hardware(self):
+        opts = cli.parse_args(["run", "--batches", "1", "--compare-crypto", "--windows", "repeat"])
+        orig_run = ev.run_benchmark
+
+        def interrupt_on_sw(client, vol, **kwargs):
+            if not self.device.aes:
+                kwargs["on_submit"]()
+                kwargs["on_start"]("sw-job")
+                self.device.latest = {"state": "running", "job_id": "sw-job"}
+                raise BenchmarkUncertain("lost export reply")
+            return orig_run(client, vol, **kwargs)
+
+        with patch.object(ev, "run_benchmark", side_effect=interrupt_on_sw):
+            with self.assertRaises(BenchmarkUncertain):
+                ev.evaluate(self.device, opts, self.root)
+
+        self.assertFalse(self.device.aes)
+        self.device.latest = {"state": "succeeded", "job_id": "sw-job"}
+        # Simulate job still active at resume status poll, then completing during recover_job
+        statuses = iter([
+            {"state": "running", "job_id": "sw-job"},
+            {"state": "succeeded", "job_id": "sw-job"},
+        ])
+        orig_cmd = self.device.command
+
+        def cmd(name, extras=(), **kwargs):
+            if name == "bench.status":
+                self.device.latest = next(statuses, {"state": "succeeded", "job_id": "sw-job"})
+                return self.device.latest
+            return orig_cmd(name, extras, **kwargs)
+
+        with patch.object(self.device, "command", side_effect=cmd):
+            resumed = self.restart()
+        self.assertEqual("completed", resumed["state"])
+        self.assertTrue(self.device.aes)
+        self.assertTrue(self.device.sha)

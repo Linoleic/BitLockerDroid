@@ -190,6 +190,17 @@ class BenchmarkTest(unittest.TestCase):
             self.run_job()
         self.assertEqual(self.commands(), ["status", "bench.run"])
 
+    def test_device_side_cancellation_during_wait_invokes_on_cancelled(self):
+        cancelled = []
+        self.client.command.side_effect = [
+            STATUS,
+            snapshot("running"),
+            snapshot("cancelled"),
+        ]
+        with self.assertRaisesRegex(CliError, "cancelled"):
+            run_benchmark(self.client, VOLUME, timeout=5, on_cancelled=lambda: cancelled.append(True), **OPTIONS)
+        self.assertEqual([True], cancelled)
+
     def test_rejects_wrong_identity_profile_and_verification(self):
         for key, value in [("job_id", "wrong"), ("volume_guid", "wrong"), ("volume_path", "wrong"),
                            ("mode", "root"), ("schema_version", 1), ("profile", "standard"), ("seed", 0),

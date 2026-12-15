@@ -274,6 +274,8 @@ def run_benchmark(client, volume, *, mode, profile, warmup, samples, seed, write
         if on_start is not None:
             on_start(job_id)
         final = _wait(client, job_id, job, deadline)
+        if final.get("state") == "cancelled" and on_cancelled is not None:
+            on_cancelled()
     except (Exception, KeyboardInterrupt):
         # A checkpoint failure must not strand a running write. Completion
         # can beat cancellation, in which case the ID must stay recoverable.

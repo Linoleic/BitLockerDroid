@@ -154,6 +154,25 @@ def reacquire(client, mode, expected, args, required):
     raise CliError(f"Timed out in {mode}: {reason}")
 
 
+def reacquire_config(client, mode, args):
+    print(f"Reauthorize the device in {mode} mode to restore hardware settings. "
+          f"Required permission: CONFIGURE_APP", file=sys.stderr, flush=True)
+    deadline = time.monotonic() + args.authorization_timeout
+    reason = "waiting for authorization"
+    while time.monotonic() < deadline:
+        try:
+            status = client.command("status", timeout=5)
+            if status["mode"] == mode and status.get("authorized"):
+                reason = "missing CONFIGURE_APP permission"
+                if "CONFIGURE_APP" in status["capabilities"]:
+                    return status
+        except CliError as exc:
+            if not any(marker in str(exc) for marker in ("AUTHORIZATION_REQUIRED", "DeadObjectException")):
+                raise
+        time.sleep(1)
+    raise CliError(f"Timed out in {mode}: {reason}")
+
+
 def set_switch(client, key, value):
     target = "on" if value else "off"
     reply = client.command("config.set", ("key:s:" + key, "value:s:" + target))
@@ -469,7 +488,7 @@ def execute(client, args, directory, report, status, volumes):
                 # Android defaults to all supported accelerators after restart.
                 hw = meta["hardware"]
                 if any(hw[f + "_supported"] != hw[f + "_enabled"] for f in SWITCHES.values()):
-                    reacquire(client, original, expected, args, {"CONFIGURE_APP"})
+                    reacquire_config(client, original, args)
                     restore_hardware(client, hw)
         except (CliError, KeyboardInterrupt) as exc:
             if report["state"] == "completed":

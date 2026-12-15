@@ -117,6 +117,6 @@ def allocate(profile, seed, rounds, slots, sizes, prior):
 
 
 def verify_history(result, prior):
-    guid = result["volume_guid"].casefold()
+    guid = (result.get("volume_guid") or "").casefold()
     if guid not in prior or overlaps(sorted(read_ranges(result)), prior[guid]):
         raise CliError("Exported read windows do not match the exclusion plan")

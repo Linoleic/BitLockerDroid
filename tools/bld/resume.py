@@ -85,12 +85,22 @@ def resume(client, options, directory):
         if env.get(field) != meta["environment"].get(field):
             raise CliError(f"Device environment changed: {field}")
     config = client.command("config.get")
-    if config["mode"] != status["mode"] or checkpoint.hardware(config) != meta["hardware"]:
-        raise CliError("Restore the original hardware acceleration settings before resuming")
+    if config["mode"] != status["mode"]:
+        raise CliError("Restore the original access mode before resuming")
     latest = client.command("bench.status")
+    pending = report.get("pending")
+    active_match = bool(
+        pending and pending.get("job_id")
+        and pending.get("job_id") == latest.get("job_id")
+        and latest.get("state") in ("queued", "running", "cancelling")
+    )
+    if not active_match and checkpoint.hardware(config) != meta["hardware"]:
+        raise CliError("Restore the original hardware acceleration settings before resuming")
     volumes = [] if args.crypto_only else ev.select_volumes(client.command("volume.list")["volumes"], args)
     saved = checkpoint.completed(report)
     recovery = reconcile(client, report, args, latest, config)
+    if active_match and checkpoint.hardware(config) != meta["hardware"]:
+        ev.restore_hardware(client, meta["hardware"])
     report.pop("pending", None)
     if report["state"] == "running":
         meta.setdefault("interruptions", []).append(dict(time=ev.now(), completed=saved, reason="detected"))
