@@ -12,9 +12,14 @@ static int fail_sync;
 static uint64_t capacity;
 static dis_ctx_t ctx;
 
-int dis_blk_read(dis_ctx_t *unused, uint8_t *buf, off_t off, size_t n)
+int dis_blk_read(dis_ctx_t *c, uint8_t *buf, off_t off, size_t n)
 {
-	(void)unused;
+	if (c && c->offset > 0) {
+		if ((uint64_t)c->offset > sizeof(source) || (uint64_t)off > sizeof(source) - c->offset ||
+		    n > sizeof(source) - c->offset - off) return -1;
+		memcpy(buf, source + c->offset + off, n);
+		return (int)n;
+	}
 	if ((uint64_t)off > sizeof(source) || n > sizeof(source) - off) return -1;
 	memcpy(buf, source + off, n);
 	return (int)n;
@@ -207,6 +212,42 @@ int main(void)
 	assert(!restore(pkg, len, sizeof(target)) && !memcmp(target, source, sizeof(target)));
 	put64(pkg + VBR + 0x38, (UINT64_C(1) << 55) + REGION / 512);
 	reject(pkg, len);
+	free(pkg);
+
+	/* Non-zero partition offset extract + restore round-trip and 1-corrupt-of-3 tolerance. */
+	memset(source, 0, sizeof(source));
+	enum { PART_OFF = 65536 };
+	volume_header_t *pvh = (volume_header_t *)(source + PART_OFF);
+	memcpy(pvh->signature, BITLOCKER_SIGNATURE, 8);
+	pvh->sector_size = 512;
+	for (unsigned i = 0; i < 3; ++i) {
+		uint64_t rel_off = (i + 1) * (uint64_t)REGION;
+		uint8_t *data = source + PART_OFF + rel_off;
+		pvh->information_off[i] = rel_off;
+		bitlocker_information_t *info = (bitlocker_information_t *)data;
+		memcpy(info->signature, BITLOCKER_SIGNATURE, 8);
+		info->version = V_SEVEN;
+		info->size = RECORD / 16;
+		info->curr_state = METADATA_STATE_ENCRYPTED;
+		info->encrypted_volume_size = sizeof(source) - PART_OFF;
+		for (unsigned j = 0; j < 3; ++j)
+			info->information_off[j] = (j + 1) * (uint64_t)REGION;
+		info->dataset.algorithm = AES_XTS_128;
+		info->dataset.header_size = sizeof(info->dataset);
+		info->dataset.size = info->dataset.copy_size = sizeof(info->dataset) + 16;
+		put32(data + RECORD + 4, crc32_buf(data, RECORD));
+	}
+	/* Corrupt copy 0 completely; healthy copies 1 and 2 must still export and restore cleanly. */
+	source[PART_OFF + REGION + RECORD + 4] ^= 0xff;
+	dis_ctx_t offset_exporter = {0};
+	offset_exporter.offset = PART_OFF;
+	capacity = sizeof(source);
+	pkg = NULL;
+	assert(dis_metadata_extract_package(&offset_exporter, &pkg, &len) == 0);
+	dis_metadata_free(&offset_exporter);
+	ctx.offset = PART_OFF;
+	assert(restore(pkg, len, sizeof(source) - PART_OFF) == 0 && writes == 3 && syncs == 1);
+	ctx.offset = 0;
 	free(pkg);
 	puts("Restore preflight, round trips and failure injection passed");
 	return 0;

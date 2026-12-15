@@ -84,9 +84,12 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 	uint32_t region_crcs[3] = { 0, 0, 0 };
 	uint64_t region_offsets[3] = { 0, 0, 0 };
 
+	int valid_regions = 0;
+
 	for (int i = 0; i < 3; i++) {
 		region_offsets[i] = ctx->regions[i];
-		if (region_offsets[i] == 0)
+		if (region_offsets[i] == 0 ||
+		    region_offsets[i] > (uint64_t)INT64_MAX - sizeof(bitlocker_information_t))
 			continue;
 
 		bitlocker_information_t info;
@@ -95,7 +98,9 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 			continue;
 
 		size_t msize = fve_record_size(&info);
-		if (msize <= sizeof(bitlocker_information_t))
+		if (msize <= sizeof(bitlocker_information_t) ||
+		    msize > (size_t)INT64_MAX - sizeof(bitlocker_validations_t) ||
+		    region_offsets[i] > (uint64_t)INT64_MAX - msize - sizeof(bitlocker_validations_t))
 			continue;
 
 		size_t total_reg_sz = (msize + sizeof(bitlocker_validations_t) > 0x10000) ?
@@ -117,10 +122,23 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 			total_reg_sz = (size_t)r_nb;
 		}
 
+		if (fve_validate_record((const bitlocker_information_t *)rbuf, msize) != DIS_RET_SUCCESS ||
+		    !fve_record_crc_valid(rbuf, msize, (const bitlocker_validations_t *)(rbuf + msize))) {
+			free(rbuf);
+			continue;
+		}
+
 		uint32_t crc = crc32_buf(rbuf, (uint32_t)msize);
 		region_bufs[i] = rbuf;
 		region_lens[i] = (uint32_t)total_reg_sz;
 		region_crcs[i] = crc;
+		valid_regions++;
+	}
+
+	if (valid_regions == 0) {
+		dis_set_error("No valid FVE metadata regions found to extract");
+		free(vbr_buf);
+		return DIS_RET_ERROR_METADATA_CHECK;
 	}
 
 	/* 3. Compute total package length */
@@ -151,7 +169,9 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 	hdr->sector_size = ctx->sector_size ? ctx->sector_size : 512;
 	hdr->volume_size = ctx->volume_size;
 	if (hdr->volume_size == 0) {
-		hdr->volume_size = dis_blk_get_size(ctx);
+		uint64_t dev_size = dis_blk_get_size(ctx);
+		hdr->volume_size = (ctx->offset > 0 && dev_size > (uint64_t)ctx->offset)
+			? (dev_size - (uint64_t)ctx->offset) : dev_size;
 	}
 
 	struct timeval tv;

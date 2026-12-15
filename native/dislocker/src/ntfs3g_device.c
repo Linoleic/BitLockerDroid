@@ -224,6 +224,34 @@ static struct ntfs_device_operations dislocker_ntfs_ops = {
 
 /* ---------------- High-Level Bridge APIs ---------------- */
 
+typedef struct {
+	char path[1024];
+	ntfs_inode *ni;
+	ntfs_attr *na;
+} ntfs_write_cache_t;
+
+typedef struct {
+	ntfs_volume *vol;
+	ntfs_write_cache_t cache;
+	pthread_mutex_t write_lock;
+} dis_ntfs_mount_t;
+
+static int dis_ntfs_flush_write_cache_locked(ntfs_write_cache_t *cache)
+{
+	int result = 0;
+	if (cache->na) {
+		ntfs_attr_close(cache->na);
+		cache->na = NULL;
+	}
+	if (cache->ni) {
+		if (ntfs_inode_sync(cache->ni) != 0) result = -EIO;
+		if (ntfs_inode_close(cache->ni) != 0) result = -EIO;
+		cache->ni = NULL;
+	}
+	cache->path[0] = '\0';
+	return result;
+}
+
 dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only)
 {
 	if (!ctx)
@@ -244,46 +272,28 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only)
 		DLOG("ntfs_device_mount failed");
 		return NULL;
 	}
-	return (dis_ntfs_handle_t)vol;
-}
-
-typedef struct {
-	ntfs_volume *vol;
-	char path[1024];
-	ntfs_inode *ni;
-	ntfs_attr *na;
-} ntfs_write_cache_t;
-
-static ntfs_write_cache_t g_ntfs_write_cache = {0};
-static pthread_mutex_t g_ntfs_write_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static int dis_ntfs_flush_write_cache_locked(void)
-{
-	int result = 0;
-	if (g_ntfs_write_cache.na) {
-		ntfs_attr_close(g_ntfs_write_cache.na);
-		g_ntfs_write_cache.na = NULL;
+	dis_ntfs_mount_t *m = calloc(1, sizeof(*m));
+	if (!m) {
+		ntfs_umount(vol, FALSE);
+		return NULL;
 	}
-	if (g_ntfs_write_cache.ni) {
-		if (ntfs_inode_sync(g_ntfs_write_cache.ni) != 0) result = -EIO;
-		if (ntfs_inode_close(g_ntfs_write_cache.ni) != 0) result = -EIO;
-		g_ntfs_write_cache.ni = NULL;
-	}
-	g_ntfs_write_cache.vol = NULL;
-	g_ntfs_write_cache.path[0] = '\0';
-	return result;
+	m->vol = vol;
+	pthread_mutex_init(&m->write_lock, NULL);
+	return (dis_ntfs_handle_t)m;
 }
 
 int dis_ntfs_umount(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return 0;
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	int flush_result = g_ntfs_write_cache.vol == vol_handle ? dis_ntfs_flush_write_cache_locked() : 0;
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	pthread_mutex_lock(&m->write_lock);
+	int flush_result = dis_ntfs_flush_write_cache_locked(&m->cache);
+	pthread_mutex_unlock(&m->write_lock);
 
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
-	int result = ntfs_umount(vol, FALSE);
+	int result = ntfs_umount(m->vol, FALSE);
+	pthread_mutex_destroy(&m->write_lock);
+	free(m);
 	return flush_result != 0 ? flush_result : result;
 }
 
@@ -306,14 +316,15 @@ int64_t dis_ntfs_create(dis_ntfs_handle_t vol_handle, const char *parent_path, c
 {
 	if (!vol_handle || !name || strlen(name) == 0)
 		return -EINVAL;
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	if (dis_ntfs_flush_write_cache_locked() != 0) {
-		pthread_mutex_unlock(&g_ntfs_write_lock);
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	pthread_mutex_lock(&m->write_lock);
+	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
+		pthread_mutex_unlock(&m->write_lock);
 		return -EIO;
 	}
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_unlock(&m->write_lock);
 
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
 	ntfs_inode *dir_ni = NULL;
 	if (!parent_path || strcmp(parent_path, "/") == 0 || strcmp(parent_path, "") == 0) {
@@ -363,14 +374,15 @@ int dis_ntfs_delete(dis_ntfs_handle_t vol_handle, const char *path)
 {
 	if (!vol_handle || !path)
 		return -EINVAL;
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	if (dis_ntfs_flush_write_cache_locked() != 0) {
-		pthread_mutex_unlock(&g_ntfs_write_lock);
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	pthread_mutex_lock(&m->write_lock);
+	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
+		pthread_mutex_unlock(&m->write_lock);
 		return -EIO;
 	}
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_unlock(&m->write_lock);
 
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
 	/* Find parent directory and name */
 	char parent[1024];
@@ -443,14 +455,15 @@ int dis_ntfs_rename(dis_ntfs_handle_t vol_handle, const char *old_path, const ch
 {
 	if (!vol_handle || !old_path || !new_path)
 		return -EINVAL;
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	if (dis_ntfs_flush_write_cache_locked() != 0) {
-		pthread_mutex_unlock(&g_ntfs_write_lock);
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	pthread_mutex_lock(&m->write_lock);
+	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
+		pthread_mutex_unlock(&m->write_lock);
 		return -EIO;
 	}
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_unlock(&m->write_lock);
 
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
 	ntfs_inode *ni = ntfs_pathname_to_inode(vol, NULL, old_path);
 	if (!ni)
@@ -514,38 +527,38 @@ int64_t dis_ntfs_write(dis_ntfs_handle_t vol_handle, const char *path, int64_t o
 {
 	if (!vol_handle || !path || !buf || count < 0 || offset < 0)
 		return -EINVAL;
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
-	pthread_mutex_lock(&g_ntfs_write_lock);
+	pthread_mutex_lock(&m->write_lock);
 
-	if (g_ntfs_write_cache.vol != vol || strcmp(g_ntfs_write_cache.path, path) != 0 || !g_ntfs_write_cache.na) {
-		if (dis_ntfs_flush_write_cache_locked() != 0) {
-			pthread_mutex_unlock(&g_ntfs_write_lock);
+	if (strcmp(m->cache.path, path) != 0 || !m->cache.na) {
+		if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
+			pthread_mutex_unlock(&m->write_lock);
 			return -EIO;
 		}
 
 		ntfs_inode *ni = ntfs_pathname_to_inode(vol, NULL, path);
 		if (!ni) {
-			pthread_mutex_unlock(&g_ntfs_write_lock);
+			pthread_mutex_unlock(&m->write_lock);
 			return -ENOENT;
 		}
 
 		ntfs_attr *na = ntfs_attr_open(ni, AT_DATA, AT_UNNAMED, 0);
 		if (!na) {
 			ntfs_inode_close(ni);
-			pthread_mutex_unlock(&g_ntfs_write_lock);
+			pthread_mutex_unlock(&m->write_lock);
 			return -EIO;
 		}
 
-		g_ntfs_write_cache.vol = vol;
-		strncpy(g_ntfs_write_cache.path, path, sizeof(g_ntfs_write_cache.path) - 1);
-		g_ntfs_write_cache.path[sizeof(g_ntfs_write_cache.path) - 1] = '\0';
-		g_ntfs_write_cache.ni = ni;
-		g_ntfs_write_cache.na = na;
+		strncpy(m->cache.path, path, sizeof(m->cache.path) - 1);
+		m->cache.path[sizeof(m->cache.path) - 1] = '\0';
+		m->cache.ni = ni;
+		m->cache.na = na;
 	}
 
-	s64 written = ntfs_attr_pwrite(g_ntfs_write_cache.na, (s64)offset, (s64)count, buf);
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	s64 written = ntfs_attr_pwrite(m->cache.na, (s64)offset, (s64)count, buf);
+	pthread_mutex_unlock(&m->write_lock);
 
 	return (int64_t)written;
 }
@@ -554,14 +567,15 @@ int64_t dis_ntfs_truncate(dis_ntfs_handle_t vol_handle, const char *path, int64_
 {
 	if (!vol_handle || !path || new_size < 0)
 		return -EINVAL;
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	if (dis_ntfs_flush_write_cache_locked() != 0) {
-		pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_lock(&m->write_lock);
+	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
+		pthread_mutex_unlock(&m->write_lock);
 		return -EIO;
 	}
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_unlock(&m->write_lock);
 
 	ntfs_inode *ni = ntfs_pathname_to_inode(vol, NULL, path);
 	if (!ni)
@@ -586,7 +600,7 @@ int dis_ntfs_get_space(dis_ntfs_handle_t vol_handle, int64_t *total_bytes, int64
 {
 	if (!vol_handle || !total_bytes || !free_bytes)
 		return -1;
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	ntfs_volume *vol = ((dis_ntfs_mount_t *)vol_handle)->vol;
 
 	if (!NVolFreeSpaceKnown(vol) || vol->free_clusters < 0) {
 		if (ntfs_volume_get_free_space(vol) != 0) {
@@ -613,7 +627,7 @@ int dis_ntfs_repair_dirty(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return -EINVAL;
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	ntfs_volume *vol = ((dis_ntfs_mount_t *)vol_handle)->vol;
 
 	BOOL was_ro = NVolReadOnly(vol);
 	if (was_ro) {
@@ -641,11 +655,12 @@ int dis_ntfs_sync(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return -EINVAL;
-	ntfs_volume *vol = (ntfs_volume *)vol_handle;
+	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	ntfs_volume *vol = m->vol;
 
-	pthread_mutex_lock(&g_ntfs_write_lock);
-	int result = g_ntfs_write_cache.vol == vol ? dis_ntfs_flush_write_cache_locked() : 0;
-	pthread_mutex_unlock(&g_ntfs_write_lock);
+	pthread_mutex_lock(&m->write_lock);
+	int result = dis_ntfs_flush_write_cache_locked(&m->cache);
+	pthread_mutex_unlock(&m->write_lock);
 
 	int metadata_result = sync_volume_metadata(vol);
 	return result != 0 ? result : metadata_result;

@@ -72,22 +72,32 @@ static int dis_blk_write_internal(dis_ctx_t *ctx, const uint8_t *buf, off_t offs
 	if (check_barrier) {
 		/* Write barrier: protect BitLocker volume header (sectors 0..15) and metadata blocks */
 		size_t header_bytes = 8192;
-		if (ctx->information && ctx->information->nb_backup_sectors > 0) {
+		if (ctx->information && ctx->information->nb_backup_sectors > 0 && ctx->sector_size > 0) {
+			if ((size_t)ctx->information->nb_backup_sectors > SIZE_MAX / ctx->sector_size) {
+				dis_set_error("Write barrier violation: invalid backup sector count");
+				return -1;
+			}
 			header_bytes = (size_t)ctx->information->nb_backup_sectors * ctx->sector_size;
 		}
-		off_t abs_off = ctx->offset + offset;
-		if (abs_off < (off_t)header_bytes) {
+		uint64_t write_start = (uint64_t)offset;
+		uint64_t write_end = write_start + len;
+		if (write_start < header_bytes) {
 			dis_set_error("Write barrier violation: offset %lld is in protected BitLocker header area",
-				(long long)abs_off);
+				(long long)offset);
 			return -1;
 		}
 		if (ctx->information) {
+			uint64_t block_len = ctx->metadata_size > 0x10000 ? ctx->metadata_size : 0x10000;
 			for (int i = 0; i < 3; i++) {
-				off_t info_off = (off_t)ctx->information->information_off[i];
-				if (info_off != 0 && abs_off >= info_off && abs_off < info_off + 0x10000) {
-					dis_set_error("Write barrier violation: offset %lld is in protected FVE metadata block %d",
-						(long long)abs_off, i);
-					return -1;
+				uint64_t info_off = ctx->information->information_off[i];
+				if (info_off != 0) {
+					uint64_t info_end = (info_off <= UINT64_MAX - block_len)
+						? (info_off + block_len) : UINT64_MAX;
+					if (write_start < info_end && write_end > info_off) {
+						dis_set_error("Write barrier violation: offset %lld overlaps protected FVE metadata block %d",
+							(long long)offset, i);
+						return -1;
+					}
 				}
 			}
 		}

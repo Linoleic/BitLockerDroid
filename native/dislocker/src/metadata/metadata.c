@@ -56,16 +56,24 @@ static int get_metadata(dis_ctx_t *ctx, off_t source, uint8_t **metadata_out, si
 static int get_metadata_lazy_checked(dis_ctx_t *ctx, uint8_t **metadata_out, size_t *size_out)
 {
 	for (int i = 0; i < 3; i++) {
+		if (ctx->regions[i] == 0 ||
+		    ctx->regions[i] > (uint64_t)INT64_MAX - sizeof(bitlocker_information_t)) {
+			continue;
+		}
 		uint8_t *metadata = NULL;
 		size_t size = 0;
-		if (!get_metadata(ctx, ctx->offset + ctx->regions[i], &metadata, &size)) {
+		if (!get_metadata(ctx, (off_t)ctx->regions[i], &metadata, &size)) {
 			continue;
 		}
 
+		if (size > (uint64_t)INT64_MAX - ctx->regions[i] - sizeof(bitlocker_validations_t)) {
+			free(metadata);
+			continue;
+		}
 		bitlocker_validations_t validations;
 		memset(&validations, 0, sizeof(validations));
 		ssize_t nb = dis_blk_read(ctx, (uint8_t *)&validations,
-			ctx->offset + ctx->regions[i] + size, sizeof(validations));
+			(off_t)(ctx->regions[i] + size), sizeof(validations));
 		if (nb != (ssize_t)sizeof(validations)) {
 			free(metadata);
 			continue;
@@ -102,8 +110,12 @@ int dis_metadata_read_header(dis_ctx_t *ctx)
 	}
 	vh->sector_size = ctx->sector_size;
 	if (vista) {
+		if (ctx->regions[0] > (uint64_t)INT64_MAX - sizeof(bitlocker_information_t)) {
+			dis_set_error("Invalid Vista metadata region offset");
+			return DIS_RET_ERROR_METADATA_OFFSET;
+		}
 		bitlocker_information_t info;
-		if (dis_blk_read(ctx, (uint8_t *)&info, ctx->offset + ctx->regions[0],
+		if (dis_blk_read(ctx, (uint8_t *)&info, (off_t)ctx->regions[0],
 				sizeof(info)) != sizeof(info)) {
 			dis_set_error("Cannot read first Vista metadata block");
 			return DIS_RET_ERROR_METADATA_OFFSET;

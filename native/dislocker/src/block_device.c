@@ -709,10 +709,22 @@ int dis_device_read(dis_device_t *ctx, uint8_t *buf, off_t offset, size_t len)
 
 	// 1. Direct fd
 	if (ctx->backend == DIRECT) {
-		ssize_t n = pread(ctx->fd, buf, len, offset);
-		if (n == (ssize_t)len) return (int)len;
-		dis_set_error("Direct pread failed: %s", strerror(errno));
-		return -1;
+		size_t done = 0;
+		while (done < len) {
+			ssize_t n = pread(ctx->fd, buf + done, len - done, offset + (off_t)done);
+			if (n < 0) {
+				if (errno == EINTR) continue;
+				int err = errno;
+				dis_set_error("Direct pread failed: %s", strerror(err));
+				return -1;
+			}
+			if (n == 0) {
+				dis_set_error("Direct pread hit unexpected EOF (%zu/%zu)", done, len);
+				return -1;
+			}
+			done += (size_t)n;
+		}
+		return (int)len;
 	}
 
 	// 2. Persistent daemon
@@ -782,10 +794,22 @@ int dis_device_write(dis_device_t *ctx, const uint8_t *buf, off_t offset, size_t
 	}
 	// 1. Direct fd
 	if (ctx->backend == DIRECT) {
-		ssize_t n = pwrite(ctx->fd, buf, len, offset);
-		if (n == (ssize_t)len) return (int)len;
-		dis_set_error("Direct pwrite failed: %s", strerror(errno));
-		return -1;
+		size_t done = 0;
+		while (done < len) {
+			ssize_t n = pwrite(ctx->fd, buf + done, len - done, offset + (off_t)done);
+			if (n < 0) {
+				if (errno == EINTR) continue;
+				int err = errno;
+				dis_set_error("Direct pwrite failed: %s", strerror(err));
+				return -1;
+			}
+			if (n == 0) {
+				dis_set_error("Direct pwrite hit unexpected EOF (%zu/%zu)", done, len);
+				return -1;
+			}
+			done += (size_t)n;
+		}
+		return (int)len;
 	}
 
 	// 2. Persistent daemon
