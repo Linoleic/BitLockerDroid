@@ -132,6 +132,8 @@ object UsbStorageManager {
     /** Devices where USB permission was denied by the user. Keyed by UsbDevice.deviceId */
     private val deniedDeviceIds = ConcurrentHashMap.newKeySet<Int>()
 
+    private val permissionQueue = UsbPermissionQueue()
+
     private val scanLock = Any()
 
     private data class PartitionDiscoveryResult(
@@ -244,9 +246,47 @@ object UsbStorageManager {
     }
 
     fun onPermissionDenied(device: UsbDevice) {
-        val devKey = "${device.vendorId}:${device.productId}"
-        LogFile.write("app", "UsbStorageManager: USB permission denied by user for $devKey (id=${device.deviceId}, ${device.deviceName})")
-        deniedDeviceIds.add(device.deviceId)
+        onPermissionResult(null, device, granted = false)
+    }
+
+    fun onPermissionResult(context: Context?, device: UsbDevice?, granted: Boolean) {
+        if (!granted && device != null) {
+            val devKey = "${device.vendorId}:${device.productId}"
+            LogFile.write("app", "UsbStorageManager: USB permission denied by user for $devKey (id=${device.deviceId}, ${device.deviceName})")
+            deniedDeviceIds.add(device.deviceId)
+        }
+        if (granted) {
+            permissionQueue.onResult(device?.deviceId, emptyList(), dispatchNext = false)
+            return
+        }
+        val usbManager = context?.getSystemService(Context.USB_SERVICE) as? UsbManager
+        if (context == null || usbManager == null) {
+            permissionQueue.onResult(device?.deviceId, emptyList(), dispatchNext = false)
+            return
+        }
+        val eligible = try {
+            usbManager.deviceList.values
+                .filter {
+                    isMassStorageDevice(it) &&
+                        it.deviceId !in ejectedDeviceIds &&
+                        it.deviceId !in deniedDeviceIds &&
+                        it.deviceId !in nonBitLockerDeviceIds &&
+                        !usbManager.hasPermission(it) &&
+                        !isDeviceMountedBySystem(context, it)
+                }
+                .associateBy { it.deviceId }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val nextId = permissionQueue.onResult(device?.deviceId, eligible.keys, dispatchNext = true)
+        if (nextId != null) {
+            eligible[nextId]?.let { dispatchPermissionRequest(context, usbManager, it) }
+        }
+    }
+
+    fun onManualRescan() {
+        nonBitLockerDeviceIds.clear()
+        permissionQueue.clearInFlight()
     }
 
     /**
@@ -295,16 +335,8 @@ object UsbStorageManager {
         return null
     }
 
-    /**
-     * Requests USB permission from the user for the specified device.
-     */
-    fun requestPermission(context: Context, device: UsbDevice) {
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
-        // An explicit retry must also lift scan suppression from an earlier denial.
-        deniedDeviceIds.remove(device.deviceId)
-        if (usbManager.hasPermission(device)) return
-
-        LogFile.write("app", "Requesting USB permission for ${device.deviceName} (vid=${device.vendorId}, pid=${device.productId})")
+    private fun dispatchPermissionRequest(context: Context, usbManager: UsbManager, device: UsbDevice) {
+        LogFile.write("app", "Requesting USB permission for ${device.deviceName} (id=${device.deviceId}, vid=${device.vendorId}, pid=${device.productId})")
         val intent = Intent(ACTION_USB_PERMISSION).apply {
             setPackage(context.packageName)
         }
@@ -313,8 +345,42 @@ object UsbStorageManager {
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
-        val pendingIntent = PendingIntent.getBroadcast(context, 0, intent, flags)
+        val pendingIntent = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
         usbManager.requestPermission(device, pendingIntent)
+    }
+
+    /**
+     * Requests USB permission from the user for the specified device.
+     */
+    fun requestPermission(context: Context, device: UsbDevice) {
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+        // An explicit retry must also lift scan suppression from an earlier denial.
+        deniedDeviceIds.remove(device.deviceId)
+        if (usbManager.hasPermission(device)) return
+        dispatchPermissionRequest(context, usbManager, device)
+    }
+
+    fun requestNextPermission(context: Context): Boolean {
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return false
+        val ungranted = try {
+            usbManager.deviceList.values
+                .filter {
+                    isMassStorageDevice(it) &&
+                        it.deviceId !in ejectedDeviceIds &&
+                        !usbManager.hasPermission(it)
+                }
+                .associateBy { it.deviceId }
+        } catch (_: Exception) {
+            return false
+        }
+        val (nextId, liftedDenial) = permissionQueue.requestExplicit(ungranted.keys, deniedDeviceIds.toSet())
+        if (nextId == null) return false
+        if (liftedDenial) {
+            deniedDeviceIds.remove(nextId)
+        }
+        val target = ungranted[nextId] ?: return false
+        dispatchPermissionRequest(context, usbManager, target)
+        return true
     }
 
     /**
@@ -341,6 +407,8 @@ object UsbStorageManager {
         }
         nonBitLockerDeviceIds.retainAll(currentDeviceIds)
         deniedDeviceIds.retainAll(currentDeviceIds)
+        permissionQueue.retainAttached(currentDeviceIds)
+        val ungrantedEligible = LinkedHashMap<Int, UsbDevice>()
 
         for (device in deviceList.values) {
             if (!isMassStorageDevice(device)) continue
@@ -382,8 +450,8 @@ object UsbStorageManager {
 
             if (!usbManager.hasPermission(device)) {
                 if (requestPermissions) {
-                    LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) has no permission, requesting...")
-                    requestPermission(context, device)
+                    LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) has no permission, queueing request")
+                    ungrantedEligible[device.deviceId] = device
                 }
                 continue
             }
@@ -468,6 +536,12 @@ object UsbStorageManager {
                 } catch (e: Exception) {
                     Log.e(TAG, "Error scanning USB device ${device.deviceName}", e)
                 }
+            }
+        }
+
+        if (requestPermissions && ungrantedEligible.isNotEmpty()) {
+            permissionQueue.enqueueAndPoll(ungrantedEligible.keys)?.let { nextId ->
+                ungrantedEligible[nextId]?.let { dispatchPermissionRequest(context, usbManager, it) }
             }
         }
 
@@ -1030,6 +1104,7 @@ object UsbStorageManager {
         nonBitLockerDeviceIds.remove(device.deviceId)
         deniedDeviceIds.remove(device.deviceId)
         ejectedDeviceIds.remove(device.deviceId)
+        permissionQueue.onDeviceDetached(device.deviceId)
         closeDevice(device.deviceId)
     }
 

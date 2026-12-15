@@ -448,6 +448,7 @@ class BitLockerSettingsActivity : FragmentActivity() {
                 if (retry == null) {
                     if (showToast) {
                         UnlockManager.clearManualLockSuppression()
+                        com.bitlockerdroid.usb.UsbStorageManager.onManualRescan()
                     }
                     com.bitlockerdroid.util.DeviceIdentity.clearCache()
                     com.bitlockerdroid.smart.SmartHealthManager.clearCache()

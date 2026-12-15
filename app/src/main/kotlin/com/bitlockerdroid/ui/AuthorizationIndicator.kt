@@ -102,10 +102,7 @@ internal fun rememberAuthorizationStatus(useRootAccess: Boolean): AuthorizationS
             requestFailed = false
             if (!useRootAccess) {
                 try {
-                    val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-                    manager.deviceList.values.firstOrNull {
-                        UsbStorageManager.isMassStorageDevice(it) && !manager.hasPermission(it)
-                    }?.let { UsbStorageManager.requestPermission(context, it) }
+                    UsbStorageManager.requestNextPermission(context)
                     checkRequest++
                 } catch (_: Exception) {
                     requestFailed = true

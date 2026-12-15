@@ -67,21 +67,6 @@ class BitLockerCoreService : Service() {
                     scanRunnable = null
                     return
                 }
-            } else if (action == com.bitlockerdroid.usb.UsbStorageManager.ACTION_USB_PERMISSION) {
-                val granted = intent.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                LogFile.write("app", "usbReceiver: USB permission granted=$granted")
-                val dev = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, android.hardware.usb.UsbDevice::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
-                }
-                if (!granted) {
-                    if (dev != null) {
-                        com.bitlockerdroid.usb.UsbStorageManager.onPermissionDenied(dev)
-                    }
-                    return
-                }
             } else if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
                 val dev = if (android.os.Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, android.hardware.usb.UsbDevice::class.java)
@@ -134,10 +119,8 @@ class BitLockerCoreService : Service() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
             }
+            com.bitlockerdroid.usb.UsbStorageManager.onPermissionResult(context, dev, granted)
             if (!granted) {
-                if (dev != null) {
-                    com.bitlockerdroid.usb.UsbStorageManager.onPermissionDenied(dev)
-                }
                 return
             }
             scanRunnable?.let { scanHandler.removeCallbacks(it) }
