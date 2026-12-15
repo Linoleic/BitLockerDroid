@@ -125,6 +125,51 @@ static int is_usb_root_name(const char *name) {
     return 1;
 }
 
+static int parse_dt_max_speed(const char *s) {
+    if (!s) return -1;
+    char buf[64];
+    size_t len = strlen(s);
+    if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+    memcpy(buf, s, len);
+    buf[len] = '\0';
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' ||
+                       buf[len - 1] == ' ' || buf[len - 1] == '\t')) {
+        buf[--len] = '\0';
+    }
+    if (!strcmp(buf, "low-speed")) return 1;
+    if (!strcmp(buf, "full-speed")) return 12;
+    if (!strcmp(buf, "high-speed")) return 480;
+    if (!strcmp(buf, "super-speed")) return 5000;
+    if (!strcmp(buf, "super-speed-plus") ||
+        !strcmp(buf, "super-speed-plus-gen2x1") ||
+        !strcmp(buf, "super-speed-plus-gen1x2")) return 10000;
+    if (!strcmp(buf, "super-speed-plus-gen2x2")) return 20000;
+    return -1;
+}
+
+static int read_dt_max_speed(int xhci_dir_fd) {
+    int cap = -1;
+    int cur = dup(xhci_dir_fd);
+    for (int depth = 0; cur >= 0 && depth < 3; ++depth) {
+        int fd = openat(cur, "of_node/maximum-speed", O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            char buf[64];
+            ssize_t n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            if (n > 0) {
+                buf[n] = '\0';
+                int parsed = parse_dt_max_speed(buf);
+                if (parsed > 0 && (cap < 0 || parsed < cap)) cap = parsed;
+            }
+        }
+        int parent = openat(cur, "..", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+        close(cur);
+        cur = parent;
+    }
+    if (cur >= 0) close(cur);
+    return cap;
+}
+
 static int host_max_speed(int dev_dir) {
     int bus = attribute(dev_dir, "busnum", 10);
     if (bus < 1 || bus > 999) return -1;
@@ -147,7 +192,11 @@ static int host_max_speed(int dev_dir) {
         close(sub);
         if (s > max_speed) max_speed = s;
     }
+    int dt_cap = read_dt_max_speed(dir_fd);
     closedir(d);
+    if (dt_cap > 0 && (max_speed <= 0 || dt_cap < max_speed)) {
+        max_speed = dt_cap;
+    }
     return max_speed;
 }
 

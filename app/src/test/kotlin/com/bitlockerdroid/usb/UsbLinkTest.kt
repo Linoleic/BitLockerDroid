@@ -96,4 +96,12 @@ class UsbLinkTest {
         ssp20[4] = 3
         assertEquals(20000, UsbBos.maximum(ssp20, 10000))
     }
+
+    @Test fun deviceTreeMaximumSpeedParsing() {
+        assertEquals(5000, UsbLink.parseDtMaximumSpeed("super-speed\u0000\n"))
+        assertEquals(480, UsbLink.parseDtMaximumSpeed("high-speed\u0000"))
+        assertEquals(10000, UsbLink.parseDtMaximumSpeed("super-speed-plus\u0000"))
+        assertEquals(20000, UsbLink.parseDtMaximumSpeed("super-speed-plus-gen2x2\u0000"))
+        assertNull(UsbLink.parseDtMaximumSpeed("unknown-speed"))
+    }
 }

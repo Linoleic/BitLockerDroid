@@ -43,6 +43,19 @@ data class UsbLink(
             return UsbLink(speed, UsbBos.maximum(bos, speed), "BOT", kernelSpeed !in setOf(2, 3, 5), hostMaximum)
         }
 
+        internal fun parseDtMaximumSpeed(raw: String?): Int? {
+            val value = raw?.trim { it == '\u0000' || it.isWhitespace() } ?: return null
+            return when (value) {
+                "low-speed" -> 1
+                "full-speed" -> 12
+                "high-speed" -> 480
+                "super-speed" -> 5000
+                "super-speed-plus", "super-speed-plus-gen2x1", "super-speed-plus-gen1x2" -> 10000
+                "super-speed-plus-gen2x2" -> 20000
+                else -> null
+            }
+        }
+
         internal fun readHostMaximum(usbDeviceName: String?): Int? {
             if (usbDeviceName.isNullOrBlank()) return null
             val parts = usbDeviceName.trimEnd('/').split('/')
@@ -60,7 +73,18 @@ data class UsbLink(
                         }
                     }
                 }
-                maxSpeed
+                var dtCap: Int? = null
+                var cur: java.io.File? = rootParent
+                repeat(3) {
+                    val dir = cur ?: return@repeat
+                    val dtFile = java.io.File(dir, "of_node/maximum-speed")
+                    val parsed = runCatching { if (dtFile.exists()) parseDtMaximumSpeed(dtFile.readText()) else null }.getOrNull()
+                    if (parsed != null && (dtCap == null || parsed < dtCap!!)) {
+                        dtCap = parsed
+                    }
+                    cur = dir.parentFile
+                }
+                if (dtCap != null && (maxSpeed == null || dtCap!! < maxSpeed!!)) dtCap else maxSpeed
             }.getOrNull()
         }
     }
