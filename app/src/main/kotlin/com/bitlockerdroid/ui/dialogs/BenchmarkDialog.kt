@@ -47,7 +47,10 @@ fun BenchmarkDialog(
         UnlockManager.activeSessions.find { it.devicePath == devicePath }
     }
 
-    val isReadOnly = core == null || core.writer == null || PreferenceHelper.isVolumeReadOnly(context, core.volumeGuid, core.devicePath)
+    val isReadOnly = core == null ||
+        core.isClosed ||
+        !core.canWriteWithoutInitializingWriter(readerSupportsWrite = true) ||
+        PreferenceHelper.isVolumeReadOnly(context, core.volumeGuid, core.devicePath)
 
     val available = if (isReadOnly) BenchmarkTestType.READ_ONLY else BenchmarkTestType.ALL
     var selectedTests by remember(available) { mutableStateOf(available) }
@@ -96,7 +99,9 @@ fun BenchmarkDialog(
                 }
                 throw e
             } catch (e: Exception) {
-                errorMessage = context.getString(R.string.benchmark_error, e.message ?: "")
+                val cleanupMsg = e.suppressed.firstOrNull()?.message?.takeIf { it.isNotBlank() && it != e.message }
+                val detail = listOfNotNull(e.message?.takeIf { it.isNotBlank() }, cleanupMsg).joinToString(" | ")
+                errorMessage = context.getString(R.string.benchmark_error, detail)
             } finally {
                 job = null
             }

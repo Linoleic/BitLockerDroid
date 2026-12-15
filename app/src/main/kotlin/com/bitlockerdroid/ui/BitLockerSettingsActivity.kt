@@ -318,8 +318,12 @@ class BitLockerSettingsActivity : FragmentActivity() {
                         text = { Text(getString(R.string.adb_unlock_request_message, request.label)) },
                         confirmButton = {
                             TextButton(onClick = {
-                                val path = AdbCommandAccess.takeUnlock(this@BitLockerSettingsActivity, request.id)
-                                if (path != null) biometricUnlock(path)
+                                lifecycleScope.launch {
+                                    val path = withContext(Dispatchers.IO) {
+                                        AdbCommandAccess.takeUnlock(this@BitLockerSettingsActivity, request.id)
+                                    }
+                                    if (path != null) biometricUnlock(path)
+                                }
                             }) { Text(getString(R.string.adb_unlock_request_confirm)) }
                         },
                         dismissButton = {

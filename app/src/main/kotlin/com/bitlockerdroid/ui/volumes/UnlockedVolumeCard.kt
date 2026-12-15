@@ -7,6 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -166,9 +170,16 @@ fun UnlockedVolumeCard(
                                     onLanShareClick()
                                 }
                             )
+                            val effectiveReadOnly = readOnly || !volume.canWrite
+                            val canToggleReadOnly = !isEjecting && volume.canWrite
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.readonly_mode_title)) },
-                                trailingIcon = { Switch(checked = readOnly, onCheckedChange = null) },
+                                trailingIcon = { Switch(checked = effectiveReadOnly, onCheckedChange = null, enabled = canToggleReadOnly) },
+                                enabled = canToggleReadOnly,
+                                modifier = Modifier.semantics {
+                                    role = Role.Switch
+                                    toggleableState = ToggleableState(effectiveReadOnly)
+                                },
                                 onClick = {
                                     showMenu = false
                                     setReadOnly(!readOnly)
@@ -262,21 +273,23 @@ fun UnlockedVolumeCard(
                     }
                 }
             }
+            val effectiveReadOnly = readOnly || !volume.canWrite
+            val canToggleReadOnly = !isEjecting && volume.canWrite
             Row(
                 modifier = Modifier.fillMaxWidth().toggleable(
-                    value = readOnly, enabled = !isEjecting, role = Role.Switch, onValueChange = setReadOnly
+                    value = effectiveReadOnly, enabled = canToggleReadOnly, role = Role.Switch, onValueChange = setReadOnly
                 ).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.readonly_mode_title), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        stringResource(if (readOnly) R.string.protection_enabled else R.string.protection_disabled),
+                        stringResource(if (effectiveReadOnly) R.string.protection_enabled else R.string.protection_disabled),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = readOnly, onCheckedChange = null, enabled = !isEjecting)
+                Switch(checked = effectiveReadOnly, onCheckedChange = null, enabled = canToggleReadOnly)
             }
         }
         if (vMount != null) {
