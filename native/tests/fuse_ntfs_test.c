@@ -1,0 +1,62 @@
+/* Exercise the daemon's metadata lookup with a real adapter and fake ntfs-3g
+ * boundary. No mount privileges, encrypted device or filesystem image needed. */
+#include "../dislocker/src/ntfs3g_device.c"
+#include <assert.h>
+
+#define main fuse_daemon_main
+#define dis_ntfs_sync unused_ntfs_sync
+int unused_ntfs_sync(dis_ntfs_handle_t handle);
+#include "../daemon/fuse_daemon.c"
+#undef dis_ntfs_sync
+#undef main
+
+static ntfs_volume volume;
+static ntfs_inode inode;
+static int closes;
+
+ntfs_inode *ntfs_inode_open(ntfs_volume *vol, MFT_REF ref)
+{
+    assert(vol == &volume && ref == FILE_root);
+    return &inode;
+}
+
+ntfs_inode *ntfs_pathname_to_inode(ntfs_volume *vol, ntfs_inode *parent, const char *path)
+{
+    assert(vol == &volume && !parent);
+    if (!strcmp(path, "/folder/file.bin"))
+        return &inode;
+    errno = ENOENT;
+    return NULL;
+}
+
+int ntfs_inode_close(ntfs_inode *ni)
+{
+    assert(ni == &inode);
+    closes++;
+    return 0;
+}
+
+int unused_ntfs_sync(dis_ntfs_handle_t handle) { abort(); }
+int dis_fatfs_sync(dis_fatfs_handle_t handle) { abort(); }
+void dis_fatfs_make_path(dis_fatfs_handle_t h, const char *p, char *out, size_t len) { abort(); }
+FRESULT f_stat(const TCHAR *path, FILINFO *info) { abort(); }
+
+int main(void)
+{
+    dis_ntfs_mount_t mount = { .vol = &volume };
+    g_fs_type = FS_TYPE_NTFS;
+    g_fs.ntfs = &mount;
+    inode.data_size = 67108877;
+    inode.mft_no = 43;
+    file_meta_t meta;
+    assert(query_file_meta("/folder/file.bin", &meta) == 0);
+    assert(meta.size == 67108877 && meta.ntfs_record == 43 && closes == 1);
+    assert(query_file_meta("/missing", &meta) == -ENOENT && closes == 1);
+    ntfs_inode *root = dis_ntfs_open_inode(g_fs.ntfs, "/");
+    assert(root == &inode);
+    ntfs_inode_close(root);
+    g_fs.ntfs = NULL;
+    assert(query_file_meta("/folder/file.bin", &meta) == -EINVAL && closes == 2);
+    puts("FUSE NTFS mount adapter: PASS");
+    return 0;
+}
