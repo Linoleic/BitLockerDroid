@@ -94,12 +94,18 @@ def resume(client, options, directory):
         and pending.get("job_id") == latest.get("job_id")
         and latest.get("state") in ("queued", "running", "cancelling")
     )
-    if not active_match and checkpoint.hardware(config) != meta["hardware"]:
+    completed_match = bool(
+        args.compare_crypto and pending and pending.get("job_id")
+        and pending["job_id"] == latest.get("job_id")
+        and latest.get("state") == "succeeded"
+        and config == pending["crypto"]
+    )
+    if not active_match and not completed_match and checkpoint.hardware(config) != meta["hardware"]:
         raise CliError("Restore the original hardware acceleration settings before resuming")
     volumes = [] if args.crypto_only else ev.select_volumes(client.command("volume.list")["volumes"], args)
     saved = checkpoint.completed(report)
     recovery = reconcile(client, report, args, latest, config)
-    if active_match and checkpoint.hardware(config) != meta["hardware"]:
+    if (active_match or completed_match) and checkpoint.hardware(config) != meta["hardware"]:
         ev.restore_hardware(client, meta["hardware"])
     report.pop("pending", None)
     if report["state"] == "running":

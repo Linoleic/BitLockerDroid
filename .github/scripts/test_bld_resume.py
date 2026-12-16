@@ -205,6 +205,12 @@ class ResumeTests(unittest.TestCase):
             pass
 
     def test_active_compare_crypto_toggled_off_job_resumes_and_restores_hardware(self):
+        self.check_compare_crypto_resume("running")
+
+    def test_succeeded_compare_crypto_toggled_off_job_resumes_and_restores_hardware(self):
+        self.check_compare_crypto_resume("succeeded")
+
+    def check_compare_crypto_resume(self, initial_state):
         opts = cli.parse_args(["run", "--batches", "1", "--compare-crypto", "--windows", "repeat"])
         orig_run = ev.run_benchmark
 
@@ -224,7 +230,7 @@ class ResumeTests(unittest.TestCase):
         self.device.latest = {"state": "succeeded", "job_id": "sw-job"}
         # Simulate job still active at resume status poll, then completing during recover_job
         statuses = iter([
-            {"state": "running", "job_id": "sw-job"},
+            {"state": initial_state, "job_id": "sw-job"},
             {"state": "succeeded", "job_id": "sw-job"},
         ])
         orig_cmd = self.device.command
@@ -240,3 +246,30 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual("completed", resumed["state"])
         self.assertTrue(self.device.aes)
         self.assertTrue(self.device.sha)
+
+    def test_succeeded_compare_crypto_rejects_unrelated_job_or_changed_settings(self):
+        opts = cli.parse_args(["run", "--batches", "1", "--compare-crypto", "--windows", "repeat"])
+        orig_run = ev.run_benchmark
+
+        def interrupt_on_sw(client, vol, **kwargs):
+            if not self.device.aes:
+                kwargs["on_submit"]()
+                kwargs["on_start"]("sw-job")
+                self.device.latest = {"state": "succeeded", "job_id": "sw-job"}
+                raise BenchmarkUncertain("lost export reply")
+            return orig_run(client, vol, **kwargs)
+
+        with patch.object(ev, "run_benchmark", side_effect=interrupt_on_sw):
+            with self.assertRaises(BenchmarkUncertain):
+                ev.evaluate(self.device, opts, self.root)
+        original = self.path.read_bytes()
+        self.device.latest["job_id"] = "other"
+        with self.assertRaisesRegex(CliError, "hardware"):
+            self.restart()
+        self.device.latest["job_id"] = "sw-job"
+        self.device.sha = True
+        with self.assertRaisesRegex(CliError, "hardware"):
+            self.restart()
+        self.assertFalse(self.device.aes)
+        self.assertTrue(self.device.sha)
+        self.assertEqual(original, self.path.read_bytes())
