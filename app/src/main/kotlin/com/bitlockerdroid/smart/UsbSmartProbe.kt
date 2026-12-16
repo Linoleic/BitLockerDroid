@@ -37,7 +37,7 @@ object UsbSmartProbe {
         vendorId: Int = 0,
         productId: Int = 0
     ): SmartHealthInfo {
-        val profile = UsbSmartProfile.profileFor(vendorId, productId)
+        val profile = UsbSmartProfile.profileFor(vendorId, productId, deviceNode)
             ?: return unsupportedUnknownBridge(deviceNode, vendorId, productId)
         return probeProfile(profile, deviceNode, CommunicationBotTransport(comm))
     }
@@ -49,7 +49,7 @@ object UsbSmartProbe {
         deviceNode: String? = null,
         transport: BotTransport
     ): SmartHealthInfo {
-        val profile = UsbSmartProfile.profileFor(vendorId, productId)
+        val profile = UsbSmartProfile.profileFor(vendorId, productId, deviceNode)
             ?: return unsupportedUnknownBridge(deviceNode, vendorId, productId)
         return probeProfile(profile, deviceNode, transport)
     }
@@ -57,7 +57,7 @@ object UsbSmartProbe {
     private fun unsupportedUnknownBridge(node: String?, vendorId: Int, productId: Int) =
         SmartHealthInfo.unconfirmed(
             node = node,
-            reason = "USB S.M.A.R.T. probing is disabled for unrecognized bridge %04x:%04x."
+            reason = "USB S.M.A.R.T. probing is unavailable for this device path on bridge %04x:%04x."
                 .format(vendorId and 0xffff, productId and 0xffff)
         ).copy(failureStage = SmartFailureStage.UNSUPPORTED_ROUTE)
 

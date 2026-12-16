@@ -48,7 +48,7 @@ object SmartHealthManager {
         val isUsbUri = devicePath.startsWith("usb://")
         if (isUsbUri || usbDeviceId != null) {
             val holder = usbHolder(devicePath, usbDeviceId) ?: return@withContext false
-            return@withContext UsbSmartProfile.profileFor(holder.usbDevice.vendorId, holder.usbDevice.productId) != null
+            return@withContext UsbSmartProfile.profileFor(holder.usbDevice.vendorId, holder.usbDevice.productId, devicePath) != null
         }
         if (!isUsbUri) smartSupportCache[key]?.let { return@withContext it }
 
@@ -102,7 +102,7 @@ object SmartHealthManager {
             if (!usbManager.hasPermission(holder.usbDevice)) return@withContext SmartHealthInfo.unconfirmed(
                 node = devicePath, reason = context.getString(R.string.smart_query_failed)
             ).copy(failureStage = SmartFailureStage.AUTHORIZATION)
-            if (UsbSmartProfile.profileFor(holder.usbDevice.vendorId, holder.usbDevice.productId) == null) {
+            if (UsbSmartProfile.profileFor(holder.usbDevice.vendorId, holder.usbDevice.productId, devicePath) == null) {
                 return@withContext SmartHealthInfo.unconfirmed(node = devicePath,
                     reason = context.getString(R.string.smart_usb_unverified)).copy(failureStage = SmartFailureStage.UNSUPPORTED_ROUTE)
             }

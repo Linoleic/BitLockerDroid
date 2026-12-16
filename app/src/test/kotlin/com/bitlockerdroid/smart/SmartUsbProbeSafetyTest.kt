@@ -63,6 +63,18 @@ class SmartUsbProbeSafetyTest {
         assertEquals(0, communication.commandCount)
     }
 
+    @Test
+    fun knownBridgeNeverSendsLunZeroCommandsForAnotherSlot() {
+        val communication = CountingUsbCommunication()
+        assertTrue(UsbSmartProfile.profileFor(0x0bda, 0x9210, "usb://2004/p6") != null)
+        for (node in listOf("usb://2004/l1", "usb://2004/l15/p6")) {
+            val result = UsbSmartProbe.probeSmart(communication, node, 0x0bda, 0x9210)
+            assertEquals(SmartFailureStage.UNSUPPORTED_ROUTE, result.failureStage)
+            assertFalse(result.isSupported)
+        }
+        assertEquals(0, communication.commandCount)
+    }
+
     private class CountingUsbCommunication : UsbCommunication {
         var commandCount = 0
 

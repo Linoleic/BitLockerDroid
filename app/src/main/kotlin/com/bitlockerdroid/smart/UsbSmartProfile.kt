@@ -14,11 +14,16 @@ class UsbSmartProfile private constructor(
         )
 
         /** Unknown devices intentionally have no active SMART probing profile. */
-        fun profileFor(vendorId: Int, productId: Int): UsbSmartProfile? =
-            if (vendorId == realtekRtl9210.vendorId && productId == realtekRtl9210.productId) {
+        fun profileFor(vendorId: Int, productId: Int, deviceNode: String? = null): UsbSmartProfile? {
+            // The verified RTL9210 command addresses LUN 0 only.
+            if (deviceNode != null && com.bitlockerdroid.usb.UsbPartitionPathSupport.parseLun(deviceNode) != 0) {
+                return null
+            }
+            return if (vendorId == realtekRtl9210.vendorId && productId == realtekRtl9210.productId) {
                 realtekRtl9210
             } else {
                 null
             }
+        }
     }
 }
