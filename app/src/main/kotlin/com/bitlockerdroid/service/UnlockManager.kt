@@ -162,7 +162,8 @@ object UnlockManager {
                             reader is com.bitlockerdroid.ntfs.NtfsReader ||
                                 reader is com.bitlockerdroid.ntfs.ExFatReader ||
                                 reader is com.bitlockerdroid.ntfs.Fat32Reader
-                        val canWrite = core.canWriteWithoutInitializingWriter(readerSupportsWrite) && !isRo
+                        val supportsWrite = core.canWriteWithoutInitializingWriter(readerSupportsWrite)
+                        val canWrite = supportsWrite && !isRo
                         UnlockedVolume(
                             devicePath = path,
                             size = totalBytes,
@@ -170,6 +171,7 @@ object UnlockManager {
                             fsType = fsName,
                             cipher = core.info.algorithmName,
                             canWrite = canWrite,
+                            supportsWrite = supportsWrite,
                             guid = volumeGuid,
                             recoveryKeyId = core.recoveryKeyId,
                             deviceName = devInfo.friendlyName,
@@ -1494,8 +1496,12 @@ data class UnlockedVolume(
     val isRecovery: Boolean = false,
     val isDirty: Boolean = false,
     val partitionIndex: Int = 0,
-    val partitionName: String = ""
-)
+    val partitionName: String = "",
+    /** Write capability before the user's read-only preference is applied. */
+    val supportsWrite: Boolean = canWrite
+) {
+    fun canToggleReadOnly(isEjecting: Boolean): Boolean = supportsWrite && !isEjecting
+}
 
 /** A BitLocker volume detected on the bus but not yet unlocked. */
 @androidx.compose.runtime.Immutable

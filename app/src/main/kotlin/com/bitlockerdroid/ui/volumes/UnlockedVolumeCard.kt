@@ -112,7 +112,7 @@ fun UnlockedVolumeCard(
         if (volume.partitionIndex > 0) stringResource(R.string.partition_number_format, volume.partitionIndex) else null,
         volume.partitionName.takeIf { it.isNotBlank() }
     ).joinToString(" · ")
-    val access = stringResource(if (volume.canWrite && !readOnly) R.string.writable else R.string.read_only)
+    val access = stringResource(if (volume.supportsWrite && !readOnly) R.string.writable else R.string.read_only)
 
     Column(
         modifier = modifier
@@ -170,8 +170,8 @@ fun UnlockedVolumeCard(
                                     onLanShareClick()
                                 }
                             )
-                            val effectiveReadOnly = readOnly || !volume.canWrite
-                            val canToggleReadOnly = !isEjecting && volume.canWrite
+                            val effectiveReadOnly = readOnly || !volume.supportsWrite
+                            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting)
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.readonly_mode_title)) },
                                 trailingIcon = { Switch(checked = effectiveReadOnly, onCheckedChange = null, enabled = canToggleReadOnly) },
@@ -273,8 +273,8 @@ fun UnlockedVolumeCard(
                     }
                 }
             }
-            val effectiveReadOnly = readOnly || !volume.canWrite
-            val canToggleReadOnly = !isEjecting && volume.canWrite
+            val effectiveReadOnly = readOnly || !volume.supportsWrite
+            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting)
             Row(
                 modifier = Modifier.fillMaxWidth().toggleable(
                     value = effectiveReadOnly, enabled = canToggleReadOnly, role = Role.Switch, onValueChange = setReadOnly
