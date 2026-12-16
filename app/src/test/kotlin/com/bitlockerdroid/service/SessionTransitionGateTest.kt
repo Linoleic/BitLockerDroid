@@ -118,7 +118,18 @@ class SessionTransitionGateTest {
 
     @Test
     fun prepareClosesAdmissionImmediatelyAndWaitsForExistingWork() {
-        val gate = SessionTransitionGate()
+        val writeAttempted = CountDownLatch(1)
+        val rw = object : ReentrantReadWriteLock(true) {
+            private val observedWrite = object : WriteLock(this) {
+                override fun lock() {
+                    // The gate publishes closure before attempting the write lock.
+                    writeAttempted.countDown()
+                    super.lock()
+                }
+            }
+            override fun writeLock(): WriteLock = observedWrite
+        }
+        val gate = SessionTransitionGate(rw)
         val executor = Executors.newFixedThreadPool(2)
         val admissionEntered = CountDownLatch(1)
         val releaseAdmission = CountDownLatch(1)
@@ -141,16 +152,9 @@ class SessionTransitionGateTest {
                     "prepared"
                 }
             })
-            // Probe until closure is visible. This is bounded and also proves
-            // the attempted operation does not enter while the old one drains.
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            var rejected = false
-            while (!rejected && System.nanoTime() < deadline) {
-                rejected = gate.admit { Unit } is
-                    SessionTransitionGate.Admission.Rejected
-                if (!rejected) Thread.yield()
-            }
-            assertTrue("transition did not close admission", rejected)
+            // Wait for closure to be published without racing a blocking read lock.
+            assertTrue("transition did not attempt the write lock", writeAttempted.await(5, TimeUnit.SECONDS))
+            assertTrue(gate.admit { Unit } is SessionTransitionGate.Admission.Rejected)
             assertFalse("prepare ran before active admission finished", prepareEntered.await(100, TimeUnit.MILLISECONDS))
 
             releaseAdmission.countDown()
