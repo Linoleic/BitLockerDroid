@@ -49,6 +49,22 @@ static void format_guid(char out[36], const uint8_t guid_bytes[16])
 	memcpy(out, guid_str, 36);
 }
 
+/* Borrow the immutable package for the duration of this call.
+ * The executor only sees bounded slices and partition-relative offsets. */
+typedef struct {
+	uint64_t offset;
+	const uint8_t *data;
+	uint32_t length;
+} restore_write_t;
+
+typedef struct {
+	restore_write_t writes[4]; /* VBR plus up to three metadata copies */
+	unsigned count;
+} restore_plan_t;
+
+static int plan_restore(const uint8_t *pkg, size_t pkg_len, uint16_t sector_size,
+	uint64_t target_size, restore_plan_t *plan);
+
 int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_pkg_len)
 {
 	if (!ctx || !out_pkg || !out_pkg_len) {
@@ -56,6 +72,8 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 		return DIS_RET_ERROR_DISLOCKER_INVAL;
 	}
 
+	*out_pkg = NULL;
+	*out_pkg_len = 0;
 	if (!ctx->information) {
 		int ret = dis_metadata_parse(ctx);
 		if (ret != DIS_RET_SUCCESS) {
@@ -209,23 +227,20 @@ int dis_metadata_extract_package(dis_ctx_t *ctx, uint8_t **out_pkg, size_t *out_
 	size_t payload_len = total_sz - header_sz;
 	sha256(pkg + header_sz, payload_len, hdr->payload_sha256);
 
+	/* Never publish an image our restore planner rejects. In particular,
+	 * Vista requires the first copy to locate the two remaining regions. */
+	restore_plan_t plan;
+	int rc = plan_restore(pkg, total_sz, ctx->sector_size, hdr->volume_size, &plan);
+	if (rc != DIS_RET_SUCCESS) {
+		dis_secure_zero(pkg, total_sz);
+		free(pkg);
+		return rc;
+	}
+
 	*out_pkg = pkg;
 	*out_pkg_len = total_sz;
 	return DIS_RET_SUCCESS;
 }
-
-/* Borrow the immutable JNI-owned package for the duration of this call.
- * The executor only sees bounded slices and partition-relative offsets. */
-typedef struct {
-	uint64_t offset;
-	const uint8_t *data;
-	uint32_t length;
-} restore_write_t;
-
-typedef struct {
-	restore_write_t writes[4]; /* VBR plus up to three metadata copies */
-	unsigned count;
-} restore_plan_t;
 
 static int invalid_layout(const char *reason)
 {

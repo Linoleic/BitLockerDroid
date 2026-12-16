@@ -214,9 +214,30 @@ int main(void)
 	reject(pkg, len);
 	free(pkg);
 
+	/* The first Vista record is required even if the parser can fall back
+	 * to a later copy. Other missing records remain exportable. */
+	for (int damaged = 0; damaged < 3; ++damaged) {
+		free(fixture(&len, 512, 3, 1));
+		source[(damaged + 1) * REGION + RECORD + 4] ^= 1;
+		dis_ctx_t exporter = {0};
+		assert(dis_metadata_parse(&exporter) == 0);
+		pkg = NULL;
+		writes = syncs = 0;
+		int rc = dis_metadata_extract_package(&exporter, &pkg, &len);
+		assert(!writes && !syncs);
+		if (damaged == 0) {
+			assert(rc != 0 && !pkg && !len);
+		} else {
+			assert(!rc && pkg && !restore(pkg, len, sizeof(target)));
+			assert(writes == 3 && syncs == 1);
+		}
+		dis_metadata_free(&exporter);
+		free(pkg);
+	}
+
 	/* Non-zero partition offset extract + restore round-trip and 1-corrupt-of-3 tolerance. */
 	memset(source, 0, sizeof(source));
-	enum { PART_OFF = 65536 };
+	enum { PART_OFF = 512 }; /* Leave room for all three record headers. */
 	volume_header_t *pvh = (volume_header_t *)(source + PART_OFF);
 	memcpy(pvh->signature, BITLOCKER_SIGNATURE, 8);
 	pvh->sector_size = 512;
