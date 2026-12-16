@@ -230,7 +230,7 @@ typedef struct {
 	ntfs_attr *na;
 } ntfs_write_cache_t;
 
-typedef struct {
+typedef struct dis_ntfs_mount {
 	ntfs_volume *vol;
 	ntfs_write_cache_t cache;
 	pthread_mutex_t write_lock;
@@ -279,14 +279,25 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only)
 	}
 	m->vol = vol;
 	pthread_mutex_init(&m->write_lock, NULL);
-	return (dis_ntfs_handle_t)m;
+	return m;
+}
+
+ntfs_inode *dis_ntfs_open_inode(dis_ntfs_handle_t mount, const char *path)
+{
+	if (!mount || !mount->vol || !path) {
+		errno = EINVAL;
+		return NULL;
+	}
+	if (!strcmp(path, "/"))
+		return ntfs_inode_open(mount->vol, FILE_root);
+	return ntfs_pathname_to_inode(mount->vol, NULL, path);
 }
 
 int dis_ntfs_umount(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return 0;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	pthread_mutex_lock(&m->write_lock);
 	int flush_result = dis_ntfs_flush_write_cache_locked(&m->cache);
 	pthread_mutex_unlock(&m->write_lock);
@@ -316,7 +327,7 @@ int64_t dis_ntfs_create(dis_ntfs_handle_t vol_handle, const char *parent_path, c
 {
 	if (!vol_handle || !name || strlen(name) == 0)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	pthread_mutex_lock(&m->write_lock);
 	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
 		pthread_mutex_unlock(&m->write_lock);
@@ -374,7 +385,7 @@ int dis_ntfs_delete(dis_ntfs_handle_t vol_handle, const char *path)
 {
 	if (!vol_handle || !path)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	pthread_mutex_lock(&m->write_lock);
 	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
 		pthread_mutex_unlock(&m->write_lock);
@@ -455,7 +466,7 @@ int dis_ntfs_rename(dis_ntfs_handle_t vol_handle, const char *old_path, const ch
 {
 	if (!vol_handle || !old_path || !new_path)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	pthread_mutex_lock(&m->write_lock);
 	if (dis_ntfs_flush_write_cache_locked(&m->cache) != 0) {
 		pthread_mutex_unlock(&m->write_lock);
@@ -527,7 +538,7 @@ int64_t dis_ntfs_write(dis_ntfs_handle_t vol_handle, const char *path, int64_t o
 {
 	if (!vol_handle || !path || !buf || count < 0 || offset < 0)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	ntfs_volume *vol = m->vol;
 
 	pthread_mutex_lock(&m->write_lock);
@@ -567,7 +578,7 @@ int64_t dis_ntfs_truncate(dis_ntfs_handle_t vol_handle, const char *path, int64_
 {
 	if (!vol_handle || !path || new_size < 0)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	ntfs_volume *vol = m->vol;
 
 	pthread_mutex_lock(&m->write_lock);
@@ -600,7 +611,7 @@ int dis_ntfs_get_space(dis_ntfs_handle_t vol_handle, int64_t *total_bytes, int64
 {
 	if (!vol_handle || !total_bytes || !free_bytes)
 		return -1;
-	ntfs_volume *vol = ((dis_ntfs_mount_t *)vol_handle)->vol;
+	ntfs_volume *vol = vol_handle->vol;
 
 	if (!NVolFreeSpaceKnown(vol) || vol->free_clusters < 0) {
 		if (ntfs_volume_get_free_space(vol) != 0) {
@@ -627,7 +638,7 @@ int dis_ntfs_repair_dirty(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return -EINVAL;
-	ntfs_volume *vol = ((dis_ntfs_mount_t *)vol_handle)->vol;
+	ntfs_volume *vol = vol_handle->vol;
 
 	BOOL was_ro = NVolReadOnly(vol);
 	if (was_ro) {
@@ -655,7 +666,7 @@ int dis_ntfs_sync(dis_ntfs_handle_t vol_handle)
 {
 	if (!vol_handle)
 		return -EINVAL;
-	dis_ntfs_mount_t *m = (dis_ntfs_mount_t *)vol_handle;
+	dis_ntfs_mount_t *m = vol_handle;
 	ntfs_volume *vol = m->vol;
 
 	pthread_mutex_lock(&m->write_lock);

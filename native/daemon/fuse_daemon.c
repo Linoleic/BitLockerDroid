@@ -213,7 +213,7 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *ni = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
+        ntfs_inode *ni = dis_ntfs_open_inode(g_fs.ntfs, path);
         if (!ni) return errno ? -errno : -EIO;
 
         meta->is_dir = (ni->mrec && (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY)) ? 1 : 0;
@@ -499,8 +499,7 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *dir_ni = (strcmp(path, "/") == 0) ? ntfs_inode_open(g_fs.ntfs, FILE_root)
-                                                      : ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
+        ntfs_inode *dir_ni = dis_ntfs_open_inode(g_fs.ntfs, path);
         if (dir_ni) {
             s64 pos = 0;
             ntfs_readdir(dir_ni, &pos, &ctx, ntfs_filldir_cb);
@@ -553,7 +552,7 @@ static void handle_fuse_read(int fd, struct fuse_in_header *in, void *data) {
     flush_fuse_writes(0);
 
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *ni = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
+        ntfs_inode *ni = dis_ntfs_open_inode(g_fs.ntfs, path);
         if (!ni) {
             read_err = -ENOENT;
         } else {
@@ -869,7 +868,7 @@ static int rename_path(const char *old_path, const char *new_path) {
 
 static int check_empty_rename_target(const char *path) {
     if (g_fs_type == FS_TYPE_NTFS) {
-        ntfs_inode *inode = ntfs_pathname_to_inode(g_fs.ntfs, NULL, path);
+        ntfs_inode *inode = dis_ntfs_open_inode(g_fs.ntfs, path);
         if (!inode) return errno ? -errno : -EIO;
         int result = ntfs_check_empty_dir(inode) ? (errno ? -errno : -EIO) : 0;
         ntfs_inode_close(inode);

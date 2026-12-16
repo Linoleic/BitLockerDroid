@@ -8,8 +8,12 @@
 extern "C" {
 #endif
 
-/* Opaque handle to an opened ntfs-3g volume */
-typedef void* dis_ntfs_handle_t;
+/* The mount owns a volume, a write cache and a lock. */
+typedef struct dis_ntfs_mount *dis_ntfs_handle_t;
+
+/* Caller closes the inode before unmounting. */
+struct _ntfs_inode;
+struct _ntfs_inode *dis_ntfs_open_inode(dis_ntfs_handle_t mount, const char *path);
 
 /* Mount the NTFS volume over the decrypted dislocker session */
 dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only);

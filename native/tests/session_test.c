@@ -43,7 +43,7 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int ro)
 {
 	assert(ctx && ro);
 	if (mount_error) return NULL;
-	return ctx;
+	return (dis_ntfs_handle_t)ctx;
 }
 
 dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro)
@@ -53,10 +53,10 @@ dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro)
 	return ctx;
 }
 
-int dis_ntfs_sync(void *vol) { assert(vol); event('n'); return sync_error; }
+int dis_ntfs_sync(dis_ntfs_handle_t vol) { assert(vol); event('n'); return sync_error; }
 int dis_fatfs_sync(void *vol) { assert(vol); event('f'); return sync_error; }
 
-int dis_ntfs_umount(void *vol)
+int dis_ntfs_umount(dis_ntfs_handle_t vol)
 {
 	assert(vol);
 	event('N');
