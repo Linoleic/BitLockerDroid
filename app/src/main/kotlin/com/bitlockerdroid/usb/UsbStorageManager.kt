@@ -61,13 +61,17 @@ object UsbStorageManager {
         val scsiDevice: ScsiBlockDevice,
         val link: UsbLink,
         val partitions: MutableList<UsbPartitionInfo> = mutableListOf(),
-        val scsiDevices: Map<Int, ScsiBlockDevice> = linkedMapOf(0 to scsiDevice),
+        val scsiDevices: MutableMap<Int, ScsiBlockDevice> = ConcurrentHashMap(mapOf(0 to scsiDevice)),
         val maxLun: Int = 0,
         val scsiLock: Any = Any()
     ) {
         /** Once BitLocker paths are discovered, keep them stable until physical detach. */
         @Volatile
         var hasCachedBitLockerPartitions: Boolean = false
+
+        // A manual refresh requested while a worker is active waits for the next idle scan.
+        @Volatile
+        var refreshSlots: Boolean = false
 
         @Volatile
         var transportHealthy: Boolean = true
@@ -292,6 +296,7 @@ object UsbStorageManager {
 
     fun onManualRescan() {
         nonBitLockerDeviceIds.clear()
+        activeDevices.values.filter { it.maxLun > 0 }.forEach { it.refreshSlots = true }
         permissionQueue.clearInFlight()
     }
 
@@ -429,6 +434,9 @@ object UsbStorageManager {
             val cachedHolder = activeDevices[device.deviceId]
             if (cachedHolder?.hasCachedBitLockerPartitions == true) {
                 val cached = synchronized(scanLock) {
+                    if (cachedHolder.refreshSlots && activeDevices[device.deviceId] === cachedHolder) {
+                        refreshIdleSlots(cachedHolder)
+                    }
                     cachedHolder.partitions.toList().ifEmpty {
                         discoveredPartitions.values.filter { it.deviceId == device.deviceId }
                     }
@@ -630,7 +638,7 @@ object UsbStorageManager {
                 communication = communication,
                 scsiDevice = readyLuns.values.first(),
                 link = communication.readLink(device.deviceName),
-                scsiDevices = readyLuns,
+                scsiDevices = ConcurrentHashMap(readyLuns),
                 maxLun = maxLun
             )
             activeDevices[device.deviceId] = holder
@@ -677,6 +685,57 @@ object UsbStorageManager {
             discoverPartitionsLocked(holder)
         }
 
+    private fun stoppedSlots(deviceId: Int): Set<Int> =
+        ejectedLuns.filter { it.first == deviceId }.mapTo(mutableSetOf()) { it.second }
+
+    private fun reinitializeSlot(holder: UsbDeviceConnectionHolder, lun: Int): ScsiBlockDevice? {
+        holder.scsiDevices.remove(lun)
+        return try {
+            val scsi = ScsiBlockDevice(holder.communication, lun.toByte())
+            scsi.init()
+            holder.scsiDevices[lun] = scsi
+            scsi
+        } catch (e: Exception) {
+            Log.i(TAG, "LUN $lun on device ${holder.usbDevice.deviceId} remains unavailable: ${e.message}")
+            null
+        }
+    }
+
+    /** scanLock -> activeSessionLock -> scsiLock, as for eject and kernel handoff.
+     * Never reinitialize a published partition or wake a stopped slot. */
+    private fun refreshIdleSlots(holder: UsbDeviceConnectionHolder) = synchronized(activeSessionLock) {
+        val dev = holder.usbDevice
+        val id = dev.deviceId
+        val busy = activeSessions.keys.any { it.startsWith("usb://$id/") }
+        val targets = UsbLunPolicy.refreshTargets(
+            holder.maxLun, holder.partitions.mapTo(mutableSetOf()) { it.lun },
+            stoppedSlots(id), busy, holder.transportHealthy
+        )
+        if (busy || !holder.transportHealthy) return@synchronized
+        holder.refreshSlots = false
+        synchronized(holder.scsiLock) {
+            for (lun in targets) {
+                if (!holder.transportHealthy || activeDevices[id] !== holder) break
+                try {
+                    val scsi = reinitializeSlot(holder, lun) ?: continue
+                    val scan = discoverPartitionsForLun(dev, scsi, lun, dev.manufacturerName.orEmpty(),
+                        dev.productName ?: "USB Drive")
+                    for (part in scan.partitions) {
+                        holder.hasCachedBitLockerPartitions = true
+                        holder.partitions.add(part)
+                        discoveredPartitions[part.devicePath] = part
+                        DeviceIdentity.invalidate(part.devicePath)
+                    }
+                    scan.partitions.firstOrNull()?.let {
+                        DeviceIdentity.invalidate(UsbPartitionPathSupport.parentDiskNode(it.devicePath))
+                    }
+                } catch (e: Exception) {
+                    Log.i(TAG, "LUN $lun on device $id remains unavailable: ${e.message}")
+                }
+            }
+        }
+    }
+
     private fun discoverPartitionsLocked(holder: UsbDeviceConnectionHolder): PartitionDiscoveryResult {
         val dev = holder.usbDevice
         val vendor = dev.manufacturerName ?: ""
@@ -684,6 +743,15 @@ object UsbStorageManager {
         val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
         var allLunsCompleted = true
 
+        // A prior incomplete scan may have left an idle holder without any published paths.
+        if (holder.refreshSlots) {
+            holder.refreshSlots = false
+            for (lun in UsbLunPolicy.refreshTargets(holder.maxLun, emptySet(), stoppedSlots(dev.deviceId),
+                busy = false, healthy = holder.transportHealthy)) {
+                if (!holder.transportHealthy) break
+                reinitializeSlot(holder, lun)
+            }
+        }
         for ((lun, scsi) in holder.scsiDevices.entries) {
             if ((dev.deviceId to lun) in ejectedLuns) continue
             val lunResult = discoverPartitionsForLun(dev, scsi, lun, vendor, model)
@@ -993,16 +1061,16 @@ object UsbStorageManager {
             return null
         }
 
+        val scsi = holder.scsiDevices[part.lun] ?: run {
+            Log.e(TAG, "openSession: LUN ${part.lun} not ready on USB device ${part.deviceId}")
+            return null
+        }
+
         val fds = ParcelFileDescriptor.createSocketPair()
         val nativePfd = fds[0]
         val workerPfd = fds[1]
 
         val rawNativeFd = nativePfd.detachFd() // Native dis_io_destroy will close this
-
-        val scsi = holder.scsiDevices[part.lun] ?: run {
-            Log.e(TAG, "openSession: LUN ${part.lun} not ready on USB device ${part.deviceId}")
-            return null
-        }
 
         val driver = PartitionBlockDeviceDriver(
             scsiDevice = scsi,
@@ -1102,7 +1170,9 @@ object UsbStorageManager {
                 check(holder.transportHealthy) { "USB transport is not healthy" }
                 synchronized(holder.scsiLock) {
                     val syncCdb = byteArrayOf(0x35.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                    for ((index, lun) in holder.scsiDevices.keys.sorted().withIndex()) {
+                    val targets = UsbLunPolicy.handoffTargets(holder.scsiDevices.keys, stoppedSlots(deviceId))
+                    check(targets.isNotEmpty()) { "No active LUN for kernel handoff" }
+                    for ((index, lun) in targets.withIndex()) {
                         check(sendScsiCommandNoData(holder.communication, syncCdb, 0x1101 + index, lun = lun)) {
                             "SCSI cache flush failed on LUN $lun; reset aborted"
                         }
@@ -1130,6 +1200,7 @@ object UsbStorageManager {
                 if (!holder.transportHealthy) return false
 
                 val lun = UsbPartitionPathSupport.parseLun(devicePath)
+                if (lun !in holder.scsiDevices || (devId to lun) in ejectedLuns) return false
                 val parentDisk = UsbPartitionPathSupport.parentDiskNode(devicePath)
 
                 // Check if any other sessions on this physical disk (device + LUN) are still active
