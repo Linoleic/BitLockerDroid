@@ -100,7 +100,14 @@ int main(void) {
     assert(open_status_file_at(AT_FDCWD, path, getuid()) < 0);
     assert(unlink(linkname) == 0);
     assert(open_status_file_at(AT_FDCWD, path, getuid() + 1) < 0);
+    /* A marker modified after startup must never be overwritten with success. */
+    int status = open_status_file_at(AT_FDCWD, path, getuid());
+    assert(status >= 3);
     assert(write(fd, "x", 1) == 1);
+    assert(write_status(status, 0) < 0);
+    char original[2] = {0};
+    assert(pread(fd, original, sizeof(original), 0) == 1 && original[0] == 'x');
+    close(status);
     assert(open_status_file_at(AT_FDCWD, path, getuid()) < 0);
     close(fd);
     assert(unlink(path) == 0);
@@ -125,4 +132,3 @@ int main(void) {
     puts("FUSE exit status: PASS");
     return 0;
 }
-
