@@ -62,7 +62,10 @@
 #define DT_REG 8
 #endif
 
-static volatile int g_running = 1;
+static volatile sig_atomic_t g_running = 1;
+static int g_failed = 0;
+static int g_mounted = 0;
+static int g_status_fd = -1;
 static int g_fuse_fd = -1;
 static char g_mountpoint[512] = {0};
 
@@ -1057,6 +1060,92 @@ static void sigusr1_handler(int sig) {
     g_cache_dirty = 1;
 }
 
+/* The app creates an empty file in no_backup before starting us. Never
+ * create or truncate a pathname as root. Open every component without
+ * following symlinks and retain only the validated file descriptor. */
+static int status_path_parts(const char *path, char *user, size_t user_size,
+                             const char **package, const char **name) {
+    const char prefix[] = "/data/user/";
+    if (!path || strncmp(path, prefix, sizeof(prefix) - 1)) return -1;
+    const char *p = path + sizeof(prefix) - 1;
+    size_t n = 0;
+    while (p[n] >= '0' && p[n] <= '9') n++;
+    if (!n || n >= user_size) return -1;
+    memcpy(user, p, n);
+    user[n] = '\0';
+    p += n;
+    const char release[] = "/com.bitlockerdroid/no_backup/";
+    const char debug[] = "/com.bitlockerdroid.debug/no_backup/";
+    if (!strncmp(p, release, sizeof(release) - 1)) {
+        *package = "com.bitlockerdroid";
+        p += sizeof(release) - 1;
+    } else if (!strncmp(p, debug, sizeof(debug) - 1)) {
+        *package = "com.bitlockerdroid.debug";
+        p += sizeof(debug) - 1;
+    } else return -1;
+    const char file_prefix[] = "fuse-status-";
+    if (strncmp(p, file_prefix, sizeof(file_prefix) - 1)) return -1;
+    const char *tail = p + sizeof(file_prefix) - 1;
+    size_t digits = 0;
+    while (tail[digits] >= '0' && tail[digits] <= '9') digits++;
+    if (!digits || digits > 32 || strcmp(tail + digits, ".status")) return -1;
+    *name = p;
+    return 0;
+}
+
+static int open_status_file_at(int dirfd, const char *name, uid_t owner) {
+    int fd = openat(dirfd, name, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != owner ||
+        st.st_nlink != 1 || st.st_size != 0) {
+        close(fd);
+        return -1;
+    }
+    /* Daemonization replaces standard descriptors with /dev/null. */
+    if (fd <= STDERR_FILENO) {
+        int moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        close(fd);
+        return moved;
+    }
+    return fd;
+}
+
+static int open_status_file(const char *path) {
+    char user[16];
+    const char *package, *name;
+    if (status_path_parts(path, user, sizeof(user), &package, &name)) return -1;
+    const char *parts[] = { "data", "user", user, package, "no_backup" };
+    int dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return -1;
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        int next = openat(dir, parts[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(dir);
+        if (next < 0) return -1;
+        dir = next;
+    }
+    struct stat st;
+    int fd = -1;
+    /* Android application UIDs are 10000..19999 within each user. */
+    if (!fstat(dir, &st) && st.st_uid % 100000 >= 10000 &&
+        st.st_uid % 100000 < 20000 && st.st_uid / 100000 == strtoul(user, NULL, 10))
+        fd = open_status_file_at(dir, name, st.st_uid);
+    close(dir);
+    return fd;
+}
+
+static int write_status(int fd, int failed) {
+    if (fd < 0) return 0; /* Legacy invocation. */
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != 0)
+        return -1;
+    const char *value = failed ? "ERROR" : "OK";
+    size_t len = strlen(value);
+    ssize_t written;
+    do { written = pwrite(fd, value, len, 0); } while (written < 0 && errno == EINTR);
+    return written == (ssize_t)len ? 0 : -1;
+}
+
 /*
  * Tears down and re-mounts the filesystem layer (FatFs or ntfs-3g) so that
  * metadata caches no longer hide changes made outside this daemon. The
@@ -1067,6 +1156,7 @@ static void remount_fs_caches(void) {
     int rc = dis_fs_unmount_all(&g_fs);
     if (rc) {
         LOGE("SIGUSR1: filesystem unmount failed (%d), stopping", rc);
+        g_failed = 1;
         g_running = 0;
         return;
     }
@@ -1075,29 +1165,66 @@ static void remount_fs_caches(void) {
         : dis_fs_mount_fatfs(&g_fs, g_dis_ctx, g_read_only);
     if (rc) {
         LOGE("SIGUSR1: filesystem remount failed (%d), stopping", rc);
+        g_failed = 1;
         g_running = 0;
     } else {
         LOGI("SIGUSR1: filesystem caches rebuilt");
     }
 }
 
-static void cleanup_mount(void) {
+static int cleanup_mount(void) {
+    int failed = 0;
     LOGI("Cleaning up FUSE mount at %s...", g_mountpoint);
-    if (strlen(g_mountpoint) > 0) {
-        umount2(g_mountpoint, MNT_DETACH);
-        rmdir(g_mountpoint);
+    if (g_mounted) {
+        if (umount2(g_mountpoint, MNT_DETACH) && errno != EINVAL && errno != ENOENT) {
+            LOGE("FUSE detach failed: %s", strerror(errno));
+            failed = 1;
+        }
+        if (rmdir(g_mountpoint) && errno != ENOENT) {
+            LOGE("Mountpoint removal failed: %s", strerror(errno));
+            failed = 1;
+        }
+        g_mounted = 0;
     }
     if (g_fuse_fd >= 0) {
         close(g_fuse_fd);
         g_fuse_fd = -1;
     }
     int rc = dis_fs_unmount_all(&g_fs);
-    if (rc) LOGE("Filesystem teardown failed during cleanup: %d", rc);
+    if (rc) {
+        LOGE("Filesystem teardown failed during cleanup: %d", rc);
+        failed = 1;
+    }
     if (g_dis_ctx) {
+        /* Unmount can itself write metadata. Sync the device afterwards,
+         * while the volume and its I/O channel still exist. */
+        if (dis_blk_sync(g_dis_ctx)) {
+            LOGE("Final device sync failed");
+            failed = 1;
+        }
         dis_close_volume(g_dis_ctx);
         g_dis_ctx = NULL;
     }
     LOGI("Cleanup complete.");
+    return failed;
+}
+
+static int finish_daemon(int code) {
+    /* Further stop/refresh signals must not interrupt teardown or status I/O. */
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGTERM);
+    sigaddset(&blocked, SIGINT);
+    sigaddset(&blocked, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &blocked, NULL)) g_failed = 1;
+    if (cleanup_mount()) g_failed = 1;
+    if (code || g_failed) code = code ? code : 1;
+    if (write_status(g_status_fd, code != 0)) {
+        LOGE("Could not write exit status");
+        if (!code) code = 1;
+    }
+    if (g_status_fd >= 0) close(g_status_fd);
+    return code;
 }
 
 /* ---------------- Main Entry Point ---------------- */
@@ -1130,8 +1257,18 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 
     if (argc < 6) {
-        fprintf(stderr, "Usage: %s <dev_path> <offset> <key_type: 1=pass,2=rec> <key> <mountpoint> [rw|ro] [-f]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <dev_path> <offset> <key_type: 1=pass,2=rec> <key> <mountpoint> [rw|ro] [-f] [--status=/absolute/path]\n", argv[0]);
         return 1;
+    }
+
+    for (int i = 6; i < argc; i++) {
+        if (!strncmp(argv[i], "--status=", 9)) {
+            if (g_status_fd >= 0 || (g_status_fd = open_status_file(argv[i] + 9)) < 0) {
+                LOGE("Invalid or inaccessible status file");
+                if (g_status_fd >= 0) close(g_status_fd);
+                return 1;
+            }
+        }
     }
 
     const char *dev_path = argv[1];
@@ -1148,7 +1285,7 @@ int main(int argc, char **argv) {
             key = key_buf;
         } else {
             LOGE("Failed to read key from stdin");
-            return 1;
+            return finish_daemon(1);
         }
     }
     strncpy(g_mountpoint, argv[5], sizeof(g_mountpoint) - 1);
@@ -1182,7 +1319,7 @@ int main(int argc, char **argv) {
 
     if (!g_dis_ctx) {
         LOGE("Failed to unlock BitLocker volume: %s", dis_get_last_error());
-        return 2;
+        return finish_daemon(2);
     }
     LOGI("Dislocker volume unlocked: size=%llu bytes", (unsigned long long)info.volume_size);
 
@@ -1190,8 +1327,7 @@ int main(int argc, char **argv) {
     uint8_t boot[512];
     if (dis_read_decrypted(g_dis_ctx, boot, info.data_offset, 512) < 512) {
         LOGE("Failed to read decrypted boot sector");
-        cleanup_mount();
-        return 3;
+        return finish_daemon(3);
     }
 
     if (memcmp(boot + 3, "NTFS    ", 8) == 0) {
@@ -1199,16 +1335,14 @@ int main(int argc, char **argv) {
         g_fs_type = FS_TYPE_NTFS;
         if (dis_fs_mount_ntfs(&g_fs, g_dis_ctx, g_read_only) != 0) {
             LOGE("dis_ntfs_mount failed");
-            cleanup_mount();
-            return 4;
+            return finish_daemon(4);
         }
     } else {
         LOGI("Detected filesystem: FAT32/exFAT (read_only=%d)", g_read_only);
         g_fs_type = FS_TYPE_FATFS;
         if (dis_fs_mount_fatfs(&g_fs, g_dis_ctx, g_read_only) != 0) {
             LOGE("dis_fatfs_mount failed");
-            cleanup_mount();
-            return 4;
+            return finish_daemon(4);
         }
     }
 
@@ -1216,8 +1350,7 @@ int main(int argc, char **argv) {
     g_fuse_fd = open("/dev/fuse", O_RDWR | O_CLOEXEC);
     if (g_fuse_fd < 0) {
         LOGE("open /dev/fuse failed: %s", strerror(errno));
-        cleanup_mount();
-        return 5;
+        return finish_daemon(5);
     }
 
     chmod("/storage", 0755);
@@ -1228,17 +1361,16 @@ int main(int argc, char **argv) {
     unsigned long mntflags = MS_NOSUID | MS_NODEV | (g_read_only ? MS_RDONLY : 0);
     if (mount("bitlocker", g_mountpoint, "fuse", mntflags, opts) < 0) {
         LOGE("mount FUSE to %s failed: %s", g_mountpoint, strerror(errno));
-        cleanup_mount();
-        return 6;
+        return finish_daemon(6);
     }
+    g_mounted = 1;
     LOGI("FUSE successfully mounted to %s with fd=%d!", g_mountpoint, g_fuse_fd);
 
     if (!foreground) {
         pid_t pid = fork();
         if (pid < 0) {
             LOGE("fork failed: %s", strerror(errno));
-            cleanup_mount();
-            return 8;
+            return finish_daemon(8);
         }
         if (pid > 0) {
             printf("MOUNTED_PID=%d\n", (int)pid);
@@ -1261,8 +1393,7 @@ int main(int argc, char **argv) {
     // 4. Main FUSE Event Loop
     uint8_t *in_buf = (uint8_t *)malloc(FUSE_BUFFER_SIZE);
     if (!in_buf) {
-        cleanup_mount();
-        return 7;
+        return finish_daemon(7);
     }
 
     while (g_running) {
@@ -1280,6 +1411,12 @@ int main(int argc, char **argv) {
                 if (!g_running) break;
                 continue;
             }
+            /* A normal kernel unmount disconnects /dev/fuse with ENODEV. */
+            if (n < 0 && errno == ENODEV) {
+                g_mounted = 0; /* The caller already unmounted it. */
+            } else if (g_running) {
+                g_failed = 1;
+            }
             break;
         }
 
@@ -1293,6 +1430,12 @@ int main(int argc, char **argv) {
         void *data = in_buf + sizeof(struct fuse_in_header);
 
         switch (in->opcode) {
+            case FUSE_DESTROY:
+                /* The kernel is tearing down the connection. */
+                send_fuse_reply(g_fuse_fd, in->unique, 0, NULL, 0);
+                g_mounted = 0;
+                g_running = 0;
+                break;
             case FUSE_INIT:
                 handle_fuse_init(g_fuse_fd, in, data);
                 break;
@@ -1408,6 +1551,5 @@ int main(int argc, char **argv) {
     }
 
     free(in_buf);
-    cleanup_mount();
-    return 0;
+    return finish_daemon(0);
 }
