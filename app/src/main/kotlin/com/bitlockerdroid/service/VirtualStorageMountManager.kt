@@ -206,6 +206,13 @@ object VirtualStorageMountManager {
 
     fun getAllMounts(): List<VirtualMountInfo> = activeMounts.values.toList()
 
+    // Tracked results can outlive their daemon. Check its per-mount argument again
+    // in the same shell before signalling a potentially recycled process ID.
+    private fun daemonMatches(info: VirtualMountInfo): String {
+        val identity = info.statusFile?.let { "--status=${it.absolutePath}" } ?: info.mountPoint
+        return "tr \"\\0\" \"\\n\" < /proc/${info.pid}/cmdline 2>/dev/null | grep -Fxq -- '$identity'"
+    }
+
     /**
      * Tells the FUSE daemon serving [devicePath] that the volume changed
      * through the SAF provider's own session: SIGUSR1 makes it rebuild its
@@ -217,7 +224,7 @@ object VirtualStorageMountManager {
         if (info.pid <= 1) return
         Thread {
             try {
-                RootAccess.exec("su -c 'kill -USR1 ${info.pid}'", 2000)
+                RootAccess.exec("${daemonMatches(info)} && kill -USR1 ${info.pid}", 2000)
             } catch (_: Throwable) {}
         }.apply { isDaemon = true; name = "fuse-notify" }.start()
     }
@@ -320,7 +327,7 @@ object VirtualStorageMountManager {
         val existingMatch = activeMounts[effectivePath] ?: activeMounts[devicePath] ?: (if (originalPath != null) activeMounts[originalPath] else null)
         existingMatch?.let { existing ->
             val alive = try {
-                RootAccess.execTimeout("su -c 'kill -0 ${existing.pid} 2>/dev/null && echo alive'", 500)?.contains("alive") == true
+                RootAccess.execTimeout("${daemonMatches(existing)} && echo alive", 500)?.contains("alive") == true
             } catch (_: Exception) { true }
             if (alive) {
                 Log.i(TAG, "Already mounted for $effectivePath at ${existing.mountPoint}")
@@ -535,7 +542,7 @@ object VirtualStorageMountManager {
                 RootAccess.exec("su -M -c 'umount -l \"$mountPoint\" 2>/dev/null; rmdir \"$mountPoint\" 2>/dev/null'")
             }
             if (info != null && info.pid > 1) {
-                RootAccess.exec("su -c 'kill -TERM ${info.pid} 2>/dev/null'")
+                RootAccess.exec("${daemonMatches(info)} && kill -TERM ${info.pid} 2>/dev/null")
                 // Wait up to 1000ms for daemon to flush and cleanly terminate
                 var terminated = false
                 for (i in 1..10) {
@@ -550,12 +557,18 @@ object VirtualStorageMountManager {
                 }
                 if (!terminated) {
                     // Force kill if daemon failed to cleanly terminate within timeout
-                    RootAccess.exec("su -c 'kill -9 ${info.pid} 2>/dev/null'")
+                    RootAccess.exec("${daemonMatches(info)} && kill -9 ${info.pid} 2>/dev/null")
                 }
             }
-            // Also cleanup any bitlocker_fuse matching this devicePath with SIGTERM -> SIGKILL fallback
-            com.bitlockerdroid.util.DevicePathSecurity.requireValid(devicePath)
-            RootAccess.exec("su -c 'for pid in \$(pidof bitlocker_fuse 2>/dev/null); do if tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline 2>/dev/null | grep -Fxq -- \"$devicePath\"; then kill -TERM \$pid 2>/dev/null; sleep 0.1; kill -9 \$pid 2>/dev/null; fi; done'")
+            if (info == null) {
+                // No tracked PID on physical disconnect. Only signal matching FUSE daemons.
+                DevicePathSecurity.requireValid(devicePath)
+                RootAccess.exec(
+                    "for pid in \$(pidof bitlocker_fuse 2>/dev/null); do " +
+                        "tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline 2>/dev/null | " +
+                        "grep -Fxq -- \"$devicePath\" && kill -TERM \$pid; done"
+                )
+            }
         } catch (e: Throwable) {
             Log.w(TAG, "unmount error", e)
         } finally {
