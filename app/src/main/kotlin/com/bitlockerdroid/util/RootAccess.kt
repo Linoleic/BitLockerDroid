@@ -453,7 +453,7 @@ object RootAccess {
         try {
             val copied = openSource().use { input -> staged.outputStream().use { input.copyTo(it) } }
             if (copied != size) throw IOException("Incomplete native helper copy")
-            setOwnerOnlyExecutable(staged)
+            ensureOwnerOnlyExecutable(staged)
             if (!staged.canExecute()) return null
             Files.move(staged.toPath(), targetPath, ATOMIC_MOVE, REPLACE_EXISTING)
             return target
@@ -480,17 +480,8 @@ object RootAccess {
             }
             return
         }
-        setOwnerOnlyExecutable(file)
-    }
-
-    private fun setOwnerOnlyExecutable(file: File) {
-        val chmodOk = try {
-            android.system.Os.chmod(file.path, 0b111_000_000)
-            true
-        } catch (_: Throwable) {
-            false
-        }
-        if (chmodOk) return
+        // Local JVM tests can stub both lstat (null) and chmod (no-op).
+        // Without a real Android stat, use the host filesystem for permissions.
         try {
             Files.setPosixFilePermissions(
                 file.toPath(),
