@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 卸载前等待文件写入完成。挂载仍被占用、文件系统关闭失败或同步失败时，不再提示成功。
 - 修复 NTFS 虚拟挂载后无法浏览或读取文件的问题。虚拟挂载和系统文件选择器显示实际可用空间，查询只读 NTFS 卷时避免额外同步。
 - 修复 FAT32 空文件写入后无法读取、exFAT 删除后仍可访问的问题。无法唯一定位的旧文档链接需重新选择文件。
+- 设备重新上线后，清除上次的停盘成功提示。
 - 多个 USB 设备依次请求授权。弹出单个槽位后仍可发现其他槽位，设备空闲时可恢复异常的 USB 传输。
 - 修正部分 USB 速率提示、跨槽位显示的 S.M.A.R.T. 数据及普通 FAT32 分区误识别。
 - 修复 Root 连接初始化失败后仍打开卷、旧句柄误操作新卷的问题。
@@ -52,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Wait for writes before unmounting. Report busy mounts, filesystem close errors and sync failures.
 - Restore NTFS browsing and reads on virtual mounts. Show actual free space in virtual mounts and the document picker without extra syncs on read-only NTFS queries.
 - Keep empty FAT32 files readable after writing and prevent access to deleted exFAT files. Reselect files when an old document link is ambiguous.
+- Clear the previous safe-to-unplug message when a drive comes back online.
 - Queue USB permission requests. Keep other slots discoverable after ejecting one slot and recover failed USB transfers while idle.
 - Correct USB speed hints, per-slot S.M.A.R.T. reporting and false BitLocker detection on FAT32.
 - Prevent opening volumes after a failed Root handshake and prevent stale handles from affecting new sessions.
