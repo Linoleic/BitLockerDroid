@@ -41,9 +41,26 @@ int dis_fatfs_sync(dis_fatfs_handle_t handle) { abort(); }
 void dis_fatfs_make_path(dis_fatfs_handle_t h, const char *p, char *out, size_t len) { abort(); }
 FRESULT f_stat(const TCHAR *path, FILINFO *info) { abort(); }
 
+int ntfs_volume_get_free_space(ntfs_volume *vol)
+{
+    assert(vol == &volume);
+    return -1;
+}
+
 int main(void)
 {
     dis_ntfs_mount_t mount = { .vol = &volume };
+    int64_t total, available;
+    volume.nr_clusters = 100;
+    volume.cluster_size = 4096;
+    assert(dis_ntfs_get_space(&mount, &total, &available) != 0);
+    NVolSetFreeSpaceKnown(&volume);
+    assert(dis_ntfs_get_space(&mount, &total, &available) == 0);
+    assert(total == 409600 && available == 0);
+    volume.free_clusters = 101;
+    assert(dis_ntfs_get_space(&mount, &total, &available) != 0);
+    volume.nr_clusters = INT64_MAX;
+    assert(dis_ntfs_get_space(&mount, &total, &available) != 0);
     g_fs_type = FS_TYPE_NTFS;
     g_fs.ntfs = &mount;
     inode.data_size = 67108877;

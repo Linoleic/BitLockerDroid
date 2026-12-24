@@ -538,8 +538,9 @@ int dis_fatfs_get_space(dis_fatfs_handle_t vol_handle, int64_t *total_bytes, int
 #else
     uint64_t cluster_size = (uint64_t)fs->csize * FF_MAX_SS;
 #endif
-    if (cluster_size == 0) cluster_size = 512;
-    uint64_t total_clst = fs->n_fatent > 2 ? (fs->n_fatent - 2) : 0;
+    if (!cluster_size || fs->n_fatent <= 2) return -1;
+    uint64_t total_clst = fs->n_fatent - 2;
+    if (free_clst > total_clst || total_clst > INT64_MAX / cluster_size) return -1;
     *total_bytes = (int64_t)(total_clst * cluster_size);
     *free_bytes = (int64_t)((uint64_t)free_clst * cluster_size);
     return 0;

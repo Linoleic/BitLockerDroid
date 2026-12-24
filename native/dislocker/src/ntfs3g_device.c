@@ -613,24 +613,17 @@ int dis_ntfs_get_space(dis_ntfs_handle_t vol_handle, int64_t *total_bytes, int64
 		return -1;
 	ntfs_volume *vol = vol_handle->vol;
 
-	if (!NVolFreeSpaceKnown(vol) || vol->free_clusters < 0) {
-		if (ntfs_volume_get_free_space(vol) != 0) {
-			DLOG("ntfs_volume_get_free_space failed");
-		}
-	}
+	if (!vol || !vol->cluster_size || vol->nr_clusters <= 0 ||
+	    vol->nr_clusters > INT64_MAX / vol->cluster_size)
+		return -1;
+	if ((!NVolFreeSpaceKnown(vol) || vol->free_clusters < 0) &&
+	    ntfs_volume_get_free_space(vol) != 0)
+		return -1;
+	if (vol->free_clusters < 0 || vol->free_clusters > vol->nr_clusters)
+		return -1;
 
-	int64_t total = (int64_t)vol->nr_clusters * (int64_t)vol->cluster_size;
-	int64_t free_b = (int64_t)vol->free_clusters * (int64_t)vol->cluster_size;
-	if (free_b < 0) free_b = 0;
-	if (total <= 0 && vol->dev && vol->dev->d_private) {
-		total = (int64_t)((dis_ctx_t *)vol->dev->d_private)->volume_size;
-	}
-	if (free_b > total) free_b = total;
-	*total_bytes = total;
-	*free_bytes = free_b;
-	DLOG("dis_ntfs_get_space: total=%lld, free=%lld (nr_clusters=%lld, free_clusters=%lld, cluster_size=%u)",
-		(long long)*total_bytes, (long long)*free_bytes,
-		(long long)vol->nr_clusters, (long long)vol->free_clusters, (unsigned int)vol->cluster_size);
+	*total_bytes = vol->nr_clusters * (int64_t)vol->cluster_size;
+	*free_bytes = vol->free_clusters * (int64_t)vol->cluster_size;
 	return 0;
 }
 

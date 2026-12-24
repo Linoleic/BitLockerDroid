@@ -126,7 +126,9 @@ FRESULT f_readdir(DIR *dir, FILINFO *info) {
     (void)dir; (void)info; abort();
 }
 FRESULT f_getfree(const TCHAR *path, DWORD *clusters, FATFS **fs) {
-    (void)path; (void)clusters; (void)fs; abort();
+    (void)path;
+    *clusters = 3;
+    return FR_OK;
 }
 int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t size) {
     (void)ctx; (void)buf; (void)offset; (void)size; abort();
@@ -214,6 +216,16 @@ static void test_write_error_cleanup_preserves_failed_close(void) {
 }
 
 int main(void) {
+    int64_t total, available;
+    test_slot.fs.csize = 8;
+#if FF_MAX_SS != FF_MIN_SS
+    test_slot.fs.ssize = 512;
+#endif
+    test_slot.fs.n_fatent = 12;
+    assert(dis_fatfs_get_space(&test_slot, &total, &available) == 0);
+    assert(available > 0 && total * 3 == available * 10);
+    test_slot.fs.n_fatent = 4;
+    assert(dis_fatfs_get_space(&test_slot, &total, &available) != 0);
     test_failed_sync_can_retry();
     test_block_sync_failure_is_reported();
     test_failed_close_blocks_cache_replacement();
