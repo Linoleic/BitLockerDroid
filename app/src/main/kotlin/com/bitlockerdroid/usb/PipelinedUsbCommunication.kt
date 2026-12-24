@@ -162,7 +162,7 @@ class PipelinedUsbCommunication(
         val clearOk = nativeClearHalt(deviceConnection.fileDescriptor, endpoint.address)
         if (!clearOk) {
             Log.w(TAG, "nativeClearHalt returned false for endpoint ${endpoint.address}")
-            return
+            throw IOException("Could not clear USB halt on endpoint ${endpoint.address}")
         }
         if (resetStage != 0) {
             if (endpoint.address == inEndpoint.address) resetStage = resetStage or 2

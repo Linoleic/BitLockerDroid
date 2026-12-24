@@ -7,6 +7,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UsbBotTransportTest {
+    @Test fun failedSlotRecoversFramingBeforeNextSlotWithoutReplayingItsCommand() {
+        val commands = mutableListOf<Int>()
+        var currentTag = 0
+        var resets = 0
+        val bot = UsbBotTransport({ input, bytes, length, _ ->
+            if (input) {
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(0x53425355).putInt(currentTag).putInt(0).put(0)
+                13
+            } else {
+                val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                currentTag = header.getInt(4)
+                val lun = bytes[13].toInt()
+                commands += lun
+                if (lun == 1) -110 else length
+            }
+        }, { true }, {})
+        val slots = UsbLunPolicy.discoverReadySlots(2, { bot.healthy }, {
+            resets++
+            bot.resetAfterBotRecovery()
+            true
+        }, { lun ->
+            val command = cbw(0, tag = lun + 1)
+            command.put(13, lun.toByte())
+            bot.bulkOut(command)
+            bot.bulkIn(ByteBuffer.allocate(13))
+            lun
+        }, { _, _ -> })
+        assertEquals(mapOf(0 to 0, 2 to 2), slots)
+        assertEquals(listOf(0, 1, 2), commands)
+        assertEquals(1, resets)
+        assertTrue(bot.healthy)
+    }
+
     private fun cbw(length: Int = 4, input: Boolean = false, tag: Int = 7) =
         ByteBuffer.allocate(31).order(ByteOrder.LITTLE_ENDIAN).apply {
             putInt(0x43425355); putInt(tag); putInt(length); put(if (input) 0x80.toByte() else 0)
