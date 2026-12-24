@@ -1011,6 +1011,14 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         Log.i(TAG, "createDocument: parent=$parentDocumentId, mime=$mimeType, name=$displayName")
         val core = coreFor(parentDocumentId) ?: throw SecurityException("Volume is locked")
         requireWritable(core)
+        return core.pendingWrites.withMutation {
+            createDocumentWithWriter(core, parentDocumentId, mimeType, displayName)
+        }
+    }
+
+    private fun createDocumentWithWriter(
+        core: DislockerCore, parentDocumentId: String, mimeType: String, displayName: String
+    ): String? {
         val writer = core.writer ?: throw UnsupportedOperationException("Writing not supported on this volume")
         val parentRecord = recordFrom(parentDocumentId)
         val parentPath = core.resolvePath(parentRecord) ?: "/"
@@ -1060,6 +1068,14 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         LogFile.write("provider", "deleteDocument: docId=$documentId")
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
         requireWritable(core)
+        return core.pendingWrites.withMutation {
+            deleteDocumentWithWriter(core, documentId)
+        }
+    }
+
+    private fun deleteDocumentWithWriter(
+        core: DislockerCore, documentId: String
+    ) {
         val writer = core.writer ?: throw UnsupportedOperationException("Writing not supported on this volume")
         val record = recordFrom(documentId)
         val parentRecord = if (record != -1L) core.parentOf(record) else {
@@ -1128,6 +1144,14 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
         requireWritable(core)
+        return core.pendingWrites.withMutation {
+            renameDocumentWithWriter(core, documentId, displayName)
+        }
+    }
+
+    private fun renameDocumentWithWriter(
+        core: DislockerCore, documentId: String, displayName: String
+    ): String? {
         val writer = core.writer ?: throw UnsupportedOperationException("Writing not supported on this volume")
         val record = recordFrom(documentId)
         val effRecord = core.resolveRecord(record)
@@ -1190,6 +1214,14 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         val sourceCore = coreFor(sourceDocumentId) ?: throw SecurityException("Source volume is locked")
         val targetCore = coreFor(targetParentDocumentId) ?: throw SecurityException("Target volume is locked")
         requireWritable(targetCore)
+        return targetCore.pendingWrites.withMutation {
+            copyDocumentWithWriter(targetCore, sourceCore, sourceDocumentId, targetParentDocumentId)
+        }
+    }
+
+    private fun copyDocumentWithWriter(
+        targetCore: DislockerCore, sourceCore: DislockerCore, sourceDocumentId: String, targetParentDocumentId: String
+    ): String? {
         val writer = targetCore.writer ?: throw UnsupportedOperationException("Target volume is read-only")
 
         val sourceRecord = recordFrom(sourceDocumentId)
@@ -1265,6 +1297,15 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             return super.moveDocument(sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
         }
 
+        return targetCore.pendingWrites.withMutation {
+            moveDocumentWithWriter(targetCore, sourceCore, sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
+        }
+    }
+
+    private fun moveDocumentWithWriter(
+        targetCore: DislockerCore, sourceCore: DislockerCore,
+        sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String
+    ): String? {
         val writer = targetCore.writer ?: throw UnsupportedOperationException("Volume is read-only")
         val sourceRecord = recordFrom(sourceDocumentId)
         val sourcePath = sourceCore.resolvePath(sourceRecord)
@@ -1328,6 +1369,120 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         return DocumentsContract.Path(rootId, pathList)
     }
 
+    private fun openWritePipe(
+        core: DislockerCore, record: Long, effRecord: Long, documentId: String, mode: String
+    ): ParcelFileDescriptor {
+        val writer = core.writer ?: throw SecurityException("Volume is read-only")
+        val path: String = (if (record != -1L) core.resolvePath(record) else null)
+            ?: run {
+                val parts = documentId.split(SEP)
+                if (parts.size >= 3 && parts[2].contains('/')) {
+                    val pRec = parts[2].substringBefore('/').toLongOrNull() ?: core.reader.rootRef
+                    val sub = parts[2].substringAfter('/')
+                    val pPath = core.resolvePath(pRec) ?: "/"
+                    if (!isSafeDocumentSegment(sub, PreferenceHelper.hideSviFolder, isVolumeRoot = (pPath == "/"))) {
+                        throw SecurityException("Invalid synthetic document path: $sub")
+                    }
+                    val full = if (pPath == "/") "/$sub" else "$pPath/$sub"
+                    val entries = try { core.reader.listDirectory(pRec) } catch (_: Exception) { emptyList() }
+                    val existing = entries.find { it.name.equals(sub, ignoreCase = true) }
+                    if (existing != null) {
+                        core.registerPath(existing.ref, full, pRec)
+                        full
+                    } else {
+                        val createdRef = writer.createFile(pPath, sub, false)
+                        if (createdRef >= 0) {
+                            val newRec = if (createdRef > 0) createdRef else (0x80000000L or (System.nanoTime() and 0x7FFFFFFFL))
+                            core.registerPath(newRec, full, pRec)
+                            full
+                        } else null
+                    }
+                } else null
+            }
+            ?: throw SecurityException("Cannot resolve path for document write (record=$record, effRecord=$effRecord)")
+
+        // Wait for any previous write on this path
+        val ticket = core.pendingWrites.begin(path)
+
+        val append = mode.contains("a")
+
+        val pipe = try {
+            ParcelFileDescriptor.createReliablePipe()
+        } catch (e: Throwable) {
+            core.pendingWrites.finish(ticket)
+            throw e
+        }
+        val readFd = pipe[0]
+        val writeFd = pipe[1]
+
+        try {
+            // Maximize kernel pipe capacity to 1MB to prevent client IPC stalling
+            android.system.Os.fcntlInt(readFd.fileDescriptor, 1031 /* F_SETPIPE_SZ */, 1024 * 1024)
+        } catch (_: Throwable) {}
+
+        val useDoubleBuffer = PreferenceHelper.isUseSafDoubleBuffer(appContext)
+
+        val writerThread = Thread {
+            var failure: Throwable? = null
+            var totalWritten = 0L
+            val truncate = mode == "w" || mode.contains("t")
+            val input = ParcelFileDescriptor.AutoCloseInputStream(readFd)
+            try {
+                val startOffset = if (append) (core.getEntry(record)?.fileSize ?: 0L) else 0L
+                totalWritten = DocumentWritePipeline.copy(
+                    input, writer, path, startOffset, truncate, useDoubleBuffer,
+                    abortInput = { error -> readFd.closeWithError(error.message ?: "File write failed") },
+                    beforeSync = { core.pendingWrites.syncing(ticket) }
+                )
+            } catch (e: Throwable) {
+                failure = e
+                try { readFd.closeWithError(e.message ?: "File write failed") } catch (_: Exception) {}
+                LogFile.write("provider", "File write failed for $path: ${e.message}")
+            } finally {
+                try { input.close() } catch (e: Exception) {
+                    if (failure == null) failure = e
+                }
+                try {
+                    core.invalidateCache()
+                    core.removeCreatedEntry(record)
+                    core.removeCreatedEntry(effRecord)
+                    val parentRecord = core.parentOf(record)
+                    val fileName = path.substringAfterLast('/')
+                    val found = core.reader.listDirectory(parentRecord).find {
+                        it.name.equals(fileName, ignoreCase = true) && !it.isDirectory
+                    }
+                    if (found != null) {
+                        val finalSize = if (failure != null || !truncate) found.size else totalWritten
+                        if (found.ref != record) core.setRecordAlias(record, found.ref)
+                        core.registerPath(found.ref, path, parentRecord)
+                        core.registerPath(record, path, parentRecord)
+                        for (ref in setOf(record, found.ref)) {
+                            core.registerCreatedEntry(com.bitlockerdroid.ntfs.VolumeEntry(
+                                ref, false, fileName, finalSize, found.lastModified
+                            ))
+                        }
+                    }
+                    notifyChange(documentId)
+                    notifyChange(docIdFor(core.devicePath, core.reader.volumeSerial(), parentRecord))
+                } catch (e: Exception) {
+                    LogFile.write("provider", "Could not refresh file metadata after write: ${e.message}")
+                } finally {
+                    core.pendingWrites.finish(ticket, failure)
+                }
+            }
+        }.apply { isDaemon = true; name = "saf-writer-$record" }
+
+        try {
+            writerThread.start()
+        } catch (e: Throwable) {
+            try { readFd.closeWithError("Could not start file write") } catch (_: Exception) {}
+            writeFd.close()
+            core.pendingWrites.finish(ticket, e)
+            throw e
+        }
+        return writeFd
+    }
+
     override fun openDocument(
         documentId: String,
         mode: String,
@@ -1341,115 +1496,9 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
 
             if (mode.contains("w") || mode.contains("rw")) {
                 requireWritable(core, useSecurityException = true)
-                val writer = core.writer ?: throw SecurityException("Volume is read-only")
-                val path: String = (if (record != -1L) core.resolvePath(record) else null)
-                    ?: run {
-                        val parts = documentId.split(SEP)
-                        if (parts.size >= 3 && parts[2].contains('/')) {
-                            val pRec = parts[2].substringBefore('/').toLongOrNull() ?: core.reader.rootRef
-                            val sub = parts[2].substringAfter('/')
-                            val pPath = core.resolvePath(pRec) ?: "/"
-                            if (!isSafeDocumentSegment(sub, PreferenceHelper.hideSviFolder, isVolumeRoot = (pPath == "/"))) {
-                                throw SecurityException("Invalid synthetic document path: $sub")
-                            }
-                            val full = if (pPath == "/") "/$sub" else "$pPath/$sub"
-                            val entries = try { core.reader.listDirectory(pRec) } catch (_: Exception) { emptyList() }
-                            val existing = entries.find { it.name.equals(sub, ignoreCase = true) }
-                            if (existing != null) {
-                                core.registerPath(existing.ref, full, pRec)
-                                full
-                            } else {
-                                val createdRef = writer.createFile(pPath, sub, false)
-                                if (createdRef >= 0) {
-                                    val newRec = if (createdRef > 0) createdRef else (0x80000000L or (System.nanoTime() and 0x7FFFFFFFL))
-                                    core.registerPath(newRec, full, pRec)
-                                    full
-                                } else null
-                            }
-                        } else null
-                    }
-                    ?: throw SecurityException("Cannot resolve path for document write (record=$record, effRecord=$effRecord)")
-
-                // Wait for any previous write on this path
-                val ticket = core.pendingWrites.begin(path)
-
-                val append = mode.contains("a")
-
-                val pipe = try {
-                    ParcelFileDescriptor.createReliablePipe()
-                } catch (e: Throwable) {
-                    core.pendingWrites.finish(ticket)
-                    throw e
+                return core.pendingWrites.withMutation {
+                    openWritePipe(core, record, effRecord, documentId, mode)
                 }
-                val readFd = pipe[0]
-                val writeFd = pipe[1]
-
-                try {
-                    // Maximize kernel pipe capacity to 1MB to prevent client IPC stalling
-                    android.system.Os.fcntlInt(readFd.fileDescriptor, 1031 /* F_SETPIPE_SZ */, 1024 * 1024)
-                } catch (_: Throwable) {}
-
-                val useDoubleBuffer = PreferenceHelper.isUseSafDoubleBuffer(appContext)
-
-                val writerThread = Thread {
-                    var failure: Throwable? = null
-                    var totalWritten = 0L
-                    val truncate = mode == "w" || mode.contains("t")
-                    val input = ParcelFileDescriptor.AutoCloseInputStream(readFd)
-                    try {
-                        val startOffset = if (append) (core.getEntry(record)?.fileSize ?: 0L) else 0L
-                        totalWritten = DocumentWritePipeline.copy(
-                            input, writer, path, startOffset, truncate, useDoubleBuffer,
-                            abortInput = { error -> readFd.closeWithError(error.message ?: "File write failed") },
-                            beforeSync = { core.pendingWrites.syncing(ticket) }
-                        )
-                    } catch (e: Throwable) {
-                        failure = e
-                        try { readFd.closeWithError(e.message ?: "File write failed") } catch (_: Exception) {}
-                        LogFile.write("provider", "File write failed for $path: ${e.message}")
-                    } finally {
-                        try { input.close() } catch (e: Exception) {
-                            if (failure == null) failure = e
-                        }
-                        try {
-                            core.invalidateCache()
-                            core.removeCreatedEntry(record)
-                            core.removeCreatedEntry(effRecord)
-                            val parentRecord = core.parentOf(record)
-                            val fileName = path.substringAfterLast('/')
-                            val found = core.reader.listDirectory(parentRecord).find {
-                                it.name.equals(fileName, ignoreCase = true) && !it.isDirectory
-                            }
-                            if (found != null) {
-                                val finalSize = if (failure != null || !truncate) found.size else totalWritten
-                                if (found.ref != record) core.setRecordAlias(record, found.ref)
-                                core.registerPath(found.ref, path, parentRecord)
-                                core.registerPath(record, path, parentRecord)
-                                for (ref in setOf(record, found.ref)) {
-                                    core.registerCreatedEntry(com.bitlockerdroid.ntfs.VolumeEntry(
-                                        ref, false, fileName, finalSize, found.lastModified
-                                    ))
-                                }
-                            }
-                            notifyChange(documentId)
-                            notifyChange(docIdFor(core.devicePath, core.reader.volumeSerial(), parentRecord))
-                        } catch (e: Exception) {
-                            LogFile.write("provider", "Could not refresh file metadata after write: ${e.message}")
-                        } finally {
-                            core.pendingWrites.finish(ticket, failure)
-                        }
-                    }
-                }.apply { isDaemon = true; name = "saf-writer-$record" }
-
-                try {
-                    writerThread.start()
-                } catch (e: Throwable) {
-                    try { readFd.closeWithError("Could not start file write") } catch (_: Exception) {}
-                    writeFd.close()
-                    core.pendingWrites.finish(ticket, e)
-                    throw e
-                }
-                return writeFd
             }
             // Mode is READ
             val readPath = if (record != -1L) core.resolvePath(record) else null

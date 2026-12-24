@@ -877,6 +877,20 @@ object UnlockManager {
         return results
     }
 
+    fun unmountVirtualVolume(
+        devicePath: String, expected: VirtualStorageMountManager.VirtualMountInfo
+    ): Result<Unit> = runCatching {
+        ProcessSessionTransition.gate.withAdmissionsPaused {
+            val parent = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
+            synchronized(getParentDiskLock(parent)) {
+                val core = checkNotNull(get(devicePath)) { "Volume is locked" }
+                core.pendingWrites.withWritesDrained {
+                    VirtualStorageMountManager.unmountChecked(devicePath, expected)
+                }
+            }
+        }
+    }.onFailure { Log.w(TAG, "Virtual unmount failed for $devicePath", it) }
+
     /** Closes only the selected volume, including the last one, without stopping its device. */
     fun closeUnlockedVolume(devicePath: String): Result<Unit> = try {
         ProcessSessionTransition.gate.withAdmissionsPaused {

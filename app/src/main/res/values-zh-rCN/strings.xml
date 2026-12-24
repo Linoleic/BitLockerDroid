@@ -225,6 +225,7 @@
     <string name="virtual_mount_to_storage">挂载到系统目录</string>
     <string name="unmount_virtual_mount">卸载</string>
     <string name="mount_success_toast">已虚拟挂载至 %1$s</string>
+    <string name="unmount_failed_toast">未能确认安全卸载。请保持设备连接，检查文件传输后重试。</string>
     <string name="unmount_success_toast">已卸载虚拟挂载</string>
     <string name="storage_used">已用 %1$s (%2$d%%)</string>
     <string name="storage_available">可用 %1$s / 共 %2$s</string>

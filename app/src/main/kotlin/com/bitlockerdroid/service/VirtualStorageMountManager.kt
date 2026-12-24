@@ -444,10 +444,11 @@ object VirtualStorageMountManager {
 
     /** Safe-eject variant: keep tracking a daemon that has not confirmed its exit. */
     @Synchronized
-    fun unmountChecked(devicePath: String) {
-        val info = activeMounts[devicePath]
+    fun unmountChecked(devicePath: String, expected: VirtualMountInfo? = null) {
+        val info = activeMounts[devicePath] ?: expected?.let { activeMounts[it.devicePath] }
             ?: activeMounts.values.firstOrNull { it.devicePath == devicePath }
-            ?: return
+        if (expected != null && info !== expected) throw java.io.IOException("Virtual mount changed")
+        if (info == null) return
         val detached = RootAccess.exec("su -M -c 'if grep -Fq \" ${info.mountPoint} \" /proc/mounts; then umount -l \"${info.mountPoint}\"; fi'")
         if (detached == null || detached.first != 0) {
             throw java.io.IOException("Could not detach the virtual mount")

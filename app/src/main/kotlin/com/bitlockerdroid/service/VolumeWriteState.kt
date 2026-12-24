@@ -15,6 +15,33 @@ class VolumeWriteState {
     private val active = mutableMapOf<String, Ticket>()
     private val failures = mutableMapOf<String, Throwable>()
     private var paused = false
+    private var mutations = 0
+
+    /** Covers metadata changes and the gap between obtaining a writer and handing off a pipe. */
+    internal fun <T> withMutation(block: () -> T): T {
+        synchronized(monitor) {
+            if (paused) throw IOException("Volume is closing; new writes are blocked")
+            mutations++
+        }
+        try {
+            return block()
+        } finally {
+            synchronized(monitor) {
+                mutations--
+                monitor.notifyAll()
+            }
+        }
+    }
+
+    /** Serialized by the session transition gate. A manual unmount keeps the session open. */
+    internal fun withWritesDrained(timeoutMs: Long = 8000, block: () -> Unit) {
+        try {
+            pauseAndDrain(timeoutMs)
+            block()
+        } finally {
+            resume()
+        }
+    }
     private val syncing = mutableSetOf<Ticket>()
     private val mutableState = MutableStateFlow(Snapshot())
     val state: StateFlow<Snapshot> = mutableState.asStateFlow()
@@ -52,7 +79,7 @@ class VolumeWriteState {
     fun pauseAndDrain(timeoutMs: Long = 8000) = synchronized(monitor) {
         paused = true
         monitor.notifyAll()
-        await(timeoutMs) { active.isEmpty() }
+        await(timeoutMs) { active.isEmpty() && mutations == 0 }
         if (failures.isNotEmpty()) {
             val (path, cause) = failures.entries.first()
             // Report failed transfers before ejecting. An explicit retry may flush and close

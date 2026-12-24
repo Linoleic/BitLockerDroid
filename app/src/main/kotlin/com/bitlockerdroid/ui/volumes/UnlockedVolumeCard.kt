@@ -293,19 +293,25 @@ fun UnlockedVolumeCard(
             }
         }
         if (vMount != null) {
+            var unmounting by remember(vMount) { mutableStateOf(false) }
             ActiveService(
                 title = stringResource(R.string.posix_mount_path),
                 value = vMount.mountPoint,
                 copyLabel = stringResource(R.string.copy_mount_path),
                 copyMessage = R.string.mount_path_copied,
                 stopLabel = stringResource(R.string.unmount_virtual_mount),
-                enabled = !isEjecting,
+                enabled = !isEjecting && !unmounting,
                 onStop = {
+                    unmounting = true
                     Thread {
-                        VirtualStorageMountManager.unmount(volume.devicePath)
-                        PreferenceHelper.setVolumeVirtualMountEnabled(context, volume.guid, volume.devicePath, false)
-                        (context as? android.app.Activity)?.runOnUiThread {
-                            Toast.makeText(context, R.string.unmount_success_toast, Toast.LENGTH_SHORT).show()
+                        val result = UnlockManager.unmountVirtualVolume(volume.devicePath, vMount)
+                        if (result.isSuccess) {
+                            PreferenceHelper.setVolumeVirtualMountEnabled(context, volume.guid, volume.devicePath, false)
+                        }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            unmounting = false
+                            val message = if (result.isSuccess) R.string.unmount_success_toast else R.string.unmount_failed_toast
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                         }
                     }.start()
                 }
