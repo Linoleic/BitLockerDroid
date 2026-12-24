@@ -710,8 +710,12 @@ object UsbStorageManager {
      * Parses MBR, EBR (logical chain), and GPT partition tables to discover all partitions.
      */
     private fun discoverPartitions(holder: UsbDeviceConnectionHolder): PartitionDiscoveryResult =
-        synchronized(holder.scsiLock) {
-            discoverPartitionsLocked(holder)
+        synchronized(activeSessionLock) {
+            if (hasActiveSessionForDevice(holder.usbDevice.deviceId)) {
+                PartitionDiscoveryResult(emptyList(), completed = false)
+            } else synchronized(holder.scsiLock) {
+                discoverPartitionsLocked(holder)
+            }
         }
 
     private fun stoppedSlots(deviceId: Int): Set<Int> =
@@ -762,6 +766,10 @@ object UsbStorageManager {
                     }
                     val scan = discoverPartitionsForLun(dev, scsi, lun, dev.manufacturerName.orEmpty(),
                         dev.productName ?: "USB Drive")
+                    if (!holder.transportHealthy) {
+                        recoverIdleTransport(holder)
+                        continue
+                    }
                     for (part in scan.partitions) {
                         holder.hasCachedBitLockerPartitions = true
                         holder.partitions.add(part)
@@ -772,6 +780,7 @@ object UsbStorageManager {
                         DeviceIdentity.invalidate(UsbPartitionPathSupport.parentDiskNode(it.devicePath))
                     }
                 } catch (e: Exception) {
+                    if (!holder.transportHealthy) recoverIdleTransport(holder)
                     Log.i(TAG, "LUN $lun on device $id remains unavailable: ${e.message}")
                 }
             }
@@ -793,11 +802,23 @@ object UsbStorageManager {
                 busy = false, healthy = holder.transportHealthy)) {
                 if (!holder.transportHealthy) break
                 reinitializeSlot(holder, lun)
+                if (!holder.transportHealthy) recoverIdleTransport(holder)
             }
+        }
+        // An interrupted probe must not classify a reader as an empty disk or
+        // publish partitions whose connection has already failed.
+        if (!holder.transportHealthy || holder.scsiDevices.isEmpty()) {
+            return PartitionDiscoveryResult(emptyList(), completed = false)
         }
         for ((lun, scsi) in holder.scsiDevices.entries) {
             if ((dev.deviceId to lun) in ejectedLuns) continue
             val lunResult = discoverPartitionsForLun(dev, scsi, lun, vendor, model)
+            if (!holder.transportHealthy) {
+                recoverIdleTransport(holder)
+                if (!holder.transportHealthy) return PartitionDiscoveryResult(emptyList(), completed = false)
+                allLunsCompleted = false
+                continue
+            }
             if (!lunResult.completed) allLunsCompleted = false
             bitlockerPartitions.addAll(lunResult.partitions)
         }
