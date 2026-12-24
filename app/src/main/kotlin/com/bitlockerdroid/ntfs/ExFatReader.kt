@@ -189,6 +189,13 @@ class ExFatReader(
     }
 
     override fun readEntry(ref: Long): VolumeEntry? {
+        if (FatPositionId.isPosition(ref)) {
+            val pos = FatPositionId.decode(ref, boot.clusterSize,
+                (boot.clusterHeapOffsetBytes - boot.fatOffsetBytes) / 4) ?: return null
+            entryCache[pos.id]?.let { return it }
+            try { listDirectory(pos.cluster) } catch (_: Exception) { return null }
+            return entryCache[pos.id]
+        }
         entryCache[ref]?.let { return it }
         if (ref == rootRef) {
             val entry = VolumeEntry(
@@ -208,19 +215,6 @@ class ExFatReader(
             listDirectory(rootRef)
             entryCache[ref]?.let { return it }
         } catch (_: Exception) {}
-
-        // If this is a position-based synthetic ref (high bit 0x40):
-        if ((ref and 0x4000000000000000L) != 0L) {
-            val cluster = (ref ushr 30) and 0xFFFFFFFFL
-            if (isValidCluster(cluster)) {
-                try {
-                    listDirectory(cluster)
-                } catch (_: Exception) {}
-            }
-            // This reference names a single directory slot. A tree scan cannot
-            // recover a deleted slot and could match an unrelated entry.
-            return entryCache[ref]
-        }
 
         // Search directory tree recursively from root for subfolders
         fun findRecursive(dirCluster: Long, depth: Int): VolumeEntry? {
@@ -351,7 +345,7 @@ class ExFatReader(
         } else {
             fullString.trimEnd('\u0000')
         }
-        val startRef = 0x4000000000000000L or ((cluster and 0xFFFFFFFFL) shl 30) or (start.toLong() and 0x3FFFFFFFL)
+        val startRef = FatPositionId.encode(cluster, start.toLong())
         val ref = if (firstCluster >= 2) firstCluster else startRef
         val modTime = le16(buf, start + 12)
         val modDate = le16(buf, start + 14)
@@ -382,20 +376,22 @@ class ExFatReader(
      */
     override fun readFile(ref: Long, offset: Long, dst: ByteArray, dstPos: Int, len: Int): Int {
         if (offset < 0L || len <= 0 || dstPos < 0 || dstPos >= dst.size) return 0
-        if (!entryCache.containsKey(ref)) {
-            readEntry(ref)
-        }
-        val firstCluster = startClusterMap[ref] ?: ref
+        val key = if (FatPositionId.isPosition(ref)) {
+            FatPositionId.decode(ref, boot.clusterSize,
+                (boot.clusterHeapOffsetBytes - boot.fatOffsetBytes) / 4)?.id ?: return 0
+        } else ref
+        if (!entryCache.containsKey(key)) readEntry(key)
+        val firstCluster = startClusterMap[key] ?: if (FatPositionId.isPosition(key)) return 0 else key
         if (!isValidCluster(firstCluster)) return 0
         val safeLen = minOf(len, dst.size - dstPos)
         val clusterSize = boot.clusterSize.toInt()
-        val cachedSize = entryCache[ref]?.fileSize
+        val cachedSize = entryCache[key]?.fileSize
         if (cachedSize != null && offset >= cachedSize) return 0
         val toRead = if (cachedSize != null) {
             minOf(safeLen.toLong(), cachedSize - offset).toInt()
         } else safeLen
 
-        val noFatChain = noFatChainMap[ref] ?: false
+        val noFatChain = noFatChainMap[key] ?: false
         if (noFatChain && clusterSize > 0) {
             val diskByte = boot.clusterByte(firstCluster) + offset
             val n = source.read(diskByte, dst, dstPos, toRead)

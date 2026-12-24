@@ -251,6 +251,13 @@ class Fat32Reader(
     }
 
     override fun readEntry(ref: Long): VolumeEntry? {
+        if (FatPositionId.isPosition(ref)) {
+            val pos = FatPositionId.decode(ref, boot.clusterSize,
+                boot.sectorsPerFat * boot.bytesPerSector / 4) ?: return null
+            entryCache[pos.id]?.let { return it }
+            try { listDirectory(pos.cluster) } catch (_: Exception) { return null }
+            return entryCache[pos.id]
+        }
         entryCache[ref]?.let { return it }
 
         // The root directory is not prefixed by a '.' entry, so special-case it.
@@ -265,17 +272,6 @@ class Fat32Reader(
             listDirectory(rootRef)
             entryCache[ref]?.let { return it }
         } catch (_: Exception) {}
-
-        // If this is a position-based synthetic ref (high bit 0x40):
-        if ((ref and 0x4000000000000000L) != 0L) {
-            val cluster = (ref ushr 30) and 0xFFFFFFFFL
-            if (isValidCluster(cluster)) {
-                try {
-                    listDirectory(cluster)
-                    entryCache[ref]?.let { return it }
-                } catch (_: Exception) {}
-            }
-        }
 
         if (!isValidCluster(ref)) return null
 
@@ -369,7 +365,7 @@ class Fat32Reader(
             val writeDate = le16(e, 24)
             val lastModified = VolumeTimestampUtil.dosDateTimeToMillis(writeDate, writeTime)
 
-            val posRef = 0x4000000000000000L or ((cluster and 0xFFFFFFFFL) shl 30) or (pos.toLong() and 0x3FFFFFFFL)
+            val posRef = FatPositionId.encode(cluster, pos.toLong())
             val ref = if (firstCluster >= 2) firstCluster else posRef
             val entry = VolumeEntry(ref, isDir, name, size, lastModified)
             entryCache[ref] = entry
@@ -391,13 +387,12 @@ class Fat32Reader(
     override fun readFile(ref: Long, offset: Long, dst: ByteArray, dstPos: Int, len: Int): Int {
         if (offset < 0L || len <= 0 || dstPos < 0 || dstPos >= dst.size) return 0
         // An empty file gets a directory-position ID before its first cluster exists.
-        val firstCluster = if ((ref and 0x4000000000000000L) != 0L) {
-            readEntry(ref)?.ref ?: return 0
-        } else ref
+        val positionEntry = if (FatPositionId.isPosition(ref)) readEntry(ref) ?: return 0 else null
+        val firstCluster = positionEntry?.ref ?: ref
         if (!isValidCluster(firstCluster)) return 0
         val safeLen = minOf(len, dst.size - dstPos)
         val clusterSize = boot.clusterSize.toInt()
-        val cachedSize = entryCache[ref]?.fileSize
+        val cachedSize = positionEntry?.fileSize ?: entryCache[ref]?.fileSize
         // If size is known and the request starts past it, nothing to read.
         if (cachedSize != null && offset >= cachedSize) return 0
         val toRead = minOf(
