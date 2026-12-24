@@ -40,3 +40,21 @@ int dis_fs_unmount_all(dis_fs_session_t *fs)
 	int fatfs_error = dis_fs_unmount_fatfs(fs);
 	return ntfs_error ? ntfs_error : fatfs_error;
 }
+
+int dis_fs_space(dis_fs_session_t *fs, dis_ctx_t *ctx, int ntfs, int64_t *total, int64_t *available)
+{
+	if (ntfs && fs->ntfs)
+		return dis_ntfs_get_space(fs->ntfs, total, available);
+	if (!ntfs && fs->fatfs)
+		return dis_fatfs_get_space(fs->fatfs, total, available);
+	if (fs->ntfs || fs->fatfs)
+		return -EINVAL;
+
+	dis_fs_session_t temp = {0};
+	int rc = ntfs ? dis_fs_mount_ntfs(&temp, ctx, 1) : dis_fs_mount_fatfs(&temp, ctx, 1);
+	if (rc) return rc;
+	rc = ntfs ? dis_ntfs_get_space(temp.ntfs, total, available)
+	          : dis_fatfs_get_space(temp.fatfs, total, available);
+	int unmount = dis_fs_unmount_all(&temp);
+	return rc ? rc : unmount;
+}

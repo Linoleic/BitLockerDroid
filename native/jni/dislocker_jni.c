@@ -1009,6 +1009,20 @@ static jstring native_getRecoveryKeyId(JNIEnv *env, jobject thiz, jlong handle)
 	return (*env)->NewStringUTF(env, buf);
 }
 
+static jlongArray native_volumeSpace(JNIEnv *env, jobject thiz, jlong handle, jboolean ntfs)
+{
+	jni_slot_t *slot = slot_acquire(handle);
+	if (!slot) return NULL;
+	int64_t total = 0, available = 0;
+	int rc = dis_fs_space(&slot->fs, slot->ctx, ntfs, &total, &available);
+	slot_release(slot);
+	if (rc) return NULL;
+	jlong vals[] = {total, available};
+	jlongArray out = (*env)->NewLongArray(env, 2);
+	if (out) (*env)->SetLongArrayRegion(env, out, 0, 2, vals);
+	return out;
+}
+
 static jlongArray native_ntfsGetSpace(JNIEnv *env, jobject thiz, jlong volHandle)
 {
 	dis_ntfs_handle_t vol = NULL;
@@ -1410,6 +1424,7 @@ static const JNINativeMethod methods[] = {
 	NATIVE_METHOD(env, cls, "nativeNtfsRename", "(JLjava/lang/String;Ljava/lang/String;)I", native_ntfsRename),
 	NATIVE_METHOD(env, cls, "nativeNtfsWrite", "(JLjava/lang/String;J[BI)J", native_ntfsWrite),
 	NATIVE_METHOD(env, cls, "nativeNtfsTruncate", "(JLjava/lang/String;J)J", native_ntfsTruncate),
+	NATIVE_METHOD(env, cls, "nativeVolumeSpace", "(JZ)[J", native_volumeSpace),
 	NATIVE_METHOD(env, cls, "nativeNtfsGetSpace", "(J)[J", native_ntfsGetSpace),
 	NATIVE_METHOD(env, cls, "nativeNtfsRepairDirty", "(J)I", native_ntfsRepairDirty),
 	NATIVE_METHOD(env, cls, "nativeNtfsSync", "(J)I", native_ntfsSync),

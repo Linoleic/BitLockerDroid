@@ -128,6 +128,9 @@ object NativeBridge {
     /** Truncates or extends file [path] to [newSize]. Returns 0 on success. */
     external fun nativeNtfsTruncate(volHandle: Long, path: String, newSize: Long): Long
 
+    /** Reads capacity without opening a writable filesystem or publishing a writer token. */
+    external fun nativeVolumeSpace(handle: Long, ntfs: Boolean): LongArray?
+
     /** Returns long[2] { totalBytes, freeBytes } or null on error. */
     external fun nativeNtfsGetSpace(volHandle: Long): LongArray?
 

@@ -48,7 +48,8 @@ dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int ro)
 
 dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro)
 {
-	assert(ctx && !ro);
+	assert(ctx);
+	if (ro) event('r');
 	if (mount_error) return NULL;
 	return ctx;
 }
@@ -68,6 +69,41 @@ int dis_fatfs_umount(void *vol)
 	assert(vol);
 	event('F');
 	return unmount_error;
+}
+
+int dis_ntfs_get_space(dis_ntfs_handle_t mount, int64_t *total, int64_t *available)
+{
+	assert(mount);
+	event('t');
+	*total = 4096;
+	*available = 0;
+	return 0;
+}
+
+int dis_fatfs_get_space(dis_fatfs_handle_t mount, int64_t *total, int64_t *available)
+{
+	assert(mount);
+	event('a');
+	return -EIO;
+}
+
+static void test_space(void)
+{
+	dis_ctx_t ctx = {0};
+	dis_fs_session_t fs = {0};
+	int64_t total, available;
+	assert(!dis_fs_space(&fs, &ctx, 1, &total, &available));
+	assert(total == 4096 && !available && !fs.ntfs);
+	expect("tN");
+	assert(dis_fs_space(&fs, &ctx, 0, &total, &available) == -EIO);
+	assert(!fs.fatfs);
+	expect("raF");
+	assert(!dis_fs_mount_ntfs(&fs, &ctx, 1));
+	assert(!dis_fs_space(&fs, &ctx, 1, &total, &available));
+	assert(dis_fs_space(&fs, &ctx, 0, &total, &available) == -EINVAL);
+	expect("t");
+	assert(!dis_fs_unmount_all(&fs));
+	expect("N");
 }
 
 /* FUSE refreshes the filesystem view while retaining the unlocked volume. */
@@ -201,6 +237,7 @@ int main(void)
 	alarm(15);
 	for (int i = 0; i < JNI_MAX_SESSIONS; ++i)
 		assert(!pthread_mutex_init(&g_sessions[i].lock, NULL));
+	test_space();
 	test_mount_owner();
 	test_lifetime();
 	test_reused_address();
