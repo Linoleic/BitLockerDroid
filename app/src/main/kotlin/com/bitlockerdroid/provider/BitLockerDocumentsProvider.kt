@@ -17,6 +17,8 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.util.Log
+import com.bitlockerdroid.R
+import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.ntfs.VolumeDirEntry
 import com.bitlockerdroid.ntfs.VolumeReader
 import com.bitlockerdroid.service.AdbCommandAccess
@@ -55,6 +57,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
 
     companion object {
         private const val TAG = "BitLockerProvider"
+        // A single queue avoids simultaneous bitmap scans on sibling USB partitions.
+        private val spaceQueries = java.util.concurrent.Executors.newSingleThreadExecutor()
 
         const val AUTHORITY = "com.bitlockerdroid.provider"
         const val COLUMN_FLAGS = "flags"
@@ -668,7 +672,12 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     }
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
-        val result = MatrixCursor(resolveRootProjection(projection))
+        val columns = resolveRootProjection(projection)
+        val result = MatrixCursor(columns)
+        val wantsSpace = Root.COLUMN_AVAILABLE_BYTES in columns || Root.COLUMN_CAPACITY_BYTES in columns ||
+            Root.COLUMN_SUMMARY in columns
+        val rootsUri = DocumentsContract.buildRootsUri(AUTHORITY)
+        result.setNotificationUri(appContext.contentResolver, rootsUri)
         // If this process was killed since unlock, restore saved volumes.
         if (UnlockManager.unlockedVolumes.isEmpty()) {
             val n = UnlockManager.restoreRemembered(appContext)
@@ -684,10 +693,15 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             row.add(Root.COLUMN_DOCUMENT_ID, docIdFor(v.devicePath, serial, rootRef))
             row.add(Root.COLUMN_QUERY_ARGS, Bundle())
             row.add(Root.COLUMN_TITLE, v.label)
-            row.add(Root.COLUMN_SUMMARY, "BitLocker encrypted volume")
+            // DocumentsUI gives an explicit summary precedence over its own space label.
+            if (v.size > 0L && v.freeBytes in 0L..v.size) {
+                row.add(Root.COLUMN_SUMMARY, appContext.getString(
+                    R.string.storage_available, DeviceIdentity.formatSize(v.freeBytes), DeviceIdentity.formatSize(v.size)
+                ))
+            }
             row.add(Root.COLUMN_MIME_TYPES, "*/*")
             row.add(Root.COLUMN_ICON, com.bitlockerdroid.R.drawable.ic_storage_device)
-            if (v.freeBytes > 0L) {
+            if (v.freeBytes >= 0L) {
                 row.add(Root.COLUMN_AVAILABLE_BYTES, v.freeBytes)
             }
             if (v.size > 0L) {
@@ -700,8 +714,10 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 rootFlags = rootFlags or Root.FLAG_SUPPORTS_CREATE
             }
             row.add(Root.COLUMN_FLAGS, rootFlags)
+            if (wantsSpace) core?.refreshRootSpace(spaceQueries) {
+                appContext.contentResolver.notifyChange(rootsUri, null, 0)
+            }
         }
-        result.setNotificationUri(appContext.contentResolver, DocumentsContract.buildRootsUri(AUTHORITY))
         return result
     }
 

@@ -7,6 +7,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VolumeSpaceCacheTest {
+    @Test fun rootQueriesCoalesceAndOnlyPublishChangesForTheCurrentGeneration() {
+        var time = 0L
+        val cache = VolumeSpaceCache { time }
+        val queue = mutableListOf<Runnable>()
+        val executor = java.util.concurrent.Executor { queue.add(it) }
+        var updates = 0
+        fun schedule() = cache.refresh(executor, { 100L to 0L }) { updates++ }
+        schedule()
+        schedule()
+        assertNull(cache.peek())
+        assertEquals(1, queue.size)
+        cache.invalidate()
+        queue.removeAt(0).run()
+        assertNull(cache.peek())
+        assertEquals(0, updates)
+        schedule()
+        queue.removeAt(0).run()
+        assertEquals(100L to 0L, cache.peek())
+        schedule()
+        assertTrue(queue.isEmpty())
+        time += 30_000_000_000L
+        schedule()
+        queue.removeAt(0).run()
+        assertEquals(1, updates)
+        cache.invalidate()
+        cache.refresh(executor, { null }) { updates++ }
+        queue.removeAt(0).run()
+        schedule()
+        assertTrue(queue.isEmpty())
+        assertEquals(1, updates)
+    }
+
     @Test fun snapshotDoesNotWaitForFilesystemScanAndRacingMutationCannotRestoreOldValue() {
         val cache = VolumeSpaceCache()
         cache.query { 100L to 80L }

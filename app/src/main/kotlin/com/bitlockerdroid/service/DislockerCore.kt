@@ -402,6 +402,34 @@ class DislockerCore private constructor(
     val cachedSpaceInfo: Pair<Long, Long>?
         get() = if (closed || usbSession?.isTransportHealthy == false) null else spaceCache.peek()
 
+    /** Read-only background work. The JNI slot lock serializes lookup with writes and close. */
+    internal fun refreshRootSpace(executor: java.util.concurrent.Executor, changed: () -> Unit) {
+        if (closed || usbSession?.isTransportHealthy == false) return
+        spaceCache.refresh(executor, load = {
+            if (closed || usbSession?.isTransportHealthy == false ||
+                UnlockManager.get(devicePath) !== this) return@refresh null
+            try {
+                val mount = VirtualStorageMountManager.getMount(devicePath)
+                if (mount != null) {
+                    val stat = android.os.StatFs(mount.mountPoint)
+                    stat.totalBytes to stat.availableBytes
+                } else {
+                    val ntfs = when (cachedReader) {
+                        is NtfsReader -> true
+                        is Fat32Reader, is ExFatReader -> false
+                        else -> return@refresh null
+                    }
+                    NativeBridge.nativeVolumeSpace(handle, ntfs)?.let { it[0] to it[1] }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Filesystem capacity unavailable")
+                null
+            }
+        }, changed = {
+            if (!closed && UnlockManager.get(devicePath) === this) changed()
+        })
+    }
+
     /** Checks write capability without creating a writer for display. */
     fun canWriteWithoutInitializingWriter(readerSupportsWrite: Boolean): Boolean = synchronized(this) {
         if (closed) return@synchronized false
