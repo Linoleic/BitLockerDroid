@@ -73,6 +73,12 @@ run_test fuse_status_test "${core_headers[@]}" -Itests/host_include -Ithird_part
 run_test fatfs_sync_test "${core_headers[@]}" -Ithird_party/fatfs \
     tests/fatfs_sync_test.c -pthread
 
+run_test ntfs_sync_test "${core_headers[@]}" \
+    -I"$ntfs_headers" -I"$ntfs_headers/ntfs-3g" -DHAVE_CONFIG_H -D_FILE_OFFSET_BITS=64 \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/ntfs_sync_test.c "$dislocker/src/fs_session.c" \
+    third_party/libntfs-3g/src/device.c -pthread
+
 run_test io_direct_test "${core_headers[@]}" tests/io_direct_test.c "$dislocker/src/io.c" "$dislocker/src/block_device.c" -pthread
 
 run_test io_fd_test "${core_headers[@]}" -DIO_RESPONSE_TIMEOUT_MS=1000 \
