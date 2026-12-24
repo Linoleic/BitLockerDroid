@@ -42,6 +42,7 @@ object VirtualStorageMountManager {
         val volumeLabel: String,
         val pid: Int,
         val statusFile: File? = null,
+        val readOnly: Boolean = false,
         val mountedAt: Long = System.currentTimeMillis()
     )
 
@@ -175,6 +176,7 @@ object VirtualStorageMountManager {
                             mountPoint = mountPoint,
                             volumeLabel = label,
                             pid = pid,
+                            readOnly = tokens.getOrNull(6) == "ro",
                             statusFile = FuseExitStatus.recover(ContextProvider.app.noBackupFilesDir, tokens)
                         )
                         changed = true
@@ -305,7 +307,8 @@ object VirtualStorageMountManager {
         isRecovery: Boolean,
         volumeLabel: String,
         volumeGuid: String,
-        originalPath: String? = null
+        originalPath: String? = null,
+        requestedReadOnly: Boolean? = null
     ): Result<VirtualMountInfo> {
         if (!isSupported()) {
             return Result.failure(IllegalStateException("Root access is required for /storage virtual mount"))
@@ -384,7 +387,7 @@ object VirtualStorageMountManager {
             return Result.failure(e)
         }
         try {
-            val isRo = PreferenceHelper.isVolumeReadOnly(context, volumeGuid, effectivePath)
+            val isRo = requestedReadOnly ?: PreferenceHelper.isVolumeReadOnly(context, volumeGuid, originalPath ?: effectivePath)
             val roFlag = if (isRo) "ro" else "rw"
             val cmd = "'$daemonPath' '$effectivePath' $offset $keyType - '$mountPoint' $roFlag '--status=${status.absolutePath}'"
             val pb = ProcessBuilder("su", "-M", "-c", cmd)
@@ -439,6 +442,7 @@ object VirtualStorageMountManager {
                     mountPoint = mountPoint,
                     volumeLabel = volumeLabel,
                     pid = mountedPid,
+                    readOnly = isRo,
                     statusFile = status
                 )
                 activeMounts[effectivePath] = info

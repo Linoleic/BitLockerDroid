@@ -483,6 +483,16 @@ class DislockerCore private constructor(
         invalidateWriter()
     }
 
+    @Synchronized
+    internal fun resetWriterForPermissionChange() {
+        check(!closed)
+        if (writerInitialized) {
+            invalidateWriter()
+            // Unmounting a writable filesystem can itself update metadata.
+            flush()
+        }
+    }
+
     private fun invalidateWriter() = synchronized(this) {
         if (closed || !writerInitialized) return@synchronized
         val staleWriter = cachedWriter

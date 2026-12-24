@@ -877,6 +877,54 @@ object UnlockManager {
         return results
     }
 
+    fun setVolumeReadOnly(
+        context: android.content.Context, devicePath: String, expectedGuid: String?, readOnly: Boolean
+    ): Result<Unit> = runCatching {
+        ProcessSessionTransition.gate.withAdmissionsPaused {
+            val parent = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
+            synchronized(getParentDiskLock(parent)) {
+                val core = get(devicePath)
+                val guid = getGuidForPath(devicePath) ?: expectedGuid
+                check(expectedGuid.isNullOrBlank() || guid.equals(expectedGuid, ignoreCase = true)) {
+                    "Volume identity changed"
+                }
+                val mounts = VirtualStorageMountManager
+                synchronized(mounts) {
+                    val active = mounts.getMount(devicePath)
+                        ?: mounts.getAllMounts().firstOrNull { !guid.isNullOrBlank() && it.volumeGuid.equals(guid, true) }
+                    val previous = PreferenceHelper.isVolumeReadOnly(context, guid, devicePath)
+                    val publish: (Boolean) -> Unit = {
+                        PreferenceHelper.setVolumeReadOnly(context, guid, devicePath, it)
+                    }
+                    if (core == null) {
+                        check(active == null && !isUnlocked(devicePath) && isKnown(devicePath))
+                        publish(readOnly)
+                    } else if (previous != readOnly || (active != null && active.readOnly != readOnly)) {
+                        check(!core.isClosed && !com.bitlockerdroid.share.LanShareManager.isSharing(guid.orEmpty()))
+                        val remount: ((Boolean) -> Unit)? = active?.let { old ->
+                            val credential = checkNotNull(getSessionCredential(devicePath, guid))
+                            val replace: (Boolean) -> Unit = { mode ->
+                                val mounted = mounts.mount(
+                                    context, old.devicePath, core.offset, credential.first, credential.second,
+                                    old.volumeLabel, old.volumeGuid, devicePath, requestedReadOnly = mode
+                                ).getOrThrow()
+                                check(mounted.readOnly == mode)
+                            }
+                            replace
+                        }
+                        ReadOnlyTransition.change(
+                            core.pendingWrites, core, previous, readOnly,
+                            detach = { if (active != null) mounts.unmountChecked(devicePath, active) },
+                            resetWriter = core::resetWriterForPermissionChange,
+                            mount = remount, publish = publish
+                        )
+                    }
+                }
+            }
+        }
+        notifyStateChanged()
+    }.onFailure { Log.w(TAG, "Could not change volume protection", it) }
+
     fun unmountVirtualVolume(
         devicePath: String, expected: VirtualStorageMountManager.VirtualMountInfo
     ): Result<Unit> = runCatching {

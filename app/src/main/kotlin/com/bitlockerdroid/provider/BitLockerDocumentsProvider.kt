@@ -591,13 +591,20 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                         (devPath.isNullOrBlank() || it.path == devPath) &&
                             (guid.isNullOrBlank() || it.guid.equals(guid, ignoreCase = true))
                     } ?: throw SecurityException("Volume is outside the ADB device authorization")
-                    PreferenceHelper.setVolumeReadOnly(appContext, target.guid, target.path, ro)
+                    UnlockManager.setVolumeReadOnly(appContext, target.path, target.guid, ro).getOrThrow()
                 } else {
-                    PreferenceHelper.setVolumeReadOnly(appContext, guid, devPath, ro)
+                    val path = devPath?.takeIf { it.isNotBlank() } ?: (
+                        UnlockManager.activeSessions.filter { it.volumeGuid.equals(guid, true) }.map { it.devicePath } +
+                            UnlockManager.detectedVolumes.filter { it.guid.equals(guid, true) }.map { it.devicePath }
+                        ).single()
+                    UnlockManager.setVolumeReadOnly(appContext, path, guid, ro).getOrThrow()
                 }
             } else {
                 if (scope != null) throw SecurityException("Target volume is required for ADB read-only changes")
-                PreferenceHelper.mountReadOnly = ro
+                com.bitlockerdroid.service.ProcessSessionTransition.gate.withAdmissionsPaused {
+                    check(UnlockManager.activeSessions.isEmpty()) { "Change protection per active volume" }
+                    PreferenceHelper.mountReadOnly = ro
+                }
             }
             notifyRootsChanged(appContext)
             val out = Bundle()
@@ -1010,8 +1017,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     ): String? {
         Log.i(TAG, "createDocument: parent=$parentDocumentId, mime=$mimeType, name=$displayName")
         val core = coreFor(parentDocumentId) ?: throw SecurityException("Volume is locked")
-        requireWritable(core)
         return core.pendingWrites.withMutation {
+            requireWritable(core)
             createDocumentWithWriter(core, parentDocumentId, mimeType, displayName)
         }
     }
@@ -1067,8 +1074,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         LogFile.write("provider", "deleteDocument: docId=$documentId")
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
-        requireWritable(core)
         return core.pendingWrites.withMutation {
+            requireWritable(core)
             deleteDocumentWithWriter(core, documentId)
         }
     }
@@ -1143,8 +1150,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             throw UnsupportedOperationException("Atomic rollback renaming not supported for document")
         }
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
-        requireWritable(core)
         return core.pendingWrites.withMutation {
+            requireWritable(core)
             renameDocumentWithWriter(core, documentId, displayName)
         }
     }
@@ -1213,8 +1220,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         Log.i(TAG, "copyDocument: src=$sourceDocumentId, targetParent=$targetParentDocumentId")
         val sourceCore = coreFor(sourceDocumentId) ?: throw SecurityException("Source volume is locked")
         val targetCore = coreFor(targetParentDocumentId) ?: throw SecurityException("Target volume is locked")
-        requireWritable(targetCore)
         return targetCore.pendingWrites.withMutation {
+            requireWritable(targetCore)
             copyDocumentWithWriter(targetCore, sourceCore, sourceDocumentId, targetParentDocumentId)
         }
     }
@@ -1298,6 +1305,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         }
 
         return targetCore.pendingWrites.withMutation {
+            requireWritable(targetCore)
             moveDocumentWithWriter(targetCore, sourceCore, sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
         }
     }
@@ -1495,8 +1503,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             val effRecord = core.resolveRecord(record)
 
             if (mode.contains("w") || mode.contains("rw")) {
-                requireWritable(core, useSecurityException = true)
                 return core.pendingWrites.withMutation {
+                    requireWritable(core, useSecurityException = true)
                     openWritePipe(core, record, effRecord, documentId, mode)
                 }
             }

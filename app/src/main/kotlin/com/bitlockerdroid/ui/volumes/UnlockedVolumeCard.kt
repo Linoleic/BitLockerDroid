@@ -103,10 +103,16 @@ fun UnlockedVolumeCard(
 
     val protection = PreferenceHelper.isVolumeReadOnly(context, volume.guid, volume.devicePath)
     var readOnly by remember(volume.devicePath, volume.guid, protection) { mutableStateOf(protection) }
+    var changingProtection by remember(volume.devicePath, volume.guid) { mutableStateOf(false) }
     val setReadOnly: (Boolean) -> Unit = { enabled ->
-        PreferenceHelper.setVolumeReadOnly(context, volume.guid, volume.devicePath, enabled)
-        readOnly = enabled
-        onMountReadOnlyChange(enabled)
+        changingProtection = true
+        changeProtection(context, volume.devicePath, volume.guid, enabled) { success ->
+            changingProtection = false
+            if (success) {
+                readOnly = enabled
+                onMountReadOnlyChange(enabled)
+            }
+        }
     }
     val partition = listOfNotNull(
         if (volume.partitionIndex > 0) stringResource(R.string.partition_number_format, volume.partitionIndex) else null,
@@ -171,7 +177,7 @@ fun UnlockedVolumeCard(
                                 }
                             )
                             val effectiveReadOnly = readOnly || !volume.supportsWrite
-                            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting)
+                            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting) && !changingProtection
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.readonly_mode_title)) },
                                 trailingIcon = { Switch(checked = effectiveReadOnly, onCheckedChange = null, enabled = canToggleReadOnly) },
@@ -274,7 +280,7 @@ fun UnlockedVolumeCard(
                 }
             }
             val effectiveReadOnly = readOnly || !volume.supportsWrite
-            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting)
+            val canToggleReadOnly = volume.canToggleReadOnly(isEjecting) && !changingProtection
             Row(
                 modifier = Modifier.fillMaxWidth().toggleable(
                     value = effectiveReadOnly, enabled = canToggleReadOnly, role = Role.Switch, onValueChange = setReadOnly
@@ -661,4 +667,19 @@ private fun VolumeDetailRow(
             }
         }
     }
+}
+
+internal fun changeProtection(
+    context: Context, path: String, guid: String?, readOnly: Boolean, complete: (Boolean) -> Unit
+) {
+    val app = context.applicationContext
+    Thread {
+        val result = UnlockManager.setVolumeReadOnly(app, path, guid, readOnly)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (result.isFailure) {
+                Toast.makeText(app, R.string.readonly_change_failed, Toast.LENGTH_LONG).show()
+            }
+            complete(result.isSuccess)
+        }
+    }.start()
 }

@@ -31,7 +31,6 @@ import com.bitlockerdroid.R
 import com.bitlockerdroid.service.DetectedVolume
 import com.bitlockerdroid.ui.theme.WarningAmber
 import com.bitlockerdroid.util.DeviceIdentity
-import com.bitlockerdroid.util.PreferenceHelper
 
 @Composable
 fun DetectedVolumeCard(
@@ -50,6 +49,7 @@ fun DetectedVolumeCard(
     val clipboardManager = LocalClipboardManager.current
     val effectivePainters = painters ?: rememberVolumeCardPainters()
     val copyPainter = effectivePainters.copy
+    var changingProtection by remember(volume.devicePath, volume.guid) { mutableStateOf(false) }
     var isReadOnly by remember(volume.devicePath, volume.isReadOnly) {
         mutableStateOf(volume.isReadOnly)
     }
@@ -359,10 +359,16 @@ fun DetectedVolumeCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Switch(
                         checked = isReadOnly,
+                        enabled = !changingProtection,
                         onCheckedChange = { checked ->
-                            isReadOnly = checked
-                            PreferenceHelper.setVolumeReadOnly(context, volume.guid, volume.devicePath, checked)
-                            onMountReadOnlyChange(checked)
+                            changingProtection = true
+                            changeProtection(context, volume.devicePath, volume.guid, checked) { success ->
+                                changingProtection = false
+                                if (success) {
+                                    isReadOnly = checked
+                                    onMountReadOnlyChange(checked)
+                                }
+                            }
                         }
                     )
                 }

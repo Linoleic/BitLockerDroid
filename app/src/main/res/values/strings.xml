@@ -226,6 +226,7 @@
     <string name="unmount_virtual_mount">Unmount</string>
     <string name="mount_success_toast">Mounted to %1$s</string>
     <string name="unmount_failed_toast">Unmount could not be confirmed. Check file transfers and keep the drive connected.</string>
+    <string name="readonly_change_failed">Protection unchanged. Close open files, stop sharing and check the mount before retrying.</string>
     <string name="unmount_success_toast">Unmounted</string>
     <string name="storage_used">Used %1$s (%2$d%%)</string>
     <string name="storage_available">%1$s free of %2$s</string>
