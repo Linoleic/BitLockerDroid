@@ -2,6 +2,9 @@ package com.bitlockerdroid.util
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
@@ -52,6 +55,20 @@ class RootHelperInstallTest {
         val modified = target.lastModified()
         assertEquals(target, RootAccess.installBundledBinary(native, apk, "x86_64", target))
         assertEquals(modified, target.lastModified())
+    }
+
+    @Test fun posixInstallRestrictsBothStagedAndReusedHelpersToTheirOwner() {
+        val target = File(temporary.root, "bitlocker_fuse")
+        if (Files.getFileAttributeView(temporary.root.toPath(), PosixFileAttributeView::class.java) == null) return
+        val native = nativeBin()
+        val apk = apkWith("lib/x86_64/$binName" to bundled)
+        val ownerOnly = PosixFilePermissions.fromString("rwx------")
+        assertEquals(target, RootAccess.installBundledBinary(native, apk, "x86_64", target))
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(target.toPath()))
+
+        Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        assertEquals(target, RootAccess.installBundledBinary(native, apk, "x86_64", target))
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(target.toPath()))
     }
 
     @Test fun missingApkEntryDoesNotReuseAStaleExecutable() {
