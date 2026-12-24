@@ -8,6 +8,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VolumeWriteStateTest {
+    @Test fun manualUnmountWaitsForWriterSetupAndDoesNotDiscardActivePipes() {
+        val state = VolumeWriteState()
+        var detached = false
+        state.withMutation {
+            assertThrows(IOException::class.java) { state.withWritesDrained(0) { detached = true } }
+        }
+        val ticket = state.begin("/transfer")
+        state.syncing(ticket)
+        assertThrows(IOException::class.java) { state.withWritesDrained(0) { detached = true } }
+        assertFalse(detached)
+        assertEquals(1, state.state.value.syncingCount)
+        state.finish(ticket)
+        state.withWritesDrained(0) {
+            assertThrows(IOException::class.java) { state.begin("/new") }
+            assertThrows(IOException::class.java) { state.withMutation { fail() } }
+            detached = true
+        }
+        assertTrue(detached)
+        state.finish(state.begin("/after"))
+    }
+
+    @Test fun manualUnmountReopensAdmissionsAfterFailedTransferOrDetach() {
+        val state = VolumeWriteState()
+        state.finish(state.begin("/bad"), IOException("flush"))
+        assertThrows(IOException::class.java) { state.withWritesDrained(0) { fail() } }
+        state.finish(state.begin("/retry"))
+        assertThrows(IOException::class.java) { state.withWritesDrained(0) { throw IOException("busy") } }
+        assertThrows(IOException::class.java) { state.withMutation { throw IOException("create") } }
+        state.withWritesDrained(0) {}
+        state.finish(state.begin("/after"))
+    }
+
     @Test fun observableCountsIncludeSyncUntilTheActualTicketFinishes() {
         val state = VolumeWriteState()
         val first = state.begin("/first")
