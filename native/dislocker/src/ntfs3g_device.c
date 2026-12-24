@@ -171,6 +171,12 @@ static int dislocker_dev_sync(struct ntfs_device *dev)
 {
 	if (!dev || !dev->d_private)
 		return 0;
+	/* libntfs-3g calls the device sync operation unconditionally at unmount.
+	 * A read-only device with no writes has nothing to flush. Keep the barrier
+	 * for writable devices and for a read-only mount temporarily made writable
+	 * by repair, whose writes set the device's Dirty flag. */
+	if (NDevReadOnly(dev) && !NDevDirty(dev))
+		return 0;
 	dis_ctx_t *ctx = (dis_ctx_t *)dev->d_private;
 	return dis_blk_sync(ctx);
 }
