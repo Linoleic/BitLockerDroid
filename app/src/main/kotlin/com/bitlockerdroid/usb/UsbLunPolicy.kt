@@ -2,6 +2,10 @@ package com.bitlockerdroid.usb
 
 /** Pure slot selection. The caller holds the session and transport locks while probing. */
 internal object UsbLunPolicy {
+    /** An unavailable slot is not an ejected slot and may receive media later. */
+    fun allSlotsStopped(maxLun: Int, stopped: Set<Int>): Boolean =
+        maxLun in 0..15 && (0..maxLun).all { it in stopped }
+
     fun refreshTargets(
         maxLun: Int,
         cached: Set<Int>,

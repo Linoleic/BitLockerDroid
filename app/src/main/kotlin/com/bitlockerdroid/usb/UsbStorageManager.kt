@@ -1243,8 +1243,9 @@ object UsbStorageManager {
                 }
 
                 ejectedLuns.add(devId to lun)
-                val remainingLuns = holder.scsiDevices.keys.any { it != lun && (devId to it) !in ejectedLuns }
-                if (remainingLuns) {
+                // Uninitialized slots may acquire media later. Keep the holder and its stopped-slot
+                // guard until every advertised slot has explicitly been stopped.
+                if (!UsbLunPolicy.allSlotsStopped(holder.maxLun, stoppedSlots(devId))) {
                     val removedPaths = holder.partitions.filter { it.lun == lun }.map { it.devicePath }
                     holder.partitions.removeAll { it.lun == lun }
                     for (p in removedPaths) {
