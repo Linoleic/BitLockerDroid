@@ -7,6 +7,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VolumeOperationTrackerTest {
+    @Test fun returningDiskClearsItsWholeStoppedBatchWithoutAffectingAnotherDisk() {
+        val tracker = VolumeOperationTracker()
+        val disk = "/dev/block/sdg"
+        tracker.begin("${disk}5", disk, VolumeOperationKind.EJECT).finish(VolumeOperationOutcome.DISK_BUSY)
+        tracker.begin(disk, disk, VolumeOperationKind.EJECT).finish(VolumeOperationOutcome.DISK_STOPPED)
+        tracker.begin("other", "/dev/block/sdh", VolumeOperationKind.EJECT).finish(VolumeOperationOutcome.DISK_STOPPED)
+        assertEquals(listOf(disk), tracker.diskOnline(disk, null))
+        assertEquals(setOf("other"), tracker.states.value.keys)
+        assertTrue(tracker.diskOnline(disk, null).isEmpty())
+    }
+
+    @Test fun returningVolumeUnderNewUsbIdClearsOldNotificationKeyOnlyForItsLun() {
+        val tracker = VolumeOperationTracker()
+        tracker.begin("usb://5/p1", "usb://5", VolumeOperationKind.EJECT)
+            .finish(VolumeOperationOutcome.DISK_STOPPED, volumeGuids = setOf("first", "second"))
+        tracker.begin("usb://5/l1/p1", "usb://5/l1", VolumeOperationKind.EJECT)
+            .finish(VolumeOperationOutcome.DISK_STOPPED, volumeGuids = setOf("third"))
+        assertTrue(tracker.diskOnline("usb://9", "").isEmpty())
+        assertTrue(tracker.diskOnline("usb://9", "unrelated").isEmpty())
+        assertEquals(listOf("usb://5/p1"), tracker.diskOnline("usb://9", "SECOND"))
+        assertEquals(setOf("usb://5/l1/p1"), tracker.states.value.keys)
+    }
+
+    @Test fun rediscoveryPreservesActiveWorkAndNewerFailuresAndIgnoresLateCallbacks() {
+        val tracker = VolumeOperationTracker()
+        val active = tracker.begin("active", "disk", VolumeOperationKind.CLOSE)
+        val old = tracker.begin("old", "disk", VolumeOperationKind.EJECT)
+        old.finish(VolumeOperationOutcome.DISK_STOPPED)
+        tracker.begin("failure", "disk", VolumeOperationKind.EJECT).finish(VolumeOperationOutcome.FAILED, "sync")
+        tracker.diskOnline("disk", null)
+        old.finish(VolumeOperationOutcome.DISK_STOPPED)
+        active.stage(VolumeOperationStage.SYNCING_VOLUME)
+        assertEquals(setOf("active", "failure"), tracker.states.value.keys)
+        assertEquals(VolumeOperationStage.SYNCING_VOLUME, tracker.states.value.getValue("active").stage)
+        assertEquals("sync", tracker.states.value.getValue("failure").error)
+    }
+
     @Test fun failureRetainsItsActualStageEvenAfterLateCallbacks() {
         val tracker = VolumeOperationTracker()
         val run = tracker.begin("usb://2/1", "usb://2", VolumeOperationKind.EJECT)
