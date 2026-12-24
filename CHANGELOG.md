@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 修复 FAT32 空文件写入后，清除缓存可能导致原文档 ID 无法读取的问题。
 - 修复删除 exFAT 文件后，旧文档 ID 仍能读取已删除文件或相邻文件的问题。
 - 防止旧卷句柄在内存地址复用后误操作新打开的卷。
+- 卸载虚拟挂载前等待文件写入完成。文件仍被占用或同步失败时，不再提示卸载成功。
 - 刷新虚拟挂载时，若旧文件系统卸载失败则停止重新挂载。
 - 跳过签名损坏的 BitLocker 元数据副本，拒绝无效版本和长度异常的数据集。
 - 读取密钥保护器时检查每条记录的边界，避免误读相邻记录的数据。
@@ -65,6 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Keep FAT32 documents readable by their original ID after the first write and cache refresh.
 - Prevent a deleted exFAT file’s document ID from reading stale data or an adjacent file.
 - Prevent stale handles from accessing a newly opened volume after memory reuse.
+- Wait for file writes before unmounting virtual storage. Report busy mounts and sync failures instead of showing success.
 - Stop FUSE cache refresh if unmounting the previous filesystem fails.
 - Skip BitLocker metadata copies with invalid signatures and reject invalid versions and inconsistent dataset lengths.
 - Check key protector and nested record lengths to prevent reading into adjacent records.
