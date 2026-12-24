@@ -1019,21 +1019,28 @@ static void handle_fuse_rename(int fd, struct fuse_in_header *in, void *data, in
 }
 
 static void handle_fuse_statfs(int fd, struct fuse_in_header *in) {
+    int64_t total = 0, free_bytes = 0;
+    int rc = -1;
+    if (g_fs_type == FS_TYPE_NTFS && g_fs.ntfs) {
+        rc = dis_ntfs_get_space(g_fs.ntfs, &total, &free_bytes);
+    } else if (g_fs_type == FS_TYPE_FATFS && g_fs.fatfs) {
+        rc = dis_fatfs_get_space(g_fs.fatfs, &total, &free_bytes);
+    }
+    if (rc != 0 || total <= 0 || free_bytes < 0 || free_bytes > total) {
+        LOGE("statfs: filesystem space query failed (rc=%d)", rc);
+        send_fuse_reply(fd, in->unique, -EIO, NULL, 0);
+        return;
+    }
+
     struct fuse_statfs_out out;
     memset(&out, 0, sizeof(out));
-
     out.st.bsize = 4096;
     out.st.frsize = 4096;
-    if (g_dis_ctx) {
-        uint64_t total = dis_volume_size(g_dis_ctx);
-        out.st.blocks = total / 4096;
-        out.st.bfree = out.st.blocks / 2; // approximation
-        out.st.bavail = out.st.bfree;
-    }
-    out.st.files = 100000;
-    out.st.ffree = 50000;
+    out.st.blocks = (uint64_t)total / out.st.frsize;
+    out.st.bfree = (uint64_t)free_bytes / out.st.frsize;
+    out.st.bavail = out.st.bfree;
+    /* The adapters do not expose a file-count limit. Leave files and ffree unknown. */
     out.st.namelen = 255;
-
     send_fuse_reply(fd, in->unique, 0, &out, sizeof(out));
 }
 
