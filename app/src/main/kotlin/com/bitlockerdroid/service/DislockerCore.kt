@@ -488,10 +488,7 @@ class DislockerCore private constructor(
         val staleWriter = cachedWriter
         cachedWriter = null
         writerInitialized = false
-        if (staleWriter != null) {
-            runCatching { staleWriter.close() }
-                .onFailure { Log.w(TAG, "Failed to close stale writer after virtual unmount", it) }
-        }
+        staleWriter?.close()
     }
 
     private fun clearDocumentMappings() {

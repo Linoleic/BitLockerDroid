@@ -13,6 +13,8 @@ import com.bitlockerdroid.util.RootAccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.IOException
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +41,7 @@ object VirtualStorageMountManager {
         val mountPoint: String,
         val volumeLabel: String,
         val pid: Int,
+        val statusFile: File? = null,
         val mountedAt: Long = System.currentTimeMillis()
     )
 
@@ -130,6 +133,7 @@ object VirtualStorageMountManager {
      * Inspects /proc/mounts and running bitlocker_fuse daemons to discover mounts
      * that were created by previous sessions or survived an app restart.
      */
+    @Synchronized
     fun syncStateWithSystem() {
         if (!isSupported()) return
         try {
@@ -170,7 +174,8 @@ object VirtualStorageMountManager {
                             volumeGuid = guid,
                             mountPoint = mountPoint,
                             volumeLabel = label,
-                            pid = pid
+                            pid = pid,
+                            statusFile = FuseExitStatus.recover(ContextProvider.app.noBackupFilesDir, tokens)
                         )
                         changed = true
                         Log.i(TAG, "Discovered active mount from system: $devPath -> $mountPoint (PID=$pid)")
@@ -178,11 +183,11 @@ object VirtualStorageMountManager {
                 }
             }
 
-            // Remove mounts whose daemon PID is dead
+            // Keep tracked shutdown results until checked unmount consumes them.
             val iter = activeMounts.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
-                if (!runningPids.contains(entry.value.pid)) {
+                if (entry.value.statusFile == null && !runningPids.contains(entry.value.pid)) {
                     iter.remove()
                     changed = true
                     Log.i(TAG, "Pruned dead mount for ${entry.key}")
@@ -321,6 +326,9 @@ object VirtualStorageMountManager {
                 Log.i(TAG, "Already mounted for $effectivePath at ${existing.mountPoint}")
                 return Result.success(existing)
             } else {
+                if (existing.statusFile != null) {
+                    return Result.failure(IOException("Previous virtual mount needs shutdown confirmation"))
+                }
                 activeMounts.remove(effectivePath)
                 activeMounts.remove(devicePath)
                 if (originalPath != null) activeMounts.remove(originalPath)
@@ -329,6 +337,7 @@ object VirtualStorageMountManager {
 
         // Prune dead mounts from activeMounts
         activeMounts.entries.removeIf { (_, info) ->
+            if (info.statusFile != null) return@removeIf false
             val dead = try {
                 RootAccess.execTimeout("su -c 'kill -0 ${info.pid} 2>/dev/null && echo alive'", 300)?.contains("alive") != true
             } catch (_: Exception) { false }
@@ -351,21 +360,26 @@ object VirtualStorageMountManager {
             mountPoint = "/storage/${storageId}_$suffix"
         }
 
-        // Clean up any stale mount or conflicting bitlocker_fuse daemon for this devicePath
-        try {
-            RootAccess.exec("su -c 'for pid in \$(pidof bitlocker_fuse 2>/dev/null); do if tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline 2>/dev/null | grep -Fxq -- \"$effectivePath\"; then kill -9 \$pid 2>/dev/null; fi; done'")
-            RootAccess.exec("su -M -c 'umount -l \"$mountPoint\" 2>/dev/null; rmdir \"$mountPoint\" 2>/dev/null'")
-            // Also cleanup legacy /storage/BitLocker_* if present
-            RootAccess.exec("su -M -c 'for m in /storage/BitLocker_*; do if [ -d \"\$m\" ]; then umount -l \"\$m\" 2>/dev/null; rmdir \"\$m\" 2>/dev/null; fi; done'")
-        } catch (_: Throwable) {}
+        // A daemon left by another process may still be flushing. Never kill it to remount.
+        val available = RootAccess.exec(
+            "su -M -c 'for pid in \$(pidof bitlocker_fuse); do " +
+                "tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline | grep -Fxq -- \"$effectivePath\" && exit 1; done; " +
+                "grep -Fq \" $mountPoint \" /proc/mounts; test \$? -eq 1'"
+        )
+        if (available?.first != 0) return Result.failure(IOException("Virtual mount is busy or unavailable"))
 
         val keyType = if (isRecovery) 2 else 1
         LogFile.write("app", "VirtualStorageMount: starting FUSE mount for $effectivePath -> $mountPoint (keyType=$keyType)")
 
+        val status = try {
+            File.createTempFile("fuse-status-", ".status", context.noBackupFilesDir)
+        } catch (e: IOException) {
+            return Result.failure(e)
+        }
         try {
             val isRo = PreferenceHelper.isVolumeReadOnly(context, volumeGuid, effectivePath)
             val roFlag = if (isRo) "ro" else "rw"
-            val cmd = "'$daemonPath' '$effectivePath' $offset $keyType - '$mountPoint' $roFlag"
+            val cmd = "'$daemonPath' '$effectivePath' $offset $keyType - '$mountPoint' $roFlag '--status=${status.absolutePath}'"
             val pb = ProcessBuilder("su", "-M", "-c", cmd)
             pb.redirectErrorStream(true)
             val proc = pb.start()
@@ -404,12 +418,11 @@ object VirtualStorageMountManager {
             }
 
             if (mountedPid <= 0) {
-                // Fallback check: verify if mountpoint is present in /proc/mounts
-                val checkOut = RootAccess.execTimeout("su -M -c 'cat /proc/mounts | grep \"$mountPoint\"'", 2000)
-                if (!checkOut.isNullOrBlank() && checkOut.contains(mountPoint)) {
-                    val pidsOut = RootAccess.execTimeout("su -c 'pidof bitlocker_fuse'", 1000)?.trim()
-                    mountedPid = pidsOut?.split("\\s+".toRegex())?.firstOrNull()?.toIntOrNull() ?: 1
-                }
+                // A different volume may have a running daemon too.
+                mountedPid = RootAccess.execTimeout(
+                    "for pid in \$(pidof bitlocker_fuse); do tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline " +
+                        "| grep -Fxq -- \"--status=${status.absolutePath}\" && echo \$pid; done", 1000
+                )?.trim()?.toIntOrNull() ?: -1
             }
 
             if (mountedPid > 0) {
@@ -418,7 +431,8 @@ object VirtualStorageMountManager {
                     volumeGuid = volumeGuid,
                     mountPoint = mountPoint,
                     volumeLabel = volumeLabel,
-                    pid = mountedPid
+                    pid = mountedPid,
+                    statusFile = status
                 )
                 activeMounts[effectivePath] = info
                 if (!originalPath.isNullOrBlank()) {
@@ -431,11 +445,13 @@ object VirtualStorageMountManager {
                 LogFile.write("app", "VirtualStorageMount: mounted successfully at $mountPoint (PID=$mountedPid)")
                 return Result.success(info)
             } else {
+                status.delete()
                 val err = errorOutput.toString().trim()
                 LogFile.write("app", "VirtualStorageMount: mount failed for $effectivePath. $err")
                 return Result.failure(RuntimeException("Mount failed: $err"))
             }
         } catch (e: Throwable) {
+            status.delete()
             Log.e(TAG, "Virtual mount failed", e)
             LogFile.write("app", "VirtualStorageMount: exception mounting $effectivePath: ${e.message}")
             return Result.failure(e)
@@ -449,36 +465,51 @@ object VirtualStorageMountManager {
             ?: activeMounts.values.firstOrNull { it.devicePath == devicePath }
         if (expected != null && info !== expected) throw java.io.IOException("Virtual mount changed")
         if (info == null) return
-        val detached = RootAccess.exec("su -M -c 'if grep -Fq \" ${info.mountPoint} \" /proc/mounts; then umount -l \"${info.mountPoint}\"; fi'")
-        if (detached == null || detached.first != 0) {
-            throw java.io.IOException("Could not detach the virtual mount")
-        }
-        if (info.pid <= 1) throw java.io.IOException("Could not confirm virtual mount shutdown")
-        if (info.pid > 1) {
-            RootAccess.exec("kill -TERM ${info.pid} 2>/dev/null")
-            var exited = false
-            for (attempt in 1..20) {
-                val status = RootAccess.execTimeout("if kill -0 ${info.pid} 2>/dev/null; then echo alive; else echo gone; fi", 500)
-                if (status?.trim() == "gone") {
-                    exited = true
-                    break
-                }
-                Thread.sleep(100)
+        if (info.pid <= 1) throw IOException("Could not confirm virtual mount identity")
+        // Normal umount rejects busy files and lets the kernel close /dev/fuse.
+        // Do not interrupt in-flight requests or the daemon's final metadata sync.
+        val detached = RootAccess.exec(
+            "su -M -c 'grep -Fq \" ${info.mountPoint} \" /proc/mounts; " +
+                "case \$? in 0) umount \"${info.mountPoint}\";; 1) exit 0;; *) exit 1;; esac'"
+        )
+        if (detached?.first != 0) throw IOException("Could not detach the virtual mount")
+        val deadline = android.os.SystemClock.elapsedRealtime() + 8000
+        while (true) {
+            val status = RootAccess.execTimeout(
+                "if kill -0 ${info.pid} 2>/dev/null; then echo alive; else echo gone; fi", 500
+            )
+            if (status?.trim() == "gone") break
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                throw IOException("Virtual mount is still closing")
             }
-            if (!exited) throw java.io.IOException("Virtual mount is still closing; eject was cancelled")
+            Thread.sleep(100)
         }
         val affectedPaths = mutableSetOf(devicePath, info.devicePath)
         activeMounts.entries.removeIf { entry ->
-            val matches = entry.value.mountPoint == info.mountPoint || entry.value.volumeGuid == info.volumeGuid
+            val matches = entry.value === info
             if (matches) affectedPaths.add(entry.key)
             matches
         }
         RootAccess.exec("rmdir '${info.mountPoint}' 2>/dev/null")
-        val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
-        openCores.forEach { core -> runCatching { core.invalidateAfterVirtualUnmount() } }
-        notifyStateChanged()
-        if (openCores.isNotEmpty()) {
-            runCatching { BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app) }
+        val openCores = affectedPaths.mapNotNull(UnlockManager::get).distinct().filterNot { it.isClosed }
+        try {
+            FuseExitStatus.finish(info.statusFile) {
+                var failure: Throwable? = null
+                for (core in openCores) {
+                    try {
+                        core.invalidateAfterVirtualUnmount()
+                    } catch (e: Throwable) {
+                        if (failure == null) failure = e else failure.addSuppressed(e)
+                    }
+                }
+                failure?.let { throw it }
+            }
+            Log.i(TAG, "Confirmed virtual unmount for $devicePath")
+        } finally {
+            notifyStateChanged()
+            if (openCores.isNotEmpty()) {
+                runCatching { BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app) }
+            }
         }
     }
 
@@ -491,7 +522,7 @@ object VirtualStorageMountManager {
         if (info != null) {
             affectedPaths.add(info.devicePath)
             activeMounts.entries.removeIf { entry ->
-                val matches = entry.value.mountPoint == info.mountPoint || entry.value.volumeGuid == info.volumeGuid
+                val matches = entry.value === info
                 if (matches) affectedPaths.add(entry.key)
                 matches
             }
@@ -528,6 +559,7 @@ object VirtualStorageMountManager {
         } catch (e: Throwable) {
             Log.w(TAG, "unmount error", e)
         } finally {
+            info?.statusFile?.delete()
             // Once FUSE stops, SAF must drop data cached before its last writes.
             val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
             openCores.forEach { core -> runCatching { core.invalidateAfterVirtualUnmount() } }
