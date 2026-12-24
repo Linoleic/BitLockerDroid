@@ -20,7 +20,8 @@ data class VolumeOperationProgress(
     val kind: VolumeOperationKind,
     val stage: VolumeOperationStage = VolumeOperationStage.PREPARING,
     val outcome: VolumeOperationOutcome = VolumeOperationOutcome.RUNNING,
-    val error: String? = null
+    val error: String? = null,
+    val stoppedVolumeGuids: Set<String> = emptySet()
 )
 
 /** In-memory observations only; never drives storage operations or acquires their locks. */
@@ -33,9 +34,12 @@ class VolumeOperationTracker(private val retainedResults: Int = 16) {
     inner class Handle internal constructor(private val path: String, private val id: Long) {
         fun stage(stage: VolumeOperationStage) = update(path, id) { it.copy(stage = stage) }
         fun label(label: String) = update(path, id) { it.copy(label = label) }
-        fun finish(outcome: VolumeOperationOutcome, error: String? = null) {
+        fun finish(
+            outcome: VolumeOperationOutcome, error: String? = null, volumeGuids: Set<String> = emptySet()
+        ) {
             require(outcome != VolumeOperationOutcome.RUNNING)
-            update(path, id) { it.copy(outcome = outcome, error = error) }
+            val stopped = if (outcome == VolumeOperationOutcome.DISK_STOPPED) volumeGuids.toSet() else emptySet()
+            update(path, id) { it.copy(outcome = outcome, error = error, stoppedVolumeGuids = stopped) }
         }
     }
 
@@ -43,6 +47,22 @@ class VolumeOperationTracker(private val retainedResults: Int = 16) {
         val id = ++nextId
         publish(mutableStates.value + (path to VolumeOperationProgress(id, path, diskPath, path, kind)))
         Handle(path, id)
+    }
+
+    /** A new USB device ID or block node can refer to the same returning volume.
+     * Return original notification keys, which may be disk or partition paths. */
+    fun diskOnline(diskPath: String, guid: String?): List<String> = synchronized(monitor) {
+        val stops = mutableStates.value.values.filter { result ->
+            result.outcome == VolumeOperationOutcome.DISK_STOPPED &&
+                (result.diskPath == diskPath || (!guid.isNullOrBlank() &&
+                    result.stoppedVolumeGuids.any { it.equals(guid, ignoreCase = true) }))
+        }
+        if (stops.isEmpty()) return@synchronized emptyList()
+        publish(mutableStates.value.filterValues { entry ->
+            entry.outcome == VolumeOperationOutcome.RUNNING ||
+                stops.none { it.diskPath == entry.diskPath && entry.id <= it.id }
+        })
+        stops.map { it.devicePath }
     }
 
     fun dismiss(path: String, id: Long) = synchronized(monitor) {

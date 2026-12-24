@@ -509,6 +509,7 @@ object UnlockManager {
             ).getOrThrow()
             stale?.close()
             val effectiveGuid = guid
+            clearPreviousStop(context, devicePath, effectiveGuid)
             // Save session credentials in memory for the duration of this session
             sessionCredentials[devicePath] = Pair(credential, isRecovery)
 
@@ -641,6 +642,7 @@ object UnlockManager {
             val progress = volumeOperations.begin(devicePath, parentDisk, operationKind)
             closingSessions.add(devicePath)
             var ejectingCore: DislockerCore? = null
+            var stoppingGuids = emptySet<String>()
             try {
                 val devInfo = com.bitlockerdroid.util.DeviceIdentity.queryDeviceInfo(devicePath, forceRefresh = true)
                 require(parentDisk.isNotBlank() && !parentDisk.startsWith("storage:")) { "A physical device is required" }
@@ -741,6 +743,11 @@ object UnlockManager {
                         EjectStatus.VOLUME_CLOSED_DISK_BUSY
                     } else {
                         LogFile.write("app", "UnlockManager.safeEject: no other active sessions or system partitions on physical disk $parentDisk, initiating hardware spindown and offline")
+                        // USB stop removes detected partitions before it returns. Capture their
+                        // identities now so a later scan can retire this result under a new path.
+                        stoppingGuids = synchronized(lock) { detected.values.toList() }
+                            .filter { com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(it.devicePath) == parentDisk }
+                            .mapNotNull { it.guid?.takeIf(String::isNotBlank) }.toSet()
                         var spindownOk = false
                         var physicalStage = VolumeOperationStage.CHECKING_DISK
                         try {
@@ -803,7 +810,7 @@ object UnlockManager {
                     EjectStatus.DISK_SPUN_DOWN -> VolumeOperationOutcome.DISK_STOPPED
                     EjectStatus.VOLUME_CLOSED_DISK_BUSY -> VolumeOperationOutcome.DISK_BUSY
                     EjectStatus.VOLUME_CLOSED_SPINDOWN_FAILED -> VolumeOperationOutcome.FAILED
-                }, spindownError)
+                }, spindownError, stoppingGuids)
                 return Result.success(outcome?.let { EjectResult(effectiveLabel, it) })
             } catch (e: Exception) {
                 progress.finish(VolumeOperationOutcome.FAILED, e.message ?: e.javaClass.simpleName)
@@ -1206,6 +1213,7 @@ object UnlockManager {
         }
         stale?.close()
 
+        clearPreviousStop(context, admittedCore.devicePath, admittedCore.volumeGuid)
         if (key != null && context != null &&
             VirtualStorageMountManager.isSupported() &&
             PreferenceHelper.isVolumeVirtualMountEnabled(context, admittedCore.volumeGuid, admittedCore.devicePath)
@@ -1267,6 +1275,16 @@ object UnlockManager {
     @Volatile
     private var lastReadyVibrateTime = 0L
 
+    private fun clearPreviousStop(context: Context?, path: String, guid: String?) {
+        if (volumeOperations.states.value.values.none { it.outcome == VolumeOperationOutcome.DISK_STOPPED }) return
+        val disk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(path)
+        val notifications = volumeOperations.diskOnline(disk, guid)
+        if (context != null) notifications.forEach { oldPath ->
+            runCatching { dismissEjectedNotification(context, oldPath) }
+                .onFailure { Log.w(TAG, "Failed to dismiss previous eject notification", it) }
+        }
+    }
+
     fun onDeviceDetected(
         context: Context,
         devicePath: String,
@@ -1277,6 +1295,8 @@ object UnlockManager {
     ) {
         val volumeId = guid ?: BitLockerDetector.getVolumeGuid(devicePath)
         val rkId = recoveryKeyId ?: BitLockerDetector.getRecoveryKeyId(devicePath)
+
+        clearPreviousStop(context, devicePath, volumeId)
 
         // Check if an existing session on this node has a DIFFERENT volume GUID (user swapped drive on same USB port)
         val swappedOut: DislockerCore? = synchronized(lock) {
