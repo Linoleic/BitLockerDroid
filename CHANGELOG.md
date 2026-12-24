@@ -8,35 +8,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.5.0] - 2026-12-24
+
 ### 中文
 
 #### 新增
 
-- 免 Root 模式支持多槽读卡器和多盘位硬盘盒（多 LUN）。设备空闲时可手动刷新，识别后来插入的介质。
+- 免 Root 模式支持多槽读卡器和多盘位硬盘盒（多 LUN）。设备空闲时可手动刷新，识别新插入的介质。
 
 #### 变更
 
-- 关闭卷时记录最慢阶段和失败原因，方便排查同步耗时。
+- 关闭卷时记录最慢阶段和失败原因，方便排查同步延迟。
 
 #### 修复
 
-- 虚拟挂载和系统文件选择器现在显示文件系统的实际可用空间。
-- 修复 NTFS 虚拟挂载成功后无法列出目录或读取文件的问题。
-- 多个 USB 设备依次请求授权，切换模式时跳过已停盘槽位的缓存同步。
-- 避免将首个槽位的 S.M.A.R.T. 数据显示在其他槽位，修正部分设备的 USB 速率上限提示。
-- 不再将普通 FAT32 分区误判为 BitLocker 卷。
-- 可写卷重新解锁后仍可关闭只读保护。
-- 导出前校验元数据备份，避免生成无法恢复的 Vista 备份。
-- 加密性能对比完成后若脚本中断，续测时可恢复结果和原硬件加速设置。
-- 修复 Root 守护进程握手失败后仍打开卷，导致关闭时无法同步的问题。
-- 修复 FAT32 空文件写入后，清除缓存可能导致原文档 ID 无法读取的问题。
-- 修复删除 exFAT 文件后，旧文档 ID 仍能读取已删除文件或相邻文件的问题。
-- 防止旧卷句柄在内存地址复用后误操作新打开的卷。
-- 卸载虚拟挂载前等待文件写入完成。文件仍被占用或同步失败时，不再提示卸载成功。
-- 刷新虚拟挂载时，若旧文件系统卸载失败则停止重新挂载。
-- 跳过签名损坏的 BitLocker 元数据副本，拒绝无效版本和长度异常的数据集。
-- 读取密钥保护器时检查每条记录的边界，避免误读相邻记录的数据。
-- 恢复前完整校验元数据备份，避免损坏的备份导致部分写入。同步失败时不再提示恢复成功。
+- 切换只读保护时同步更新虚拟挂载和写入权限，切换失败时保留原设置。
+- 卸载前等待文件写入完成。挂载仍被占用、文件系统关闭失败或同步失败时，不再提示成功。
+- 修复 NTFS 虚拟挂载后无法浏览或读取文件的问题。虚拟挂载和系统文件选择器显示实际可用空间，查询只读 NTFS 卷时避免额外同步。
+- 修复 FAT32 空文件写入后无法读取、exFAT 删除后仍可访问的问题。无法唯一定位的旧文档链接需重新选择文件。
+- 多个 USB 设备依次请求授权。弹出单个槽位后仍可发现其他槽位，设备空闲时可恢复异常的 USB 传输。
+- 修正部分 USB 速率提示、跨槽位显示的 S.M.A.R.T. 数据及普通 FAT32 分区误识别。
+- 修复 Root 连接初始化失败后仍打开卷、旧句柄误操作新卷的问题。
+- 加强 BitLocker 元数据和备份校验，避免导出无效备份或部分恢复，报告恢复同步失败。
+- 加密性能对比中断后续测可恢复结果和原硬件加速设置。
 
 #### 安全
 
@@ -46,31 +40,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
-- Support multi-LUN card readers and drive bays in USB Host mode. Refresh while idle to detect newly inserted media.
+- Support multi-slot readers and multi-bay enclosures (multiple LUNs) without Root. Refresh while idle to detect newly inserted media.
 
 #### Changed
 
-- Log the slowest stage and failure category when closing a volume to help diagnose slow syncs.
+- Log the slowest volume close stage and the cause of failures to help diagnose sync delays.
 
 #### Fixed
 
-- Show filesystem free space in virtual mounts and the Android document picker.
-- Fix directory listing and file reads on NTFS virtual mounts.
-- Queue USB permission requests per device and skip cache flushes for stopped slots during mode changes.
-- Avoid showing the first slot’s S.M.A.R.T. data for other slots and correct USB speed limits on some devices.
-- Stop misidentifying plain FAT32 partitions as BitLocker volumes.
-- Allow read-only protection to be turned off after unlocking a writable volume again.
-- Validate metadata before export to avoid creating unrestorable Vista backups.
-- Recover completed crypto comparisons and restore hardware acceleration settings when resuming an interrupted benchmark.
-- Prevent Root volumes from opening without a working sync channel after a failed daemon handshake.
-- Keep FAT32 documents readable by their original ID after the first write and cache refresh.
-- Prevent a deleted exFAT file’s document ID from reading stale data or an adjacent file.
-- Prevent stale handles from accessing a newly opened volume after memory reuse.
-- Wait for file writes before unmounting virtual storage. Report busy mounts and sync failures instead of showing success.
-- Stop FUSE cache refresh if unmounting the previous filesystem fails.
-- Skip BitLocker metadata copies with invalid signatures and reject invalid versions and inconsistent dataset lengths.
-- Check key protector and nested record lengths to prevent reading into adjacent records.
-- Validate the entire metadata backup before writing to prevent partial restores from malformed backups. Report sync failures.
+- Apply read-only changes to active virtual mounts and writers. Keep the previous setting if the change fails.
+- Wait for writes before unmounting. Report busy mounts, filesystem close errors and sync failures.
+- Restore NTFS browsing and reads on virtual mounts. Show actual free space in virtual mounts and the document picker without extra syncs on read-only NTFS queries.
+- Keep empty FAT32 files readable after writing and prevent access to deleted exFAT files. Reselect files when an old document link is ambiguous.
+- Queue USB permission requests. Keep other slots discoverable after ejecting one slot and recover failed USB transfers while idle.
+- Correct USB speed hints, per-slot S.M.A.R.T. reporting and false BitLocker detection on FAT32.
+- Prevent opening volumes after a failed Root handshake and prevent stale handles from affecting new sessions.
+- Validate BitLocker metadata and backups to prevent invalid exports and partial restores. Report restore sync failures.
+- Recover results and hardware acceleration settings when resuming interrupted crypto comparisons.
 
 #### Security
 
@@ -598,7 +584,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unlock with passwords or 48-digit recovery keys in root or non-root USB mode.
 - Provide SAF access, virtual mounting, benchmarks, read-only settings, and light/dark themes.
 
-[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.5.0...HEAD
+[v1.5.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.4.0...v1.5.0
 [v1.4.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.4...v1.3.0
 [v1.2.4]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.3...v1.2.4
