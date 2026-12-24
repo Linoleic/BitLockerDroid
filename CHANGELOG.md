@@ -14,15 +14,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - 免 Root 模式支持多槽读卡器和多盘位硬盘盒（多 LUN）。设备空闲时可手动刷新，识别后来插入的介质。
 
+#### 变更
+
+- 关闭卷时记录最慢阶段和失败原因，方便排查同步耗时。
+
 #### 修复
 
+- 虚拟挂载和系统文件选择器现在显示文件系统的实际可用空间。
+- 修复 NTFS 虚拟挂载成功后无法列出目录或读取文件的问题。
 - 多个 USB 设备依次请求授权，切换模式时跳过已停盘槽位的缓存同步。
 - 避免将首个槽位的 S.M.A.R.T. 数据显示在其他槽位，修正部分设备的 USB 速率上限提示。
 - 不再将普通 FAT32 分区误判为 BitLocker 卷。
 - 可写卷重新解锁后仍可关闭只读保护。
 - 导出前校验元数据备份，避免生成无法恢复的 Vista 备份。
 - 加密性能对比完成后若脚本中断，续测时可恢复结果和原硬件加速设置。
-
 - 修复 Root 守护进程握手失败后仍打开卷，导致关闭时无法同步的问题。
 - 修复 FAT32 空文件写入后，清除缓存可能导致原文档 ID 无法读取的问题。
 - 修复删除 exFAT 文件后，旧文档 ID 仍能读取已删除文件或相邻文件的问题。
@@ -42,15 +47,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Support multi-LUN card readers and drive bays in USB Host mode. Refresh while idle to detect newly inserted media.
 
+#### Changed
+
+- Log the slowest stage and failure category when closing a volume to help diagnose slow syncs.
+
 #### Fixed
 
+- Show filesystem free space in virtual mounts and the Android document picker.
+- Fix directory listing and file reads on NTFS virtual mounts.
 - Queue USB permission requests per device and skip cache flushes for stopped slots during mode changes.
 - Avoid showing the first slot’s S.M.A.R.T. data for other slots and correct USB speed limits on some devices.
 - Stop misidentifying plain FAT32 partitions as BitLocker volumes.
 - Allow read-only protection to be turned off after unlocking a writable volume again.
 - Validate metadata before export to avoid creating unrestorable Vista backups.
 - Recover completed crypto comparisons and restore hardware acceleration settings when resuming an interrupted benchmark.
-
 - Prevent Root volumes from opening without a working sync channel after a failed daemon handshake.
 - Keep FAT32 documents readable by their original ID after the first write and cache refresh.
 - Prevent a deleted exFAT file’s document ID from reading stale data or an adjacent file.
