@@ -50,6 +50,8 @@ add_executable(bitlocker_io_daemon
     daemon/usb_link.c
 )
 
+target_link_libraries(bitlocker_io_daemon PRIVATE log)
+
 target_link_options(bitlocker_io_daemon PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-pie"

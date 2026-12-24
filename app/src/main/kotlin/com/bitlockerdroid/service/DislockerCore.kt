@@ -533,8 +533,10 @@ class DislockerCore private constructor(
     }
 
     private fun flush(timing: VolumeCloseTiming) {
-        if (closed) throw java.io.IOException("Volume session is already closed")
-        if (usbSession?.isTransportHealthy == false) throw java.io.IOException("USB transport failed; reconnect required before safe eject")
+        timing.stage("flush_check") {
+            if (closed) throw java.io.IOException("Volume session is already closed")
+            if (usbSession?.isTransportHealthy == false) throw java.io.IOException("USB transport failed; reconnect required before safe eject")
+        }
         if (writerInitialized) {
             val mountedWriter = cachedWriter
             if (mountedWriter?.isMounted == true) {
@@ -556,7 +558,7 @@ class DislockerCore private constructor(
         if (closed) return
         timing("closeChecked").record {
             flush(it)
-            onFlushed()
+            it.stage("on_flushed") { onFlushed() }
             closeInternal(true, it)
         }
     }
@@ -575,7 +577,7 @@ class DislockerCore private constructor(
         fun cleanup(action: () -> Unit) {
             try { action() } catch (e: Throwable) {
                 if (failure == null) failure = e else failure?.addSuppressed(e)
-                Log.w(TAG, "Volume cleanup failed", e)
+                Log.w(TAG, "Volume cleanup failed")
             }
         }
         if (!reportFailure) cleanup { flush(timing) }
@@ -588,9 +590,11 @@ class DislockerCore private constructor(
                 staleWriter?.let { writer -> timing.stage("writer_close") { writer.close() } }
             }
         }
-        cachedSource.clear()
-        createdEntries.clear()
-        clearDocumentMappings()
+        timing.stage("cache_clear") {
+            cachedSource.clear()
+            createdEntries.clear()
+            clearDocumentMappings()
+        }
         cleanup {
             timing.stage("final_device_sync") {
                 if (NativeBridge.nativeSync(handle) != 0) throw java.io.IOException("Could not flush drive data during close")
@@ -602,7 +606,7 @@ class DislockerCore private constructor(
         try {
             if (usbSession != null) timing.stage("usb_close") { usbSession.close() }
         } catch (e: Throwable) {
-            Log.w(TAG, "usbSession close failed", e)
+            Log.w(TAG, "usbSession close failed")
         }
         if (reportFailure && failure != null) throw java.io.IOException("Volume could not be closed safely", failure)
     }

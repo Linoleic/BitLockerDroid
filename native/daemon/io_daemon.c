@@ -25,6 +25,10 @@
 #include <sys/uio.h>
 #include <dirent.h>
 #include <linux/fs.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <time.h>
+#endif
 
 #ifndef F_SETPIPE_SZ
 #define F_SETPIPE_SZ 1031
@@ -356,8 +360,22 @@ int main(int argc, char **argv) {
             int32_t status = (n < 0) ? -errno : (int32_t)n;
             if (write_all(STDOUT_FILENO, &status, 4) != 0) break;
         } else if (cmd == CMD_SYNC) {
+#ifdef __ANDROID__
+            struct timespec start, end;
+            int timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
+#endif
             int s = fdatasync(dev_fd);
             int32_t status = (s < 0) ? -errno : 0;
+#ifdef __ANDROID__
+            // Separate kernel flush time from JNI queueing and pipe round trips.
+            if (timed && clock_gettime(CLOCK_MONOTONIC, &end) == 0) {
+                int64_t ns = (int64_t)(end.tv_sec - start.tv_sec) * 1000000000LL
+                           + end.tv_nsec - start.tv_nsec;
+                if (ns >= 1000000000LL || status != 0)
+                    __android_log_print(ANDROID_LOG_WARN, "BitLockerIO",
+                        "fdatasync_ms=%lld status=%d", (long long)(ns / 1000000), status);
+            }
+#endif
             if (write_all(STDOUT_FILENO, &status, 4) != 0) break;
         } else if (cmd == CMD_SIZE) {
             uint64_t size = 0;
