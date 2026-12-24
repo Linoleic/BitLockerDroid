@@ -168,6 +168,7 @@ jobs:
             exit 1
           fi
 
+          python3 .github/scripts/check_shadow.py dist/app-release.apk off
           python3 .github/scripts/release_notes.py "$NAME" CHANGELOG.md RAW_NOTES.md
           {
             echo "# ${EXPECTED_TAG} 更新日志 / Release Notes"
