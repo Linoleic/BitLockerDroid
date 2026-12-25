@@ -2,7 +2,7 @@
 
 正式回归使用同一版测试引擎、相同工作负载和优化后的 Release 构建，逐卷比较。**吞吐按总工作量除以总计时计算，等待时间同时看中位数和平均值，稳定性看分布，正确性单独验收。**
 
-当前存储回归以 [v1.4.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) 的 [P202 六卷结果](ARCHITECTURE_zh.md#61-p202-存储基线)为参考。v1.3.0 使用固定位置短测，工作负载不同，仅供历史参考。
+当前存储回归以 [v1.5.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.5.0) 的 [P202 六卷结果](ARCHITECTURE_zh.md#61-p202-存储基线)为参考。v1.3.0 使用固定位置短测，工作负载不同，仅供历史参考。
 
 ## 1. 选择测试范围
 
@@ -158,17 +158,21 @@ python tools/bld_cli.py bench run '<VOLUME_ID>' --profile standard --write
 - 估算设备写入负担时计入预热与初始化。例如一轮完整的双模式六卷 `standard` 测试仅顺序写入就有 `12 × 13 × 64 MiB = 9.75 GiB`，还需另计随机写入、预分配与文件系统开销。
 - 自定义 `--warmup`、`--samples` 或 `--seed` 时记录实际参数。只读、读写、不同预设或不同轮数的结果分组保存。完成校准前，将预设视为候选工作负载。
 
-### 复现 v1.4.0 存储基线
+### 复现 v1.5.0 存储基线
 
-2026-12-13 使用 GitHub 的 `app-release.apk`（versionCode 189，提交 `0d65b80`）。首尾 APK SHA-256 均为 `f2b9a2a9437975c87e4a53bda44c4330bcde95b912d9a546e6bb852177bae88d`。同版本号的本地构建可能不同。
+2026-12-25（UTC）使用 GitHub 的 `app-release.apk`（versionCode 190，提交 `a788dae`）。首尾 APK SHA-256 均为 `d86ce12b882d5e95c8217de16fd09636f3488f6a8f83e8de91c763ca8971518a`。同版本号的本地构建可能不同。
+
+建议仅连接 P202 运行以下命令。实测时另有一只 U 盘在线，应用禁止通过 ADB 切换全局模式，因此本次用本地包装脚本等待在主页手动切换，随后由原测试引擎重新核对授权和六卷身份。仅 P202 获得测速授权。模式切换会同步并关闭所有设备的卷，不执行弹出。
+
+历史对照为 2026-12-13 使用的 GitHub v1.4.0 正式版 `app-release.apk`（versionCode 189，提交 `0d65b80`）。首尾 APK SHA-256 均为 `f2b9a2a9437975c87e4a53bda44c4330bcde95b912d9a546e6bb852177bae88d`。
 
 1. 使用小米平板 6S Pro 和同一块 P202，确认实际连接为 5 Gbps，开启 AES 和 SHA-2 硬件加速。从 Root 开始，仅授权目标盘，解锁 NC、NX、EC、EX、FC、FX 六卷。勾选“运行写入基准测试”和“修改应用设置或切换访问模式”。
 2. 先用 `plan` 核对六卷、36 组和约 34.20 GiB 逻辑写入。将下方 `<SERIAL>` 替换为平板的 ADB 序列号。**`run` 会在所有选中卷创建临时文件、写入、回读并清理。**
 3. 每次切换模式后重新授权同一盘并确认六卷解锁。三批顺序为 Root → 免 Root、免 Root → Root、Root → 免 Root。保留页缓存。窗口种子为 Root 142、155、168，免 Root 181、194、207。不要加 `--avoid` 或改用默认种子 42。
 
 ```bash
-python tools/bld_bench.py plan --serial '<SERIAL>' --mode both --all-volumes --profile standard --batches 3 --write --windows rotate --seed 142
-python tools/bld_bench.py run --serial '<SERIAL>' --mode both --all-volumes --profile standard --batches 3 --write --windows rotate --seed 142 --authorization-timeout 600 --output-dir docs/validation/baseline-v140
+python tools/bld_bench.py plan --serial '<SERIAL>' --mode both --volume-label NC --volume-label NX --volume-label EC --volume-label EX --volume-label FC --volume-label FX --profile standard --batches 3 --write --windows rotate --seed 142
+python tools/bld_bench.py run --serial '<SERIAL>' --mode both --volume-label NC --volume-label NX --volume-label EC --volume-label EX --volume-label FC --volume-label FX --profile standard --batches 3 --write --windows rotate --seed 142 --authorization-timeout 600 --output-dir docs/validation/baseline-v150
 ```
 
 保存命令输出目录中的 `results.json`。用 `stability` 查看同版波动，再用 `compare` 配对同卷、同模式、同批次的结果（命令见下节）。原始报告未随仓库分发，缺少原报告时需先复测正式包。候选版本使用独立输出目录。若要判断原生核心改动的影响，还要用固定输入单测 L1，并按需补测 SAF、FUSE 或实际复制。

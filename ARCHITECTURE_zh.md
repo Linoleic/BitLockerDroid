@@ -198,9 +198,34 @@ BitLocker 在加密 FAT32 / exFAT 分区时，会将原始文件系统的引导�
 
 ### 6.1 P202 存储基线
 
-2026-12-13 使用 [v1.4.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0)（189）在小米平板 6S Pro 上测试。系统为 Android 16、Linux 5.15，骁龙 8 Gen 2 的 AES 与 SHA-2 硬件加速均开启。HIKSEMI P202 1 TB 支持 10 Gbps，本次实际连接为 5 Gbps。Root 使用内核 UAS 驱动，免 Root 通过 Android USB Host 使用 BOT。
+2026-12-25 (UTC) 使用 [v1.5.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.5.0)（190）在小米平板 6S Pro 上测试。系统为 Android 16、Linux 5.15，骁龙 8 Gen 2 的 AES 与 SHA-2 硬件加速均开启。HIKSEMI P202 1 TB 支持 10 Gbps，本次实际连接为 5 Gbps。Root 使用内核 UAS 驱动，免 Root 通过 Android USB Host 使用 BOT。
 
 [Standard 复测方法](perf_eval.md)保留系统页缓存并轮换读取区域。每卷每种模式测三批，每批预热 3 轮，正式采样 10 轮。下表先用每批正式轮的总工作量除以总计时，再取三批中位数。顺序读写单位为 **MiB/s**，4 KiB 随机读写单位为 **IOPS**。算法名称沿用应用导出值。
+
+| 模式 | 卷 | 文件系统 | 加密算法 | 顺序读 | 顺序写 | 随机读 | 随机写 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Root | NC | NTFS | AES-128 | 369.2 | 175.4 | 4833.3 | 257.3 |
+| Root | NX | NTFS | AES-XTS-128 | 361.7 | 184.7 | 4482.9 | 254.6 |
+| Root | EC | exFAT | AES-128 | 363.9 | 183.1 | 4429.2 | 174.2 |
+| Root | EX | exFAT | AES-XTS-128 | 370.4 | 194.4 | 4447.7 | 148.7 |
+| Root | FC | FAT32 | AES-128 | 363.6 | 169.6 | 4380.3 | 147.0 |
+| Root | FX | FAT32 | AES-XTS-128 | 496.1 | 168.7 | 3307.3 | 151.7 |
+| 免 Root | NC | NTFS | AES-128 | 73.4 | 38.1 | 2357.9 | 290.8 |
+| 免 Root | NX | NTFS | AES-XTS-128 | 71.6 | 39.3 | 2329.8 | 276.4 |
+| 免 Root | EC | exFAT | AES-128 | 72.4 | 61.6 | 2220.7 | 319.4 |
+| 免 Root | EX | exFAT | AES-XTS-128 | 72.4 | 65.6 | 2327.0 | 111.4 |
+| 免 Root | FC | FAT32 | AES-128 | 72.7 | 46.8 | 2334.7 | 108.9 |
+| 免 Root | FX | FAT32 | AES-XTS-128 | 72.4 | 47.6 | 2274.7 | 110.3 |
+
+- **测量范围**：读取到解密缓冲区，写入卷内临时文件，顺序写计入末尾同步，随机写计入每次同步。写后回读在计时之外。独立 AES 运算、SAF 和 FUSE 文件复制需要另测。
+
+36 组写后回读均通过，测速任务未报告同步或清理失败。两次从 Root 切换至免 Root 时，内核均记录 `Synchronize Cache(10) failed`（`hostbyte=0x07`），与 v1.4.0 相同。未测试断电持久性。
+
+与下方 v1.4.0 同卷对照，免 Root 六卷顺序读写均提高。Root 下 FX 的 4 KiB 随机读三批均较低，中位数下降 10.6%，本次三批相对极差为 2.0%。这项差异值得配对复测，单次跨日期对照无法确定原因。
+
+#### v1.4.0 历史对照
+
+2026-12-13 使用 [v1.4.0 正式版](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0)（189）在小米平板 6S Pro 上测试。系统为 Android 16、Linux 5.15，骁龙 8 Gen 2 的 AES 与 SHA-2 硬件加速均开启。HIKSEMI P202 1 TB 支持 10 Gbps，本次实际连接为 5 Gbps。Root 使用内核 UAS 驱动，免 Root 通过 Android USB Host 使用 BOT。
 
 | 模式 | 卷 | 文件系统 | 加密算法 | 顺序读 | 顺序写 | 随机读 | 随机写 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -217,7 +242,6 @@ BitLocker 在加密 FAT32 / exFAT 分区时，会将原始文件系统的引导�
 | 免 Root | FC | FAT32 | AES-128 | 66.3 | 41.7 | 1774.8 | 102.0 |
 | 免 Root | FX | FAT32 | AES-XTS-128 | 64.9 | 40.6 | 1898.9 | 104.2 |
 
-- **测量范围**：读取到解密缓冲区，写入卷内临时文件，顺序写计入末尾同步，随机写计入每次同步。写后回读在计时之外。独立 AES 运算、SAF 和 FUSE 文件复制需要另测。
 - **波动**：免 Root 的 EX 卷随机读写相对极差分别为 45.7% 和 40.7%（最高与最低之差除以中位数）。复测应逐卷、同模式对照，避免用单批成绩判断回退。
 - **校验**：36 组写后回读全部通过。两次从 Root 切到免 Root 时，内核均报告 `Synchronize Cache(10) failed`（`hostbyte=0x07`）。原因未明，本次没有测试断电持久性。
 

@@ -198,9 +198,34 @@ Rather than dereferencing raw `jlong` pointers passed from Java, `dislocker_jni.
 
 ### 6.1 P202 storage baseline
 
-We tested the [v1.4.0 release](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) (189) on 2026-12-13 using a Xiaomi Pad 6S Pro running Android 16 and Linux 5.15. AES and SHA-2 acceleration were enabled on the Snapdragon 8 Gen 2. The 1 TB HIKSEMI P202 supports 10 Gbps and negotiated 5 Gbps. Root used the kernel UAS driver. Non-Root used BOT through Android USB Host.
+We tested the [v1.5.0 release](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.5.0) (190) on 2026-12-25 (UTC) using a Xiaomi Pad 6S Pro running Android 16 and Linux 5.15. AES and SHA-2 acceleration were enabled on the Snapdragon 8 Gen 2. The 1 TB HIKSEMI P202 supports 10 Gbps and negotiated 5 Gbps. Root used the kernel UAS driver. Non-Root used BOT through Android USB Host.
 
 The [Standard workload](perf_eval.md) retained the page cache and rotated read regions. Each volume ran three batches per mode with three warmups and ten measured rounds per batch. Each cell gives the median of three batch rates, each calculated as total measured work divided by total measured time. Sequential rates are in **MiB/s** and 4 KiB random rates in **IOPS**. Cipher names follow the app export.
+
+| Mode | Volume | Filesystem | Cipher | Seq. read | Seq. write | Random read | Random write |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Root | NC | NTFS | AES-128 | 369.2 | 175.4 | 4833.3 | 257.3 |
+| Root | NX | NTFS | AES-XTS-128 | 361.7 | 184.7 | 4482.9 | 254.6 |
+| Root | EC | exFAT | AES-128 | 363.9 | 183.1 | 4429.2 | 174.2 |
+| Root | EX | exFAT | AES-XTS-128 | 370.4 | 194.4 | 4447.7 | 148.7 |
+| Root | FC | FAT32 | AES-128 | 363.6 | 169.6 | 4380.3 | 147.0 |
+| Root | FX | FAT32 | AES-XTS-128 | 496.1 | 168.7 | 3307.3 | 151.7 |
+| Non-Root | NC | NTFS | AES-128 | 73.4 | 38.1 | 2357.9 | 290.8 |
+| Non-Root | NX | NTFS | AES-XTS-128 | 71.6 | 39.3 | 2329.8 | 276.4 |
+| Non-Root | EC | exFAT | AES-128 | 72.4 | 61.6 | 2220.7 | 319.4 |
+| Non-Root | EX | exFAT | AES-XTS-128 | 72.4 | 65.6 | 2327.0 | 111.4 |
+| Non-Root | FC | FAT32 | AES-128 | 72.7 | 46.8 | 2334.7 | 108.9 |
+| Non-Root | FX | FAT32 | AES-XTS-128 | 72.4 | 47.6 | 2274.7 | 110.3 |
+
+- **Scope.** Reads end at the decrypted buffer. Writes use temporary files inside the volume. Timing includes one final sync for sequential writes and a sync after each random write. Verification runs outside the timer. Isolated AES and file copies through SAF or FUSE require separate tests.
+
+All 36 groups passed read-back verification. No benchmark job reported a sync or cleanup failure. As in v1.4.0, the kernel logged `Synchronize Cache(10) failed` (`hostbyte=0x07`) on both transitions from Root to Non-Root. Persistence after power loss was not tested.
+
+Non-Root sequential reads and writes improved on all six volumes compared with the v1.4.0 results below. Root 4 KiB random reads on FX were lower in all three batches. The median fell 10.6%, with a relative range of 2.0% in this run. A paired retest is warranted because runs on different dates cannot establish the cause.
+
+#### v1.4.0 historical comparison
+
+We tested the [v1.4.0 release](https://github.com/Linoleic/BitLockerDroid/releases/tag/v1.4.0) (189) on 2026-12-13 using a Xiaomi Pad 6S Pro running Android 16 and Linux 5.15. AES and SHA-2 acceleration were enabled on the Snapdragon 8 Gen 2. The 1 TB HIKSEMI P202 supports 10 Gbps and negotiated 5 Gbps. Root used the kernel UAS driver. Non-Root used BOT through Android USB Host.
 
 | Mode | Volume | Filesystem | Cipher | Seq. read | Seq. write | Random read | Random write |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -217,7 +242,6 @@ The [Standard workload](perf_eval.md) retained the page cache and rotated read r
 | Non-Root | FC | FAT32 | AES-128 | 66.3 | 41.7 | 1774.8 | 102.0 |
 | Non-Root | FX | FAT32 | AES-XTS-128 | 64.9 | 40.6 | 1898.9 | 104.2 |
 
-- **Scope.** Reads end at the decrypted buffer. Writes use temporary files inside the volume. Timing includes one final sync for sequential writes and a sync after each random write. Verification runs outside the timer. Isolated AES and file copies through SAF or FUSE require separate tests.
 - **Variation.** On EX in Non-Root mode, the relative range (maximum minus minimum, divided by the median) reached 45.7% for random reads and 40.7% for random writes. Compare batches within the same volume and mode before judging regressions.
 - **Verification.** All 36 groups passed read-back verification. The kernel logged `Synchronize Cache(10) failed` (`hostbyte=0x07`) on both transitions from Root to Non-Root. The cause remains unknown. This run did not test persistence after power loss.
 
