@@ -20,8 +20,8 @@
 [内存测试程序](native/tests/core_bench.c)直接编译项目的 C 实现，不经过 APK、JNI、USB 或文件系统。使用固定合成输入，无需接盘、Root、真实凭据或应用内 ADB 授权。仅对支持 ARMv8 AES 和 SHA-2 扩展的 arm64 Android 设备做双路径对照。脚本使用 Android NDK 26.3.11579264、API 33、`-O3`，只给两个硬件加速源文件启用 `+crypto`。可用 `--ndk` 指定 NDK 根目录。
 
 ```bash
-python native/tests/build_core_bench.py docs/validation/core-v140/core_bench
-python native/tests/run_core_bench.py docs/validation/core-v140/core_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v140
+python native/tests/build_core_bench.py docs/validation/core-v150/core_bench
+python native/tests/run_core_bench.py docs/validation/core-v150/core_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v150
 ```
 
 `--cpu 7` 是本次小米平板 6S Pro 的选项。换机时先核对可用核心。脚本仅为独立进程设置 CPU 亲和性，不锁频。每次执行生成独立目录，含逐轮 CSV、带二进制 SHA-256 和环境快照的 `results.json`、汇总 `report.md`。只使用状态为 `completed` 的结果。
@@ -43,6 +43,15 @@ python native/tests/run_core_bench.py docs/validation/core-v140/core_bench --ser
 
 每批拉伸耗时中位数再跨六批取中位数，硬件为 **102.51 ms**，软件为 **487.55 ms**。早期密钥拉伸测试使用不同的调度和统计条件，不宜直接换算提速比。
 
+2026-12-25（UTC）在同机 CPU 7 上用 v1.5.0 源码（`a788dae`）按相同方法复测两次。六批中位数如下，单位为 MiB/s。两次三批中位数相对首次的偏差最大为 5.83%。拉伸耗时为硬件 **103.31 ms**、软件 **495.40 ms**。
+
+| 算法 | 扇区字节数 | 硬件加密 | 硬件解密 | 软件加密 | 软件解密 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CBC-128 | 512 | 1752.54 | 5585.51 | 258.04 | 296.01 |
+| CBC-128 | 4096 | 1793.71 | 5917.27 | 262.74 | 302.09 |
+| XTS-128 | 512 | 4138.17 | 3963.24 | 262.16 | 258.36 |
+| XTS-128 | 4096 | 4389.29 | 4205.00 | 265.81 | 262.64 |
+
 Rust 对照应先通过相同向量和全区输出比对，再固定核心、加速开关、数据布局、复制边界与批次顺序比较。保留同机 C 版本做配对复测。两次观测偏差仅描述本次重复性，不直接用作回归阈值。整盘性能仍按下节单独测量。
 
 ### L1 元数据解析
@@ -53,15 +62,15 @@ Rust 对照应先通过相同向量和全区输出比对，再固定核心、加
 bash native/tests/run_host_tests.sh
 ```
 
-所有元数据用例默认严格检查返回码和成功时的解析字段。覆盖普通卷、To Go、Vista、算法识别、扇区大小、截断、CRC 错误、副本回退和错误分类。v1.4.0 曾接受四个 CRC 正确的异常样本（签名错误、版本号为零、数据集短于头部、数据集超出记录），现在均为常规回归用例。签名损坏时继续尝试其余副本。下方耗时仍为修复前的 v1.4.0 参考值。
+所有元数据用例默认严格检查返回码和成功时的解析字段。覆盖普通卷、To Go、Vista、算法识别、扇区大小、截断、CRC 错误、副本回退和错误分类。v1.4.0 曾接受四个 CRC 正确的异常样本（签名错误、版本号为零、数据集短于头部、数据集超出记录），现在均为常规回归用例。签名损坏时继续尝试其余副本。下方分别列出修复前后的参考值。
 
 主机套件还会单独运行[密钥保护器边界测试](native/tests/protector_test.c)。合成记录覆盖密码与恢复密钥保护器选择、恢复标识、嵌套拉伸参数和 AES-CCM 记录。特意在声明范围之外保留可读字节，检查解析器是否误读相邻记录。这些用例不执行真实密钥解包。
 
 #### 复测与参考值
 
 ```bash
-python native/tests/build_core_bench.py --metadata docs/validation/core-v140/metadata_bench
-python native/tests/run_core_bench.py --metadata docs/validation/core-v140/metadata_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v140
+python native/tests/build_core_bench.py --metadata docs/validation/core-v150/metadata_bench
+python native/tests/run_core_bench.py --metadata docs/validation/core-v150/metadata_bench --serial '<SERIAL>' --cpu 7 --output-dir docs/validation/core-v150
 ```
 
 使用同一台小米平板 6S Pro、CPU 7 和上节编译参数。合成 v2 样本的扇区大小为 512 字节，算法为 AES-XTS-128。每次计时包含上下文初始化、卷头解析、副本读取和校验、结果检查与清理。回退场景下前面的副本 CRC 错误，全部失败要求返回 `DIS_RET_ERROR_METADATA_CHECK`。
@@ -73,7 +82,18 @@ python native/tests/run_core_bench.py --metadata docs/validation/core-v140/metad
 | 4 KiB | 9.262 | 18.595 | 27.951 | 28.006 |
 | 16 KiB | 37.086 | 74.416 | 110.799 | 111.206 |
 
-相同场景的两次三批中位数相对首次偏差最大为 5.30%。Rust 对照时应保持同一组输入、返回码与副本选择，统一计时边界，再比较各场景的耗时。
+相同场景的两次三批中位数相对首次偏差最大为 5.30%。
+
+2026-12-25（UTC）使用 v1.5.0 源码在同机复测，两次三批中位数相对首次偏差最大为 2.88%。下表沿用六批中位数，单位为微秒/次。
+
+| 每份元数据大小 | 首份有效 | 第二份有效 | 第三份有效 | 全部 CRC 错误 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 10.783 | 20.593 | 29.854 | 28.003 |
+| 16 KiB | 42.711 | 80.749 | 118.297 | 112.957 |
+
+首份有效时，两种大小的耗时分别比 v1.4.0 高 16.4% 和 15.2%，绝对差约为 1.5 和 5.6 微秒。这是内存解析耗时，未隔离单项校验的成本，不能据此推算整卷解锁时间。
+
+Rust 对照时应保持同一组输入、返回码与副本选择，统一计时边界，再比较各场景的耗时。
 
 #### C 与 Rust 对照（2026-12-14）
 
