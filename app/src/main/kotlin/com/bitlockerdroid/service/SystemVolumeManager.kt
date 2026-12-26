@@ -43,6 +43,17 @@ internal class SystemVolumeManager(
         return current
     }
 
+    /** Never start a temporary release if its original access mode cannot be restored. */
+    fun remount(inode: Long, expected: Map<String, String>, onReleased: (String) -> Unit = {}) {
+        check(inode == diskInode && expected.isNotEmpty() && original.mounted == expected)
+        check(expected.keys.all { original.states[it] == "mounted" })
+        try {
+            release { id, _ -> onReleased(id) }
+        } finally {
+            restoreReleased()
+        }
+    }
+
     fun release(onReleased: (String, String) -> Unit = { _, _ -> }) {
         check(released.isEmpty()) { "A release is already in progress" }
         val pending = original.mounted.toMutableMap()
