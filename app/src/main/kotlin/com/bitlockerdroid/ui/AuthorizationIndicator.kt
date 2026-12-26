@@ -26,22 +26,28 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bitlockerdroid.R
 import com.bitlockerdroid.usb.UsbStorageManager
+import com.bitlockerdroid.usb.UsbMountSnapshot
 import com.bitlockerdroid.util.RootAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal enum class AuthorizationState { CHECKING, GRANTED, REQUIRED, NO_DEVICE, ERROR }
+internal enum class AuthorizationState { CHECKING, GRANTED, REQUIRED, SYSTEM_MANAGED, NO_DEVICE, ERROR }
 
 internal data class AuthorizationStatus(
     val state: AuthorizationState,
     val deviceCount: Int?,
     val grantedCount: Int,
+    val blockedCount: Int,
+    val ownershipUnknown: Boolean,
     val requestFailed: Boolean,
     val recheck: () -> Unit,
     val requestUsbPermission: () -> Unit
-)
+) {
+    val requestLabel: Int
+        get() = if (blockedCount > 0) R.string.authorization_request_other else R.string.authorization_request_usb
+}
 
 /** Shared by both entry points. Reading permission/device tables never claims a USB interface. */
 @Composable
@@ -51,6 +57,8 @@ internal fun rememberAuthorizationStatus(useRootAccess: Boolean): AuthorizationS
     var state by remember(useRootAccess) { mutableStateOf(AuthorizationState.CHECKING) }
     var deviceCount by remember(useRootAccess) { mutableStateOf<Int?>(null) }
     var grantedCount by remember(useRootAccess) { mutableIntStateOf(0) }
+    var blockedCount by remember(useRootAccess) { mutableIntStateOf(0) }
+    var ownershipUnknown by remember(useRootAccess) { mutableStateOf(false) }
     var checkRequest by remember { mutableIntStateOf(0) }
     var requestFailed by remember(useRootAccess) { mutableStateOf(false) }
 
@@ -73,20 +81,31 @@ internal fun rememberAuthorizationStatus(useRootAccess: Boolean): AuthorizationS
                         ?: error("USB service unavailable")
                     val devices = manager.deviceList.values.filter(UsbStorageManager::isMassStorageDevice)
                     deviceCount = devices.size
-                    grantedCount = if (useRootAccess) 0 else devices.count(manager::hasPermission)
                     if (!useRootAccess) {
+                        val ownership = withContext(Dispatchers.IO) {
+                            val snapshot = UsbMountSnapshot.read(context)
+                            devices.associateWith { snapshot.state(it.deviceName) }
+                        }
+                        val eligible = devices.filter { ownership[it] == UsbMountSnapshot.State.FREE }
+                        blockedCount = devices.size - eligible.size
+                        ownershipUnknown = UsbMountSnapshot.State.UNKNOWN in ownership.values
+                        grantedCount = eligible.count(manager::hasPermission)
                         state = when {
                             devices.isEmpty() -> AuthorizationState.NO_DEVICE
-                            grantedCount == devices.size -> AuthorizationState.GRANTED
-                            else -> AuthorizationState.REQUIRED
+                            grantedCount < eligible.size -> AuthorizationState.REQUIRED
+                            blockedCount > 0 -> AuthorizationState.SYSTEM_MANAGED
+                            else -> AuthorizationState.GRANTED
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
+                    blockedCount = 0
                     deviceCount = null
                     grantedCount = 0
                     if (!useRootAccess) state = AuthorizationState.ERROR
                 }
-                // Poll USB tables only. su is checked once per request or resume.
+                // Poll device and mount state. su is checked once per request or resume.
                 delay(2000)
             }
         }
@@ -96,6 +115,8 @@ internal fun rememberAuthorizationStatus(useRootAccess: Boolean): AuthorizationS
         state = state,
         deviceCount = deviceCount,
         grantedCount = grantedCount,
+        blockedCount = blockedCount,
+        ownershipUnknown = ownershipUnknown,
         requestFailed = requestFailed,
         recheck = { requestFailed = false; checkRequest++ },
         requestUsbPermission = {
@@ -118,6 +139,7 @@ internal fun authorizationLabel(useRootAccess: Boolean, state: AuthorizationStat
     state == AuthorizationState.ERROR -> R.string.authorization_check_failed
     useRootAccess && state == AuthorizationState.GRANTED -> R.string.authorization_su_granted
     useRootAccess -> R.string.authorization_su_required
+    state == AuthorizationState.SYSTEM_MANAGED -> R.string.authorization_usb_held
     state == AuthorizationState.NO_DEVICE -> R.string.authorization_usb_disconnected
     state == AuthorizationState.GRANTED -> R.string.authorization_usb_granted
     else -> R.string.authorization_usb_required
@@ -164,6 +186,12 @@ internal fun AuthorizationIndicator(useRootAccess: Boolean, status: Authorizatio
 }
 
 @Composable
+internal fun AuthorizationStatus.mountNotice(): String = stringResource(
+    if (ownershipUnknown) R.string.authorization_usb_unknown_mount else R.string.authorization_usb_mounted,
+    blockedCount
+)
+
+@Composable
 internal fun AccessNotice(useRootAccess: Boolean, status: AuthorizationStatus, onManage: () -> Unit) {
     val requestUsb = !useRootAccess && status.state == AuthorizationState.REQUIRED && !status.requestFailed
     val message = when {
@@ -179,13 +207,14 @@ internal fun AccessNotice(useRootAccess: Boolean, status: AuthorizationStatus, o
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                stringResource(message, status.grantedCount, status.deviceCount ?: 0),
+                if (status.blockedCount > 0 && !status.requestFailed) status.mountNotice()
+                else stringResource(message, status.grantedCount, status.deviceCount ?: 0),
                 modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                 style = MaterialTheme.typography.bodyMedium
             )
             TextButton(onClick = if (requestUsb) status.requestUsbPermission else onManage) {
                 Text(
-                    stringResource(if (requestUsb) R.string.authorization_request_usb else R.string.authorization_recheck),
+                    stringResource(if (requestUsb) status.requestLabel else R.string.authorization_recheck),
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
             }

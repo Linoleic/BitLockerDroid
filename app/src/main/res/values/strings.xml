@@ -585,10 +585,14 @@
     <string name="authorization_su_granted">su granted</string>
     <string name="authorization_su_required">su not granted</string>
     <string name="authorization_usb_granted">USB authorized</string>
+    <string name="authorization_usb_held">USB access paused</string>
+    <string name="authorization_usb_mounted">Android has mounted volumes on %1$d USB device(s). Use Root to access encrypted partitions on those devices.</string>
+    <string name="authorization_usb_unknown_mount">Cannot identify which device owns a mounted volume. USB takeover paused for %1$d device(s). Use Root or refresh after unmounting the volume.</string>
     <string name="authorization_usb_required">USB needs access</string>
     <string name="authorization_usb_disconnected">No USB device</string>
     <string name="authorization_check_failed">Check failed</string>
     <string name="authorization_recheck">Check again</string>
+    <string name="authorization_request_other">Authorize other devices</string>
     <string name="authorization_request_usb">Authorize USB</string>
     <string name="authorization_su_help">Allow this app in your root manager, then check again.</string>
     <string name="authorization_usb_connect_help">Connect a USB storage device to check its USB Host authorization.</string>

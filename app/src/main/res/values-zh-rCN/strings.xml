@@ -585,10 +585,14 @@
     <string name="authorization_su_granted">su 已授权</string>
     <string name="authorization_su_required">su 未授权</string>
     <string name="authorization_usb_granted">USB 已授权</string>
+    <string name="authorization_usb_held">USB 暂停接管</string>
+    <string name="authorization_usb_mounted">系统正在使用 %1$d 台 USB 设备。请用 Root 访问这些设备上的加密分区。</string>
+    <string name="authorization_usb_unknown_mount">无法确认系统挂载卷的归属，已暂停接管 %1$d 台 USB 设备。请使用 Root，或在系统卸载相关卷后刷新。</string>
     <string name="authorization_usb_required">USB 待授权</string>
     <string name="authorization_usb_disconnected">USB 未连接</string>
     <string name="authorization_check_failed">检测失败</string>
     <string name="authorization_recheck">重新检测</string>
+    <string name="authorization_request_other">授权其他设备</string>
     <string name="authorization_request_usb">授权 USB</string>
     <string name="authorization_su_help">请在 Root 管理器中允许本应用使用 su，再重新检测。</string>
     <string name="authorization_usb_connect_help">请连接 USB 存储设备，以检测其 USB Host 授权。</string>

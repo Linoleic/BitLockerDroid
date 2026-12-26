@@ -999,7 +999,7 @@ fun MainAppScreen(
                     rememberedCredentials.mapNotNull { it.id.takeIf { id -> id.isNotBlank() }?.lowercase() }.toSet()
                 }
                 Column(Modifier.fillMaxSize()) {
-                    if (authorization.state == AuthorizationState.REQUIRED || authorization.state == AuthorizationState.ERROR) {
+                    if (authorization.blockedCount > 0 || authorization.state == AuthorizationState.REQUIRED || authorization.state == AuthorizationState.ERROR) {
                         AccessNotice(useRootAccess, authorization, openConnectionAuthorization)
                     }
                     VolumesTabContent(

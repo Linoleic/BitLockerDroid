@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bitlockerdroid.R
+import com.bitlockerdroid.ui.mountNotice
 import com.bitlockerdroid.ui.AuthorizationState
 import com.bitlockerdroid.ui.AuthorizationStatus
 import com.bitlockerdroid.ui.authorizationLabel
@@ -57,11 +58,12 @@ internal fun ConnectionAuthorizationDialog(
                             status.state == AuthorizationState.REQUIRED -> R.string.authorization_usb_help
                             else -> null
                         }
+                        if (status.blockedCount > 0) Text(status.mountNotice())
                         if (help != null) {
-                            Text(stringResource(help, status.grantedCount, status.deviceCount ?: 0))
+                            Text(stringResource(help, status.grantedCount, (status.deviceCount ?: 0) - status.blockedCount))
                         }
                         if (!useRootAccess && status.state == AuthorizationState.REQUIRED) {
-                            Button(onClick = status.requestUsbPermission) { Text(stringResource(R.string.authorization_request_usb)) }
+                            Button(onClick = status.requestUsbPermission) { Text(stringResource(status.requestLabel)) }
                         }
                     }
                 }

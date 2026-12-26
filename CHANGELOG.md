@@ -12,13 +12,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
-- 从 Root 切换到免 Root 前，对已识别的 UAS 磁盘单独同步缓存。同步失败时保留原模式。
+- 从 Root 切换到免 Root 前，对需要交接的 UAS 磁盘单独同步缓存。同步失败时保留原模式。
+
+#### 修复
+
+- 免 Root 模式不再接管系统已挂载的磁盘。无法确认挂载归属时暂停接管并提示。
 
 ### English
 
 #### Changed
 
-- Flush each detected UAS disk before switching from Root to Non-Root. A failed flush leaves the app in Root mode.
+- Flush UAS disks before handing them to USB Host. A failed flush leaves the app in Root mode.
+
+#### Fixed
+
+- Non-Root mode leaves mounted disks with Android and warns when it cannot identify the device behind a mount.
 
 ## [v1.5.0] - 2026-12-24
 
