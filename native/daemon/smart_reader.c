@@ -811,6 +811,47 @@ int read_smart_json(const char *dev_path, char *json, size_t json_max) {
     return 0;
 }
 
+static int sync_device_cache(int fd) {
+    unsigned char sense[32];
+    unsigned char sync_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    memset(sense, 0, sizeof(sense));
+    int sense_written = 0;
+    int sync_ret = do_spindown_sg_io(fd, sync_cdb, 10, NULL, 0, SG_DXFER_NONE,
+                                     sense, sizeof(sense), &sense_written);
+    if (sync_ret != SPINDOWN_SG_GOOD) {
+        if (sync_ret != SPINDOWN_SG_CHECK_CONDITION ||
+            !is_sync_cache_unsupported_sense(sense, sense_written) ||
+            !write_cache_is_disabled(fd, sense, sizeof(sense))) {
+            return -EIO;
+        }
+    }
+    return 0;
+}
+
+/* Flush while UAS can still submit commands. Never invalidate page cache,
+ * issue STOP, change sysfs, or fall back to an unchecked global sync. */
+int scsi_sync_for_handoff(const char *path) {
+    if (!path) return -EINVAL;
+    int fd = open(path, O_RDONLY | O_EXCL | O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -errno;
+    int result = -EPERM;
+    struct stat st;
+    char link[80], resolved[PATH_MAX];
+    if (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode)) {
+        snprintf(link, sizeof(link), "/sys/dev/block/%u:%u", major(st.st_rdev), minor(st.st_rdev));
+        if (realpath(link, resolved) && strstr(resolved, "/usb") &&
+            !strstr(resolved, "/ufs") && !strstr(resolved, "/mmcblk") &&
+            !strstr(resolved, "/bootdevice")) {
+            const char *block = strstr(resolved, "/block/");
+            if (block && !strchr(block + 7, '/')) {
+                result = fsync(fd) == 0 ? sync_device_cache(fd) : -errno;
+            }
+        }
+    }
+    if (close(fd) != 0 && result == 0) result = -errno;
+    return result;
+}
+
 int scsi_spindown_device(const char *dev_path) {
     if (!dev_path) return -EINVAL;
 
@@ -914,20 +955,10 @@ int scsi_spindown_device(const char *dev_path) {
 
     unsigned char sense[32];
 
-    // Step 2: SCSI SYNCHRONIZE CACHE (10) (0x35)
-    // Synchronize disk internal write cache before spindown or offline
-    unsigned char sync_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    memset(sense, 0, sizeof(sense));
-    int sense_written = 0;
-    int sync_ret = do_spindown_sg_io(fd, sync_cdb, 10, NULL, 0, SG_DXFER_NONE,
-                                     sense, sizeof(sense), &sense_written);
-    if (sync_ret != SPINDOWN_SG_GOOD) {
-        if (sync_ret != SPINDOWN_SG_CHECK_CONDITION ||
-            !is_sync_cache_unsupported_sense(sense, sense_written) ||
-            !write_cache_is_disabled(fd, sense, sizeof(sense))) {
-            close(fd);
-            return -EIO;
-        }
+    int sync_result = sync_device_cache(fd);
+    if (sync_result != 0) {
+        close(fd);
+        return sync_result;
     }
 
     // Step 3: SCSI START STOP UNIT (0x1B) with START=0 (Stop unit / spindown)

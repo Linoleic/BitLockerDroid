@@ -248,6 +248,17 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (argc == 3 && strcmp(argv[1], "--sync-handoff") == 0) {
+        if (!is_allowed_block_path(argv[2])) return 1;
+        int result = scsi_sync_for_handoff(argv[2]);
+        if (result != 0) {
+            fprintf(stderr, "USB cache sync failed: %d\n", result);
+            return 1;
+        }
+        puts("SYNC_OK");
+        return 0;
+    }
+
     if (argc >= 3 && strcmp(argv[1], "--spindown") == 0) {
         int ret = scsi_spindown_device(argv[2]);
         if (ret == 0) {

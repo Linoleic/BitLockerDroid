@@ -407,6 +407,7 @@
 
     <!-- Mode Switching Strings -->
     <string name="cancel">Cancel</string>
+    <string name="switch_mode_failed">Mode switch failed. The current mode is unchanged. %1$s</string>
     <string name="switch_mode_title">Switch Working Mode</string>
     <string name="switch_mode_msg_with_volumes">There are %1$d unlocked encrypted volume(s). Switching modes will finish writes, flush caches, close all volumes, and restart the app. The disk stays online.\n\nClose all volumes and restart now?</string>
     <string name="switch_mode_msg_idle">Switching working mode requires restarting the app to apply the new driver architecture.\n\nRestart now?</string>

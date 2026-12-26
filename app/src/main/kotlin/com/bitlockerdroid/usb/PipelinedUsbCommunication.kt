@@ -60,6 +60,7 @@ class PipelinedUsbCommunication(
     internal val isTransportHealthy: Boolean get() = transport.healthy
 
     init {
+        Log.i(TAG, "Claiming BOT interface ${usbInterface.id} before selecting alternate")
         val claimed = deviceConnection.claimInterface(usbInterface, true)
         if (!claimed) {
             throw IOException("Could not claim USB interface ${usbInterface.id}")

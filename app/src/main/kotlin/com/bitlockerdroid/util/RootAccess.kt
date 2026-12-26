@@ -525,6 +525,20 @@ object RootAccess {
         return null
     }
 
+    /** Explicit device-cache barrier before Android detaches the kernel UAS driver. */
+    internal fun syncForUsbHandoff(disk: String) {
+        DevicePathSecurity.requireValid(disk)
+        val helper = ensureDaemonInstalled(ContextProvider.app)
+            ?: error("Root helper unavailable for USB cache sync")
+        require(helper.none { it == '\'' || it.isISOControl() })
+        val result = exec("'$helper' --sync-handoff '$disk'", 20_000)
+        val success = result?.first == 0 && result.second.trim() == "SYNC_OK"
+        val status = if (success) "confirmed" else "failed (exit=${result?.first})"
+        Log.i(TAG, "USB handoff: $disk cache sync $status")
+        LogFile.write("app", "USB handoff: $disk cache sync $status")
+        check(success) { "Could not confirm USB cache sync for $disk" }
+    }
+
     /**
      * Safely flushes caches, issues SCSI START STOP UNIT spindown, and offlines
      * the physical block device using bitlocker_io --spindown.

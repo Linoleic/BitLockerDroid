@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### 中文
+
+#### 变更
+
+- 从 Root 切换到免 Root 前，对已识别的 UAS 磁盘单独同步缓存。同步失败时保留原模式。
+
+### English
+
+#### Changed
+
+- Flush each detected UAS disk before switching from Root to Non-Root. A failed flush leaves the app in Root mode.
+
 ## [v1.5.0] - 2026-12-24
 
 ### 中文

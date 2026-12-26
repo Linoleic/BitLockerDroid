@@ -33,6 +33,9 @@ int read_smart_json(const char *dev_path, char *json, size_t json_max);
  */
 int scsi_spindown_device(const char *dev_path);
 
+/* Synchronize a USB disk without stopping or offlining it. */
+int scsi_sync_for_handoff(const char *path);
+
 #ifdef SMART_READER_TEST
 /* Pure helper hooks used by native/tests/smart_reader_test.c. */
 int smart_test_detect_usb_ids(const char *sysfs_path, unsigned int *vendor, unsigned int *product);

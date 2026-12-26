@@ -14,6 +14,8 @@ import com.bitlockerdroid.ui.BitLockerSettingsActivity
 import com.bitlockerdroid.ui.UnlockDialogActivity
 import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.LogFile
+import com.bitlockerdroid.util.DeviceIdentity
+import com.bitlockerdroid.util.RootAccess
 
 /**
  * Orchestrates the unlock flow: holds the currently unlocked volumes, raises
@@ -1018,6 +1020,18 @@ object UnlockManager {
                 closeVolume(it, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
             }
             check(synchronized(lock) { sessions.isEmpty() }) { "Volume sessions remain open" }
+            if (PreferenceHelper.useRootAccess && !targetRoot) {
+                // closeVolume returns closed volumes to detected. Include those on retry
+                // even if an earlier switch closed every session before a sync failed.
+                val disks = synchronized(lock) { detected.keys.toList() }
+                    .filter { it.startsWith("/dev/block/") }
+                    .map(DeviceIdentity::resolveParentDiskNode).distinct()
+                for (disk in disks) {
+                    if (DeviceIdentity.detectUsbLink(disk)?.transport != "UAS") continue
+                    check(!DeviceIdentity.isParentDiskInUseBySystem(disk)) { "USB disk still mounted: $disk" }
+                    RootAccess.syncForUsbHandoff(disk)
+                }
+            }
             val handoffTargets = if (!PreferenceHelper.useRootAccess && targetRoot) {
                 com.bitlockerdroid.usb.UsbStorageManager.kernelHandoffResetTargets()
             } else emptyList()

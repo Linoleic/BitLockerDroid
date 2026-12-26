@@ -133,7 +133,7 @@ class BitLockerSettingsActivity : FragmentActivity() {
                     withContext(Dispatchers.Main) {
                         isSwitchingModeProcessingState.value = false
                         Toast.makeText(this@BitLockerSettingsActivity,
-                            getString(R.string.safe_eject_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
+                            getString(R.string.switch_mode_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
                     }
                     return@launch
                 }
