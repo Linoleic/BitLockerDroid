@@ -10,13 +10,11 @@ import android.hardware.usb.UsbManager
 import android.provider.Settings
 import android.system.Os
 import com.bitlockerdroid.usb.UsbMountSnapshot
-import com.bitlockerdroid.usb.UsbDiskLayout
 import com.bitlockerdroid.usb.UsbStorageManager
 import com.bitlockerdroid.util.LogFile
 import com.bitlockerdroid.util.PreferenceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -48,19 +46,11 @@ internal object UsbTakeover {
     private val current = MutableStateFlow(State())
     val state = current.asStateFlow()
     private val worker = Executors.newSingleThreadExecutor()
-    @Volatile private var pending: Ticket? = null
+    @Volatile private var pending: TakeoverTicket? = null
 
-    private data class Ticket(
-        val target: ShizukuVolumes.Target, val address: String, val id: Int,
-        val usbInode: Long, val boot: Int
-    ) {
-        // Optional display metadata. A missing layout must never block recovery.
-        var layout: UsbDiskLayout? = null
-        var original: Map<Int, String> = emptyMap()
-
-        fun encode() = JSONObject().put("disk", target.disk).put("name", target.name)
-            .put("inode", target.inode).put("volumes", JSONObject(target.volumes))
-            .put("address", address).put("id", id).put("usb", usbInode).put("boot", boot).toString()
+    private fun persist(context: Context, ticket: TakeoverTicket) {
+        check(storage(context).edit().putString("pending", ticket.encode()).commit())
+        pending = ticket
     }
 
     private fun storage(context: Context) = context.getSharedPreferences("usb-takeover", Context.MODE_PRIVATE)
@@ -71,7 +61,7 @@ internal object UsbTakeover {
         return Os.lstat("/sys/dev/char/189:${(bus - 1) * 128 + dev - 1}").st_ino
     }
 
-    private fun attached(context: Context, ticket: Ticket): UsbDevice? =
+    private fun attached(context: Context, ticket: TakeoverTicket): UsbDevice? =
         manager(context).deviceList[ticket.address]?.takeIf {
             it.deviceId == ticket.id && boot(context) == ticket.boot && usbInode(ticket.address) == ticket.usbInode
         }
@@ -81,16 +71,14 @@ internal object UsbTakeover {
     fun resume(context: Context) {
         val raw = storage(context).getString("pending", null) ?: return
         runCatching {
-            val json = JSONObject(raw)
-            val volumes = json.getJSONObject("volumes")
-            val target = ShizukuVolumes.Target(json.getString("disk"), json.getString("name"), emptyList(),
-                json.getLong("inode"), volumes.keys().asSequence().associateWith { volumes.getString(it) })
-            val ticket = Ticket(target, json.getString("address"), json.getInt("id"), json.getLong("usb"), json.getInt("boot"))
+            val ticket = TakeoverTicket.decode(raw)
             if (attached(context, ticket) == null) {
                 clear(context, ticket)
             } else {
                 pending = ticket
-                current.value = State(target.name, Phase.RECOVERY)
+                UsbMountSnapshot.hold(context, ticket.address)
+                current.value = State(ticket.target.name, Phase.RECOVERY)
+                log("Pending return restored, layout=${ticket.layout?.entries?.size ?: 0}")
             }
         }.onFailure { log("Could not resume: ${it.message}") }
     }
@@ -105,7 +93,7 @@ internal object UsbTakeover {
         }
     }
 
-    private fun clear(context: Context, ticket: Ticket) {
+    private fun clear(context: Context, ticket: TakeoverTicket) {
         check(storage(context).edit().remove("pending").commit())
         UsbMountSnapshot.clearHold(context, ticket.address)
         pending = null
@@ -149,7 +137,7 @@ internal object UsbTakeover {
                 val snapshot = UsbMountSnapshot.read(app)
                 val device = manager(app).deviceList.values.single { snapshot.ownsDisk(it.deviceName, target.disk) }
                 UsbStorageManager.checkTakeoverTarget(device)
-                val ticket = Ticket(target, device.deviceName, device.deviceId, usbInode(device.deviceName), boot(app))
+                val ticket = TakeoverTicket(target, device.deviceName, device.deviceId, usbInode(device.deviceName), boot(app))
                 permission(app, device)
                 ShizukuVolumes.withService(app) { remote ->
                     ProcessSessionTransition.gate.withAdmissionsPaused {
@@ -157,17 +145,21 @@ internal object UsbTakeover {
                         check(UsbMountSnapshot.read(app).ownsDisk(ticket.address, target.disk))
                         check(target in ShizukuVolumes.targets(UnlockManager.unencryptedVolumes))
                         UsbStorageManager.checkTakeoverTarget(device)
-                        ticket.original = UnlockManager.unencryptedVolumes
+                        val original = UnlockManager.unencryptedVolumes
                             .filter { it.systemDisk?.path == target.disk }
                             .associate { it.partitionIndex to it.uuid.orEmpty() }
-                        check(storage(app).edit().putString("pending", ticket.encode()).commit())
-                        pending = ticket
+                        val releasing = ticket.copy(original = original)
+                        persist(app, releasing)
                         UsbMountSnapshot.hold(app, ticket.address)
                         phase(Phase.RELEASING)
                         val ids = target.volumes.keys.toTypedArray()
                         check(remote.release(target.disk, target.inode, ids, ids.map { target.volumes.getValue(it) }.toTypedArray()) == "OK")
                         phase(Phase.CLAIMING)
-                        ticket.layout = UsbStorageManager.claimReleasedDisk(app, device) { attached(app, ticket) != null }
+                        val claiming = releasing.copy(claimStarted = true)
+                        persist(app, claiming)
+                        val layout = UsbStorageManager.claimReleasedDisk(app, device) { attached(app, ticket) != null }
+                        // Commit before publishing any partition to unlock workers.
+                        persist(app, claiming.copy(layout = layout))
                     }
                 }
                 // Publish only this holder. A full scan can prompt for unrelated USB devices.
@@ -204,7 +196,8 @@ internal object UsbTakeover {
             ProcessSessionTransition.gate.withAdmissionsPaused {
                 val device = checkNotNull(attached(context, ticket))
                 val target = ticket.target
-                var attempts = if (rollback) 2 else 24
+                val interrupted = ticket.claimStarted && UsbStorageManager.findHolderForDevice(device) == null
+                var attempts = if (rollback) 2 else if (interrupted) 6 else 24
                 handBack(
                     close = { UnlockManager.closeForHandoff("usb://${ticket.id}") },
                     release = {
@@ -213,7 +206,10 @@ internal object UsbTakeover {
                     },
                     confirmed = { waitForMounts(context, ticket, attempts) },
                     restore = {
-                        ShizukuVolumes.withService(context) { remote ->
+                        // A dead process can leave usbfs unbound. Never detach a kernel
+                        // driver to repair it, or silently reopen a volume on startup.
+                        val recovered = interrupted && recoverInterface(context, ticket)
+                        if (!recovered) ShizukuVolumes.withService(context) { remote ->
                             check(attached(context, ticket) != null)
                             val ids = target.volumes.keys.toTypedArray()
                             check(remote.restore(target.disk, target.inode, ids, ids.map { target.volumes.getValue(it) }.toTypedArray()) == "OK")
@@ -231,7 +227,29 @@ internal object UsbTakeover {
         }
     }
 
-    private fun waitForMounts(context: Context, ticket: Ticket, attempts: Int): Boolean {
+    internal fun needsInterfaceRecovery(
+        ownership: UsbMountSnapshot.State, originalNodePresent: Boolean
+    ) = ownership == UsbMountSnapshot.State.FREE && !originalNodePresent
+
+    private fun recoverInterface(context: Context, ticket: TakeoverTicket): Boolean {
+        val device = checkNotNull(attached(context, ticket))
+        fun available(): Boolean {
+            val node = "/sys/block/" + ticket.target.disk.substringAfterLast('/')
+            val present = try {
+                Os.lstat(node).st_ino == ticket.target.inode
+            } catch (e: android.system.ErrnoException) {
+                if (e.errno != android.system.OsConstants.ENOENT) throw e
+                false
+            }
+            return attached(context, ticket) != null &&
+                needsInterfaceRecovery(UsbMountSnapshot.read(context).ownership(ticket.address), present)
+        }
+        if (!available()) return false
+        permission(context, device)
+        return UsbStorageManager.recoverReleasedInterface(context, device, ::available)
+    }
+
+    private fun waitForMounts(context: Context, ticket: TakeoverTicket, attempts: Int): Boolean {
         repeat(attempts) {
             check(attached(context, ticket) != null)
             val snapshot = UsbMountSnapshot.read(context)
