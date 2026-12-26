@@ -31,8 +31,7 @@ python3 -B native/third_party/verify_filesystems.py /path/to/archives
 bash native/tests/run_host_tests.sh
 # 需要 dosfstools 和 exfatprogs。仅使用临时镜像和模拟的 NTFS 调用。
 bash native/tests/run_write_faults.sh
-BLD_STRICT_WRITE_FAULTS=1 bash native/tests/run_write_faults.sh
 ./gradlew :app:testDebugUnitTest :app:assembleRelease
 ```
 
-默认故障测试将已登记的错误表现标为 `XFAIL`，其他异常仍会失败。严格模式遇到任何 `XFAIL` 都返回非零。修复对应问题时同步撤销该项豁免，避免同一问题重新出现时被放过。
+所有写入故障场景都必须通过。注入失败时，测试同时检查调用方收到错误、剩余清理步骤仍被执行。

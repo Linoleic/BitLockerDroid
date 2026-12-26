@@ -366,22 +366,23 @@ int64_t dis_ntfs_create(dis_ntfs_handle_t vol_handle, const char *parent_path, c
 	free(uname);
 
 	if (!new_ni) {
-		int err = errno;
+		int err = errno ? errno : EIO;
 		DLOG("ntfs_create: failed to create %s in %s (errno=%d)", name, parent_path, err);
 		ntfs_inode_close(dir_ni);
 		return -err;
 	}
 
 	uint64_t mft_no = new_ni->mft_no;
-	ntfs_inode_sync(new_ni);
-	ntfs_inode_close(new_ni);
-
-	/* Sync directory index to disk */
-	ntfs_inode_sync(dir_ni);
-	ntfs_inode_close(dir_ni);
-
-	/* Flush volume metadata */
-	if (sync_volume_metadata(vol) != 0) return -EIO;
+	/* Finish both inodes and the volume even after a failure. A successful
+	 * later flush cannot establish that an earlier update reached disk.
+	 * The caching close path may consume the inode even on error. */
+	int result = 0;
+	if (ntfs_inode_sync(new_ni) != 0) result = -EIO;
+	if (ntfs_inode_close(new_ni) != 0) result = -EIO;
+	if (ntfs_inode_sync(dir_ni) != 0) result = -EIO;
+	if (ntfs_inode_close(dir_ni) != 0) result = -EIO;
+	if (sync_volume_metadata(vol) != 0) result = -EIO;
+	if (result) return result;
 
 	DLOG("ntfs_create succeeded for '%s' in '%s' -> mft=%llu", name, parent_path ? parent_path : "/", (unsigned long long)mft_no);
 	return (int64_t)mft_no;

@@ -1,6 +1,5 @@
 /* Fault injection for the production NTFS create adapter. No device is used.
- * Build with the same headers and section GC flags as ntfs_sync_test.
- * BLD_STRICT_WRITE_FAULTS=1 makes known failures fail the test as well. */
+ * Build with the same headers and section GC flags as ntfs_sync_test. */
 #define _GNU_SOURCE 1
 #include <stdio.h>
 #include "../dislocker/src/ntfs3g_device.c"
@@ -12,10 +11,14 @@ enum fault {
 
 static ntfs_inode new_inode, dir_inode, lcn_inode, mft_inode, mirror_inode;
 static unsigned faults, seen;
-static int failures, xfails, strict;
+static int failures;
 
 static int operation(unsigned bit)
 {
+	if (seen & bit) {
+		fprintf(stderr, "Duplicate operation 0x%x\n", bit);
+		++failures;
+	}
 	seen |= bit;
 	if (faults & bit) { errno = EIO; return -1; }
 	return 0;
@@ -80,7 +83,7 @@ int ntfs_device_sync(struct ntfs_device *dev)
 }
 
 static void run_case(const char *label, unsigned injected, const char *parent,
-		int is_dir, int known)
+		int is_dir)
 {
 	ntfs_volume vol = {0};
 	struct ntfs_device dev = {0};
@@ -114,11 +117,6 @@ static void run_case(const char *label, unsigned injected, const char *parent,
 	int64_t expected = injected ? -EIO : 42;
 	if (result == expected) {
 		printf("PASS %s\n", label);
-	} else if (known && result == 42) {
-		/* The current create path discards the four inode return values. */
-		printf("XFAIL %s expected=%lld actual=%lld\n", label,
-			(long long)expected, (long long)result);
-		++xfails;
 	} else {
 		fprintf(stderr, "FAIL %s expected=%lld actual=%lld\n", label,
 			(long long)expected, (long long)result);
@@ -128,8 +126,6 @@ static void run_case(const char *label, unsigned injected, const char *parent,
 
 int main(void)
 {
-	const char *env = getenv("BLD_STRICT_WRITE_FAULTS");
-	strict = env && !strcmp(env, "1");
 	for (int is_dir = 0; is_dir <= 1; ++is_dir) {
 		const char *kind = is_dir ? "directory" : "file";
 		const char *parent = is_dir ? "/parent" : "/";
@@ -138,15 +134,15 @@ int main(void)
 			snprintf(label, sizeof(label), "%s new-sync=%d new-close=%d dir-sync=%d dir-close=%d",
 				kind, !!(mask & NEW_SYNC), !!(mask & NEW_CLOSE),
 				!!(mask & DIR_SYNC), !!(mask & DIR_CLOSE));
-			run_case(label, mask, parent, is_dir, mask != 0);
+			run_case(label, mask, parent, is_dir);
 		}
 		const unsigned volume_faults[] = { DEVICE_SYNC, LCN_SYNC, MFT_SYNC,
 			MIRROR_SYNC, DEVICE_SYNC | NEW_SYNC | DIR_CLOSE };
 		for (size_t i = 0; i < sizeof(volume_faults) / sizeof(volume_faults[0]); ++i) {
 			snprintf(label, sizeof(label), "%s volume-faults=0x%x", kind, volume_faults[i]);
-			run_case(label, volume_faults[i], parent, is_dir, 0);
+			run_case(label, volume_faults[i], parent, is_dir);
 		}
 	}
-	printf("NTFS create fault test: %d unexpected failures, %d XFAIL\n", failures, xfails);
-	return failures || (strict && xfails) ? 1 : 0;
+	printf("NTFS create fault test: %d failures\n", failures);
+	return failures ? 1 : 0;
 }
