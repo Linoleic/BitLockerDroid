@@ -46,6 +46,12 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Check filesystem write faults on disposable images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dosfstools exfatprogs
+          bash native/tests/run_write_faults.sh
+
       - name: Run native host tests
         run: |
           cargo test --manifest-path native/rust/fve-probe/Cargo.toml
