@@ -1208,6 +1208,8 @@ object UsbStorageManager {
                 try {
                     val comm = holder.communication
                     synchronized(holder.scsiLock) {
+                        val context = com.bitlockerdroid.util.ContextProvider.app
+                        if (!canTakeOver(context, holder.usbDevice)) return false
                         // Keep each complete CBW/CSW exchange atomic with partition worker I/O.
                         onStage(com.bitlockerdroid.service.VolumeOperationStage.SYNCING_DEVICE)
                         val syncSuccess = ScsiCacheSync(
@@ -1221,6 +1223,7 @@ object UsbStorageManager {
                             return false
                         }
 
+                        if (!canTakeOver(context, holder.usbDevice)) return false
                         onStage(com.bitlockerdroid.service.VolumeOperationStage.STOPPING_DEVICE)
                         val stopCdb = byteArrayOf(0x1B.toByte(), 0, 0, 0, 0x00.toByte(), 0)
                         val stopSuccess = sendScsiCommandNoData(comm, stopCdb, 0x1002, lun = lun)
