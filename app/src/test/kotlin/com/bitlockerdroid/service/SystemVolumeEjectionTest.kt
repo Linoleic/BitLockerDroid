@@ -6,7 +6,7 @@ import org.junit.Test
 class SystemVolumeEjectionTest {
     private val disk = "/dev/block/sdg"
     private val ids = (107..109).map { "public:8,$it" }
-    private val inspect = SystemVolumeEjection.inspectCommand(disk)
+    private val inspect = RootSystemVolumeBackend.inspectCommand(disk)
 
     private inner class Rig {
         val events = mutableListOf<String>()
@@ -37,7 +37,7 @@ class SystemVolumeEjectionTest {
             append("END")
         }
 
-        fun plan() = SystemVolumeEjection(disk, { command, _ ->
+        fun plan() = SystemVolumeManager(RootSystemVolumeBackend(disk) { command, _ ->
             val cmd = command.substringAfter(" && ")
             if (cmd.startsWith("sm unmount ")) {
                 assertTrue(command.startsWith("""[ "$(stat -c %i /sys/block/sdg)" = "123" ] && """))
@@ -54,7 +54,7 @@ class SystemVolumeEjectionTest {
                     0 to ""
                 }
             }
-        }, { waitCount++; onWait() })
+        }) { waitCount++; onWait() }
 
         fun eject(failClose: Boolean = false) {
             val plan = plan()
@@ -139,8 +139,8 @@ class SystemVolumeEjectionTest {
         val text = Rig().snapshot()
         for (bad in listOf(text.dropLast(3), text.replace("/usb2/", "/ufs/"),
             text.replace("8:107", "8:107;bad"), text.replace("/block/sdg", "/block/sdh"))) {
-            assertThrows(IllegalStateException::class.java) { SystemVolumeEjection.parse("sdg", bad) }
+            assertThrows(IllegalStateException::class.java) { RootSystemVolumeBackend.parse("sdg", bad) }
         }
-        assertThrows(IllegalArgumentException::class.java) { SystemVolumeEjection.inspectCommand("$disk;bad") }
+        assertThrows(IllegalArgumentException::class.java) { RootSystemVolumeBackend.inspectCommand("$disk;bad") }
     }
 }

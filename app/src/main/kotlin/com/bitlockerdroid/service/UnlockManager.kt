@@ -636,7 +636,7 @@ object UnlockManager {
         stopPhysicalDisk: Boolean,
         postEjectNotification: Boolean,
         operationKind: VolumeOperationKind = if (stopPhysicalDisk) VolumeOperationKind.EJECT else VolumeOperationKind.CLOSE,
-        systemEject: SystemVolumeEjection? = null
+        systemEject: SystemVolumeManager? = null
     ): Result<EjectResult?> {
         val app = com.bitlockerdroid.util.ContextProvider.app
         val parentDisk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
@@ -988,7 +988,7 @@ object UnlockManager {
                 }
                 val systemEject = if (parent.startsWith("usb://")) null else {
                     check(PreferenceHelper.useRootAccess && RootAccess.hasSu()) { "Root access required" }
-                    SystemVolumeEjection(parent)
+                    SystemVolumeManager(RootSystemVolumeBackend(parent))
                 }
                 DeviceEjection.eject(
                     devicePath, open, known,
