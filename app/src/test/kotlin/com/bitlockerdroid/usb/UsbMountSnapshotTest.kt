@@ -81,6 +81,11 @@ class UsbMountSnapshotTest {
         val held = UsbMountSnapshot.parse(emptyList(), emptySequence(), links::get, setOf(p202))
         assertEquals(State.UNKNOWN, held.state(p202, links::get))
         assertEquals(State.FREE, held.state(lexar, links::get))
+        assertEquals(State.FREE, held.ownership(p202, links::get))
+        val mounted = UsbMountSnapshot.parse(listOf("NT"), sequenceOf(mounts.first()), links::get, setOf(p202))
+        assertEquals(State.MOUNTED, mounted.ownership(p202, links::get))
+        val unknown = UsbMountSnapshot.parse(listOf(null), emptySequence(), links::get, setOf(p202))
+        assertEquals(State.UNKNOWN, unknown.ownership(p202, links::get))
         val guard = UsbClaimGuard { held.state(p202, links::get) }
         assertThrows(IOException::class.java) { guard.claim { error("must not claim") } }
         assertEquals(State.FREE, snapshot(emptyList()).state(p202, links::get))
