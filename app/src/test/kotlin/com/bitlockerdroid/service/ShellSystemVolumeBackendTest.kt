@@ -109,4 +109,29 @@ class ShellSystemVolumeBackendTest {
         assertThrows(IllegalStateException::class.java) { backend.inspect() }
         assertThrows(IllegalStateException::class.java) { backend.sync() }
     }
+
+    @Test fun verifiedMountRequiresMatchingUuidAndChecksItInTheActionShell() {
+        val commands = mutableListOf<String>()
+        var raw = snapshot(state = "unmounted", mounts = "")
+        val backend = ShellSystemVolumeBackend(disk) { command, _ ->
+            commands += command
+            0 to if (command == ShellSystemVolumeBackend.inspectCommand(disk)) raw else ""
+        }
+        assertThrows(IllegalStateException::class.java) { backend.mountVerified(id, 123, "OTHER") }
+        commands.clear()
+        backend.mountVerified(id, 123, "UUID")
+        assertTrue(commands.last().contains("sm list-volumes public"))
+        assertTrue(commands.last().contains("[ \"${'$'}fsuuid\" = \"UUID\" ]"))
+        assertTrue(commands.last().endsWith("sm mount $id"))
+        raw = snapshot(state = "unmounted", mounts = "").replace("$id unmounted UUID", "$id unmounted null")
+        assertThrows(IllegalStateException::class.java) { backend.mountVerified(id, 123, "UUID") }
+    }
+
+    @Test fun countsDisksOnTheSameUsbPort() {
+        val raw = snapshot().replace(
+            "disk:8,112 ../../devices/platform/usb3/3-1/host2/block/sdh",
+            "disk:8,112 ../../$relative/sdh"
+        )
+        assertEquals(2, ShellSystemVolumeBackend.parse("sdg", raw).portDiskCount)
+    }
 }
