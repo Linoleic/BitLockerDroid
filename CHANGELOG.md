@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复 NTFS 创建文件或目录时，元数据同步或关闭失败仍可能显示成功的问题。
 - 修复 FAT32 和 exFAT 同步失败后再次关闭文件可能误报成功、文件长度未更新的问题。递归删除遇到错误时停止并报告失败。
 - 免 Root 交还磁盘后恢复分区布局和 BitLocker 标记。接管期间应用意外退出，可重启应用后重试交还。
 - Root 安全弹出会先同步并卸载同盘系统卷，未确认卸载时不会停盘。修复通知栏批量弹出误报完成的问题。
@@ -43,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Report NTFS file and directory creation failures when syncing or closing the new entry or its parent fails.
 - Fixed FAT32 and exFAT file closes reporting success after a failed sync left the old file size on disk. Recursive deletion now stops and reports errors.
 - Restore the partition layout and BitLocker labels after returning a drive to Android. If the app closes during takeover, reopen it to retry the return.
 - Root eject now syncs and unmounts Android volumes on the target disk before stopping it. Eject All no longer reports completion when a disk remains busy or fails to stop.
