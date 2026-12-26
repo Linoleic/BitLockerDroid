@@ -20,9 +20,14 @@ internal class RootSystemVolumeBackend(
         run("sync", 15000)
     }
 
-    override fun unmount(id: String, diskInode: Long) {
+    override fun unmount(id: String, diskInode: Long) = changeMount(id, diskInode, false)
+
+    override fun mount(id: String, diskInode: Long) = changeMount(id, diskInode, true)
+
+    private fun changeMount(id: String, diskInode: Long, mount: Boolean) {
+        val action = if (mount) "mount" else "unmount"
         require(publicId.matches(id) && diskInode > 0)
-        run("""[ "$(stat -c %i /sys/block/$name)" = "$diskInode" ] && sm unmount $id""", 15000)
+        run("""[ "$(stat -c %i /sys/block/$name)" = "$diskInode" ] && sm $action $id""", 15000)
     }
 
     companion object {
