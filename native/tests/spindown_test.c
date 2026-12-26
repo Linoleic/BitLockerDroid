@@ -30,6 +30,7 @@ static int fake_ioctl(int fd, unsigned long request, ...);
 static ssize_t fake_write(int fd, const void *buf, size_t count);
 static int fake_close(int fd);
 static void fake_sync(void);
+static int fake_fsync(int fd);
 static DIR *fake_opendir(const char *path);
 static struct dirent *fake_readdir(DIR *dir);
 static int fake_closedir(DIR *dir);
@@ -43,6 +44,7 @@ static int fake_closedir(DIR *dir);
 #define ioctl(...) fake_ioctl(__VA_ARGS__)
 #define write(...) fake_write(__VA_ARGS__)
 #define close(...) fake_close(__VA_ARGS__)
+#define fsync(...) fake_fsync(__VA_ARGS__)
 #define sync(...) fake_sync(__VA_ARGS__)
 #define opendir(...) fake_opendir(__VA_ARGS__)
 #define readdir(...) fake_readdir(__VA_ARGS__)
@@ -56,6 +58,7 @@ static int fake_closedir(DIR *dir);
 #undef ioctl
 #undef write
 #undef close
+#undef fsync
 #undef sync
 #undef opendir
 #undef readdir
@@ -63,6 +66,8 @@ static int fake_closedir(DIR *dir);
 
 enum fail_mode {
     FAIL_NONE,
+    BUSY_DISK,
+    PARTITION_NODE,
     FAIL_BLOCK_FLUSH,
     FAIL_SYNC_CACHE_ILLEGAL,
     SYNC_DRIVER_SENSE,
@@ -181,12 +186,17 @@ static char *fake_realpath(const char *path, char *resolved) {
         ? "/sys/devices/platform/14700000.ufs/host0/target0:0:0/0:0:0:0/block/sda"
         : "/sys/devices/platform/usbhost/1-1/host0/target0:0:0/0:0:0:0/block/sda";
     strcpy(resolved, sys_path);
+    if (g_mode == PARTITION_NODE) strcat(resolved, "/sda1");
     return resolved;
 }
 
 static int fake_open(const char *path, int flags, ...) {
     (void)flags;
     if (strcmp(path, "/dev/block/sda") == 0) {
+        if (g_mode == BUSY_DISK && (flags & O_EXCL)) {
+            errno = EBUSY;
+            return -1;
+        }
         g_open_device_count++;
         return 10;
     }
@@ -360,6 +370,41 @@ static int fake_closedir(DIR *dir) {
     return -1;
 }
 
+static int fake_fsync(int fd) {
+    assert(fd == 10);
+    event('F');
+    if (g_mode == FAIL_BLOCK_FLUSH) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+static void test_handoff_only_syncs(void) {
+    reset_fake(FAIL_NONE);
+    assert(scsi_sync_for_handoff("/dev/block/sda") == 0);
+    assert(strcmp(g_events, "FC") == 0);
+    assert(g_close_device_count == 1 && !g_open_delete_count && !g_sg_stop_count);
+
+    reset_fake(FAIL_BLOCK_FLUSH);
+    assert(scsi_sync_for_handoff("/dev/block/sda") == -EIO);
+    assert(strcmp(g_events, "F") == 0 && g_close_device_count == 1);
+
+    reset_fake(BUSY_DISK);
+    assert(scsi_sync_for_handoff("/dev/block/sda") == -EBUSY);
+    assert(!g_event_count);
+
+    const enum fail_mode failures[] = {
+        INTERNAL_UFS, PARTITION_NODE, SYNC_BAD_HOST_STATUS, SYNC_TRANSPORT_ERROR, MODE_WCE_ON
+    };
+    for (size_t i = 0; i < sizeof(failures)/sizeof(failures[0]); i++) {
+        reset_fake(failures[i]);
+        assert(scsi_sync_for_handoff("/dev/block/sda") < 0);
+        assert(g_close_device_count == 1 && !g_open_delete_count && !g_sg_stop_count);
+        if (failures[i] == INTERNAL_UFS || failures[i] == PARTITION_NODE) assert(!g_event_count);
+    }
+}
+
 static void test_success_order(void) {
     reset_fake(FAIL_NONE);
     assert(scsi_spindown_device("/dev/block/sda") == 0);
@@ -473,6 +518,7 @@ static void test_sync_or_mode_sense_uncertainty_refuses_stop(void) {
 }
 
 int main(void) {
+    test_handoff_only_syncs();
     test_success_order();
     test_flush_failure_stops_before_scsi();
     test_sync_illegal_request_allowed_with_write_cache_disabled();
