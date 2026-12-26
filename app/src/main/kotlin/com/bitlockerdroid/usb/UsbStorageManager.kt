@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.bitlockerdroid.service.BitLockerDetector
 import com.bitlockerdroid.service.UnlockManager
+import com.bitlockerdroid.service.MountedFileSystem
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.LogFile
 import me.jahnen.libaums.core.driver.scsi.ScsiBlockDevice
@@ -148,11 +149,13 @@ object UsbStorageManager {
     private data class PartitionDiscoveryResult(
         val partitions: List<UsbPartitionInfo>,
         val completed: Boolean,
+        val layout: UsbDiskLayout? = null,
     )
 
     private data class RawPartitionDiscoveryResult(
         val partitions: List<RawPartition>,
         val completed: Boolean,
+        val extendedIndex: Int? = null,
     )
 
     private fun canTakeOver(context: Context, device: UsbDevice): Boolean =
@@ -494,7 +497,7 @@ object UsbStorageManager {
     /** The caller owns the admission gate. Do not enumerate, prompt for or reset other disks. */
     internal fun claimReleasedDisk(
         context: Context, device: UsbDevice, sameAttachment: () -> Boolean
-    ): List<UsbPartitionInfo> = synchronized(scanLock) {
+    ): UsbDiskLayout? = synchronized(scanLock) {
         checkTakeoverTarget(device)
         val manager = checkNotNull(context.getSystemService(UsbManager::class.java))
         val guard = UsbClaimGuard {
@@ -514,7 +517,7 @@ object UsbStorageManager {
             discoveredPartitions[part.devicePath] = part
             DeviceIdentity.invalidate(part.devicePath)
         }
-        holder.partitions.toList()
+        discovery.layout
     }
 
     /** Keep ownership on a sync error. No START STOP, offline or unrelated session cleanup. */
@@ -769,6 +772,7 @@ object UsbStorageManager {
         val model = dev.productName ?: "USB Drive"
         val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
         var allLunsCompleted = true
+        var layout: UsbDiskLayout? = null
 
         // A prior incomplete scan may have left an idle holder without any published paths.
         if (holder.refreshSlots) {
@@ -794,11 +798,12 @@ object UsbStorageManager {
                 allLunsCompleted = false
                 continue
             }
+            if (holder.maxLun == 0) layout = lunResult.layout
             if (!lunResult.completed) allLunsCompleted = false
             bitlockerPartitions.addAll(lunResult.partitions)
         }
 
-        return PartitionDiscoveryResult(bitlockerPartitions, completed = allLunsCompleted)
+        return PartitionDiscoveryResult(bitlockerPartitions, completed = allLunsCompleted, layout = layout)
     }
 
     private fun discoverPartitionsForLun(
@@ -833,6 +838,7 @@ object UsbStorageManager {
 
         var hasGpt = false
         var extendedBaseLba = 0L
+        var extendedIndex: Int? = null
 
         if (isMbrValid) {
             for (i in 0 until 4) {
@@ -847,6 +853,7 @@ object UsbStorageManager {
                 }
                 if (type in listOf(0x05, 0x0F, 0x85)) {
                     extendedBaseLba = startLba
+                    extendedIndex = i + 1
                 } else if (type != 0 && count > 0) {
                     rawPartitions.add(RawPartition(i + 1, startLba, count, sectorSize))
                 }
@@ -896,6 +903,7 @@ object UsbStorageManager {
 
         // 2. Parse GPT if present
         if (hasGpt) {
+            extendedIndex = null
             rawPartitions.clear()
             val gptBuf = ByteBuffer.allocate(sectorSize).order(ByteOrder.LITTLE_ENDIAN)
             try {
@@ -959,7 +967,7 @@ object UsbStorageManager {
             rawPartitions.add(RawPartition(1, 0L, scsi.blocks, sectorSize))
         }
 
-        return RawPartitionDiscoveryResult(rawPartitions, completed = scanCompleted)
+        return RawPartitionDiscoveryResult(rawPartitions, completed = scanCompleted, extendedIndex = extendedIndex)
     }
 
     private fun identifyBitLockerPartitions(
@@ -971,6 +979,7 @@ object UsbStorageManager {
         sectorSize: Int,
         raw: RawPartitionDiscoveryResult,
     ): PartitionDiscoveryResult {
+        val formats = mutableMapOf<Int, String>()
         var scanCompleted = raw.completed
         // Test each partition for a BitLocker signature and extract metadata.
         val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
@@ -980,6 +989,7 @@ object UsbStorageManager {
             try {
                 scsi.read(part.startLba, pBuf)
                 val bytes = pBuf.array()
+                MountedFileSystem.bootType(bytes)?.let { formats[part.index] = it }
                 val sig = String(bytes, 3, 8, Charsets.US_ASCII)
 
                 if (sig == "-FVE-FS-" || sig == "MSWIN4.1") {
@@ -1036,7 +1046,13 @@ object UsbStorageManager {
             }
         }
 
-        return PartitionDiscoveryResult(bitlockerPartitions, completed = scanCompleted)
+        val layout = if (scanCompleted && bitlockerPartitions.isNotEmpty()) {
+            val encrypted = bitlockerPartitions.mapTo(hashSetOf()) { it.partitionIndex }
+            UsbDiskLayout(UsbDiskLayout.blockCount(scsi.blocks), sectorSize, raw.partitions.map {
+                UsbDiskLayout.Entry(it.index, it.startLba, it.sectorCount, it.index in encrypted, formats[it.index])
+            }, raw.extendedIndex)
+        } else null
+        return PartitionDiscoveryResult(bitlockerPartitions, completed = scanCompleted, layout = layout)
     }
 
     /**
