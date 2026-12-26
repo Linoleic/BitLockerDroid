@@ -1,0 +1,133 @@
+/* Linux host only. The runner supplies a private regular file via an inherited fd.
+ * Replace only the decrypted block boundary, not the filesystem adapters. */
+#define _GNU_SOURCE 1
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "dislocker/dislocker_priv.h"
+#include "dislocker/fatfs_device.h"
+#include "dislocker/ntfs3g_device.h"
+
+int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
+
+static int image, is_ntfs, in_sync;
+static const char *cut;
+static void *mount_handle;
+static uint8_t data[131072];
+
+static void checkpoint(const char *name)
+{
+    if (cut && !strcmp(cut, name)) _exit(77); /* No close, unmount or stdio cleanup. */
+}
+
+int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t size)
+{
+    assert(offset >= 0 && (uint64_t)offset + size <= ctx->volume_size);
+    assert(pread(image, buf, size, offset) == (ssize_t)size);
+    return (int)size;
+}
+
+int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t size)
+{
+    /* Save preimages so the parent can discard exactly the writes since the
+     * last successful device sync, including overlapping write ranges. */
+    uint8_t *old = malloc(size);
+    assert(old);
+    dis_read_decrypted(ctx, old, offset, size);
+    printf("W %lld %zu\n", (long long)offset, size);
+    assert(fwrite(old, 1, size, stdout) == size && fflush(stdout) == 0);
+    free(old);
+    assert(pwrite(image, buf, size, offset) == (ssize_t)size);
+    if (in_sync) checkpoint("sync-write");
+    return (int)size;
+}
+
+int dis_blk_sync(dis_ctx_t *ctx)
+{
+    (void)ctx;
+    assert(fsync(image) == 0);
+    puts("B");
+    assert(fflush(stdout) == 0);
+    return 0;
+}
+
+static void sync_volume(void)
+{
+    in_sync = 1;
+    int rc = is_ntfs ? dis_ntfs_sync(mount_handle) : dis_fatfs_sync(mount_handle);
+    assert(rc == 0);
+    in_sync = 0;
+}
+
+static void write_bytes(const char *path, int offset, int length, int value)
+{
+    memset(data, value, length);
+    int64_t n = is_ntfs ? dis_ntfs_write(mount_handle, path, offset, data, length)
+                        : dis_fatfs_write(mount_handle, path, offset, data, length);
+    assert(n == length);
+}
+
+static void resize_probe(int size)
+{
+    int rc = is_ntfs ? dis_ntfs_truncate(mount_handle, "/probe.bin", size)
+                     : dis_fatfs_truncate(mount_handle, "/probe.bin", size);
+    assert(rc == 0);
+}
+
+static void seed(const char *path, int size, int value)
+{
+    int64_t ref = is_ntfs ? dis_ntfs_create(mount_handle, "/", path + 1, 0)
+                          : dis_fatfs_create(mount_handle, "/", path + 1, 0);
+    assert(ref >= 0);
+    write_bytes(path, 0, size, value);
+    sync_volume();
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 5);
+    image = atoi(argv[1]);
+    struct stat st;
+    assert(fstat(image, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1);
+    dis_ctx_t ctx = {0};
+    ctx.volume_size = st.st_size;
+    ctx.sector_size = 512;
+    strcpy(ctx.device_path, "temporary-image");
+    is_ntfs = !strcmp(argv[2], "ntfs");
+    if (!strcmp(argv[3], "read")) {
+        int size = crash_read_file(&ctx, is_ntfs, argv[4], data, sizeof(data));
+        if (size < 0) return 1;
+        assert(fwrite(data, 1, size, stdout) == (size_t)size);
+        return 0;
+    }
+    mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
+    assert(mount_handle);
+    if (!strcmp(argv[3], "seed")) {
+        seed("/guard.bin", 4096, 'G');
+        seed("/probe.bin", 8192, 'A');
+        assert((is_ntfs ? dis_ntfs_umount(mount_handle) : dis_fatfs_umount(mount_handle)) == 0);
+        return 0;
+    }
+    cut = argv[4];
+    if (!strcmp(argv[3], "replace")) {
+        resize_probe(0);
+        checkpoint("truncated");
+    }
+    int offset = !strcmp(argv[3], "append") ? 8192 : 0;
+    write_bytes("/probe.bin", offset, 4096, 'B');
+    checkpoint("partial");
+    int overwrite = !strcmp(argv[3], "overwrite");
+    write_bytes("/probe.bin", offset + 4096, overwrite ? 1025 : 61441, 'C');
+    checkpoint("written");
+    if (overwrite) {
+        /* Same ordering as DocumentWritePipeline.copy(truncate = true). */
+        resize_probe(5121);
+        checkpoint("finalized");
+    }
+    sync_volume();
+    checkpoint("synced");
+    return 2; /* Requested checkpoint was never reached. */
+}
