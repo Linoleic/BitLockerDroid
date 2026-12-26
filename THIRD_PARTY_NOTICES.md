@@ -26,6 +26,7 @@ This project incorporates or depends on the following third-party open-source so
 - **Purpose:** NTFS filesystem read/write support over decrypted BitLocker volumes.
 
 ### FatFs (`R0.16 patch 2`)
+- **Local changes:** [Write error handling and retry patches](native/third_party/patches/fatfs/README.md)
 - **Location:** `native/third_party/fatfs/` (license header in [`native/third_party/fatfs/ff.h`](native/third_party/fatfs/ff.h))
 - **Upstream:** <https://elm-chan.org/fsw/ff/>
 - **Copyright:** Copyright (C) 2022, 2025, ChaN, all right reserved.
