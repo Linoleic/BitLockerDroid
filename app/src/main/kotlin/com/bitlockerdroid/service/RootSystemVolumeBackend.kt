@@ -32,6 +32,8 @@ internal class RootSystemVolumeBackend(
 
     companion object {
         private val publicId = Regex("""public:[0-9]+,[0-9]+""")
+        // Android may also bind the same public volume into a per-user pass-through path.
+        private val publicMount = Regex("""/(?:mnt/media_rw|storage|mnt/pass_through/[0-9]+)/([^/]+)""")
         private val usbPath = Regex("""/usb[0-9]+/""")
 
         internal fun inspectCommand(disk: String): String {
@@ -94,8 +96,9 @@ internal class RootSystemVolumeBackend(
                 val id = source.removePrefix("/dev/block/vold/")
                 if (id !in nodes) continue
                 val path = fields[1]
-                check(path.startsWith("/mnt/media_rw/") || path.startsWith("/storage/"))
-                val uuid = path.substringAfterLast('/')
+                val uuid = checkNotNull(publicMount.matchEntire(path)) {
+                    "Unexpected mount for $id"
+                }.groupValues[1]
                 check(sources.put(id, uuid) in listOf(null, uuid))
             }
             return SystemVolumeSnapshot(lines[0], lines[1].toLong(), nodes, states, mounted, sources, busy)
