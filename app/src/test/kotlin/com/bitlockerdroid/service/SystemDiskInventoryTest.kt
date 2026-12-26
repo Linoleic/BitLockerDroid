@@ -64,6 +64,15 @@ class SystemDiskInventoryTest {
         }
     }
 
+    @Test fun mountFormatsAreScopedToPartitionAndAttachment() {
+        val data = saved.toMutableList()
+        data[1] += ",sdg11:NTFS,sdg12:exFAT,sdg13:FAT32"
+        val current = SystemDiskInventory.combine(empty, nodes, "same", data)
+        assertEquals(listOf("NTFS", "exFAT", "FAT32"), current.partitions.takeLast(3).map { it.fsType })
+        assertTrue(current.partitions.takeLast(3).none { it.previouslyBitLocker })
+        assertEquals(empty, SystemDiskInventory.combine(empty, nodes, "changed", data))
+    }
+
     @Test fun changedLiveLayoutWinsOverOlderData() {
         val live = SystemDiskInventory.parse(path, empty.name, sequenceOf("8 96 2000 sdg", "8 101 1500 sdg5"))
         assertEquals(live, SystemDiskInventory.combine(live, nodes, "same", saved))
