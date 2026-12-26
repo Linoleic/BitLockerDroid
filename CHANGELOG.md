@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 新增
 
+- 免 Root 模式可选用 Shizuku（Shell）重新挂载 USB 系统卷，无需接管或弹出设备。
 - 免 Root 模式可查看系统占用磁盘的分区布局。切换模式后，同一次连接中由 Root 识别的 BitLocker 分区会保留标记。
 
 #### 变更
@@ -28,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
+- Non-root users can optionally remount Android-managed USB volumes through Shizuku (Shell) without taking over or ejecting the device.
 - Non-root mode shows available partition details for disks managed by Android. BitLocker labels from a Root scan remain visible for the same connection.
 
 #### Changed

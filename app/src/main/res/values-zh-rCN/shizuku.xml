@@ -1,0 +1,19 @@
+<resources>
+    <string name="shizuku_title">Shizuku（可选）</string>
+    <string name="shizuku_absent">未安装。使用 USB Host 无需 Shizuku。</string>
+    <string name="shizuku_stopped">服务未连接，请通过无线调试启动 Shizuku。</string>
+    <string name="shizuku_not_shell">仅支持 Shell 服务，请通过无线调试启动 Shizuku。</string>
+    <string name="shizuku_required">授权后可通过 Shell 卸载并重新挂载系统卷。</string>
+    <string name="shizuku_denied">权限已拒绝，请在 Shizuku 中管理授权。</string>
+    <string name="shizuku_granted">Shell 已授权，可重新挂载系统卷。</string>
+    <string name="shizuku_request">请求授权</string>
+    <string name="shizuku_manage">打开 Shizuku</string>
+    <string name="shizuku_none">没有可重新挂载的可写 USB 系统卷。</string>
+    <string name="shizuku_action">重新挂载 %1$s（%2$d 个卷）</string>
+    <string name="shizuku_confirm">重新挂载 %1$s？</string>
+    <string name="shizuku_warning">将同步、卸载并重新挂载以下系统卷。请先结束文件传输并关闭打开的文件。此操作不会接管或弹出设备。\n\n%1$s</string>
+    <string name="shizuku_proceed">卸载并重新挂载</string>
+    <string name="shizuku_running">正在重新挂载，请勿拔出设备</string>
+    <string name="shizuku_success">已确认系统卷全部恢复。</string>
+    <string name="shizuku_failed">无法确认全部卷已恢复。请勿拔出设备，请在系统存储设置中检查挂载状态。</string>
+</resources>

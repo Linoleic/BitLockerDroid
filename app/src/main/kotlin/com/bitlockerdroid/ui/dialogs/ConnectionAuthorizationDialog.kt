@@ -18,6 +18,7 @@ import com.bitlockerdroid.util.RootAccess
 @Composable
 internal fun ConnectionAuthorizationDialog(
     useRootAccess: Boolean,
+    volumes: List<com.bitlockerdroid.service.UnencryptedVolume>,
     status: AuthorizationStatus,
     rootSolution: RootAccess.RootSolutionInfo,
     unlockedCount: Int,
@@ -94,6 +95,7 @@ internal fun ConnectionAuthorizationDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                if (!useRootAccess) ShizukuSection(volumes, onRecheck)
                 TextButton(onClick = onDiagnostics) { Text(stringResource(R.string.settings_header_diag)) }
             }
         },

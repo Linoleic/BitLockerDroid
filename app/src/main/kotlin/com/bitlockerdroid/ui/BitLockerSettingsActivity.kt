@@ -1025,6 +1025,7 @@ fun MainAppScreen(
         // Canceling the safe-switch confirmation returns to the same panel.
         if (showConnectionAuthorizationDialog && pendingRootSwitchTarget == null) {
             ConnectionAuthorizationDialog(
+                volumes = unencryptedVolumes,
                 useRootAccess = useRootAccess,
                 status = authorization,
                 unlockedCount = unlockedVolumes.size,

@@ -1,0 +1,19 @@
+<resources>
+    <string name="shizuku_title">Shizuku (optional)</string>
+    <string name="shizuku_absent">Not installed. USB Host works without Shizuku.</string>
+    <string name="shizuku_stopped">Service unavailable. Start Shizuku using wireless debugging.</string>
+    <string name="shizuku_not_shell">Shell mode required. Start Shizuku using wireless debugging.</string>
+    <string name="shizuku_required">Allow Shell access to unmount and remount Android volumes.</string>
+    <string name="shizuku_denied">Permission denied. Manage access in Shizuku.</string>
+    <string name="shizuku_granted">Shell authorized. You can remount Android volumes.</string>
+    <string name="shizuku_request">Request access</string>
+    <string name="shizuku_manage">Open Shizuku</string>
+    <string name="shizuku_none">No eligible writable USB volumes.</string>
+    <string name="shizuku_action">Remount %1$s (%2$d volumes)</string>
+    <string name="shizuku_confirm">Remount %1$s?</string>
+    <string name="shizuku_warning">Finish transfers and close open files first. These Android volumes will be synced, unmounted and mounted again. The app will not take over or eject the disk.\n\n%1$s</string>
+    <string name="shizuku_proceed">Unmount and remount</string>
+    <string name="shizuku_running">Remounting. Keep the device connected.</string>
+    <string name="shizuku_success">All volumes are mounted again.</string>
+    <string name="shizuku_failed">Could not confirm all mounts. Keep the device connected and check Android storage settings.</string>
+</resources>
