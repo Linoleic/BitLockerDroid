@@ -150,6 +150,11 @@ object UsbStorageManager {
         val completed: Boolean,
     )
 
+    private data class RawPartitionDiscoveryResult(
+        val partitions: List<RawPartition>,
+        val completed: Boolean,
+    )
+
     private fun canTakeOver(context: Context, device: UsbDevice): Boolean =
         UsbMountSnapshot.read(context).state(device.deviceName) == UsbMountSnapshot.State.FREE
 
@@ -740,7 +745,11 @@ object UsbStorageManager {
         model: String
     ): PartitionDiscoveryResult {
         val sectorSize = if (scsi.blockSize > 0) scsi.blockSize else 512
+        val raw = enumerateRawPartitions(scsi, sectorSize)
+        return identifyBitLockerPartitions(dev, scsi, lun, vendor, model, sectorSize, raw)
+    }
 
+    private fun enumerateRawPartitions(scsi: ScsiBlockDevice, sectorSize: Int): RawPartitionDiscoveryResult {
         val rawPartitions = mutableListOf<RawPartition>()
         var scanCompleted = true
 
@@ -750,7 +759,7 @@ object UsbStorageManager {
             scsi.read(0L, mbrBuffer)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read LBA 0", e)
-            return PartitionDiscoveryResult(emptyList(), completed = false)
+            return RawPartitionDiscoveryResult(emptyList(), completed = false)
         }
         mbrBuffer.flip()
 
@@ -886,10 +895,23 @@ object UsbStorageManager {
             rawPartitions.add(RawPartition(1, 0L, scsi.blocks, sectorSize))
         }
 
-        // 4. Test each partition for BitLocker signature & extract metadata
+        return RawPartitionDiscoveryResult(rawPartitions, completed = scanCompleted)
+    }
+
+    private fun identifyBitLockerPartitions(
+        dev: UsbDevice,
+        scsi: ScsiBlockDevice,
+        lun: Int,
+        vendor: String,
+        model: String,
+        sectorSize: Int,
+        raw: RawPartitionDiscoveryResult,
+    ): PartitionDiscoveryResult {
+        var scanCompleted = raw.completed
+        // Test each partition for a BitLocker signature and extract metadata.
         val bitlockerPartitions = mutableListOf<UsbPartitionInfo>()
 
-        for (part in rawPartitions) {
+        for (part in raw.partitions) {
             val pBuf = ByteBuffer.allocate(sectorSize)
             try {
                 scsi.read(part.startLba, pBuf)
