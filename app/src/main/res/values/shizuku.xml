@@ -3,9 +3,9 @@
     <string name="shizuku_absent">Not installed. USB Host works without Shizuku.</string>
     <string name="shizuku_stopped">Service unavailable. Start Shizuku using wireless debugging.</string>
     <string name="shizuku_not_shell">Shell mode required. Start Shizuku using wireless debugging.</string>
-    <string name="shizuku_required">Allow Shell access to unmount and remount Android volumes.</string>
+    <string name="shizuku_required">Allow Shell access to take over a drive or remount system volumes.</string>
     <string name="shizuku_denied">Permission denied. Manage access in Shizuku.</string>
-    <string name="shizuku_granted">Shell authorized. You can remount Android volumes.</string>
+    <string name="shizuku_granted">Shell authorized.</string>
     <string name="shizuku_request">Request access</string>
     <string name="shizuku_manage">Open Shizuku</string>
     <string name="shizuku_none">No eligible writable USB volumes.</string>
@@ -16,4 +16,21 @@
     <string name="shizuku_running">Remounting. Keep the device connected.</string>
     <string name="shizuku_success">All volumes are mounted again.</string>
     <string name="shizuku_failed">Could not confirm all mounts. Keep the device connected and check Android storage settings.</string>
+    <string name="takeover_idle">Ready</string>
+    <string name="takeover_action">Take over %1$s</string>
+    <string name="takeover_confirm">Take over %1$s?</string>
+    <string name="takeover_warning">Finish file transfers and close open files first. Android volumes on this disk will be temporarily unavailable while the app takes control. There is no need to unplug the disk.\n\n%1$s</string>
+    <string name="takeover_proceed">Take over disk</string>
+    <string name="takeover_requesting">Requesting access to %1$s…</string>
+    <string name="takeover_releasing">Releasing Android volumes on %1$s… Keep the disk connected.</string>
+    <string name="takeover_claiming">Taking control of %1$s… Keep the disk connected.</string>
+    <string name="takeover_active">The app controls %1$s. Android volumes are temporarily unavailable.</string>
+    <string name="takeover_returning">Returning %1$s to Android… Keep the disk connected.</string>
+    <string name="takeover_recovery">Recovery is needed for %1$s. Keep the disk connected and retry returning it to Android.</string>
+    <string name="takeover_error">The operation could not be completed. Check the connection and retry when available.</string>
+    <string name="takeover_return">Return to Android</string>
+    <string name="takeover_retry_return">Retry return</string>
+    <string name="takeover_return_confirm">Return %1$s to Android?</string>
+    <string name="takeover_return_warning">The app will close encrypted volumes on this disk and restore its Android volumes. Finish file transfers and close open files first. Keep the disk connected until the operation completes.</string>
+    <string name="takeover_return_hint">Managed by the app. Use Connection &amp; Authorization to return the disk to Android.</string>
 </resources>

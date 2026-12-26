@@ -3,9 +3,9 @@
     <string name="shizuku_absent">未安装。使用 USB Host 无需 Shizuku。</string>
     <string name="shizuku_stopped">服务未连接，请通过无线调试启动 Shizuku。</string>
     <string name="shizuku_not_shell">仅支持 Shell 服务，请通过无线调试启动 Shizuku。</string>
-    <string name="shizuku_required">授权后可通过 Shell 卸载并重新挂载系统卷。</string>
+    <string name="shizuku_required">授权后可临时接管磁盘或重新挂载系统卷。</string>
     <string name="shizuku_denied">权限已拒绝，请在 Shizuku 中管理授权。</string>
-    <string name="shizuku_granted">Shell 已授权，可重新挂载系统卷。</string>
+    <string name="shizuku_granted">Shell 已授权。</string>
     <string name="shizuku_request">请求授权</string>
     <string name="shizuku_manage">打开 Shizuku</string>
     <string name="shizuku_none">没有可重新挂载的可写 USB 系统卷。</string>
@@ -16,4 +16,21 @@
     <string name="shizuku_running">正在重新挂载，请勿拔出设备</string>
     <string name="shizuku_success">已确认系统卷全部恢复。</string>
     <string name="shizuku_failed">无法确认全部卷已恢复。请勿拔出设备，请在系统存储设置中检查挂载状态。</string>
+    <string name="takeover_idle">就绪</string>
+    <string name="takeover_action">接管 %1$s</string>
+    <string name="takeover_confirm">接管 %1$s？</string>
+    <string name="takeover_warning">请先结束文件传输并关闭已打开的文件。接管期间，此磁盘上的普通系统卷将暂时不可用。无需拔出磁盘。\n\n%1$s</string>
+    <string name="takeover_proceed">接管磁盘</string>
+    <string name="takeover_requesting">正在请求访问 %1$s…</string>
+    <string name="takeover_releasing">正在释放 %1$s 上的系统卷，请勿拔出磁盘。</string>
+    <string name="takeover_claiming">正在接管 %1$s，请勿拔出磁盘。</string>
+    <string name="takeover_active">应用已接管 %1$s，普通系统卷暂时不可用。</string>
+    <string name="takeover_returning">正在将 %1$s 交还给系统，请勿拔出磁盘。</string>
+    <string name="takeover_recovery">%1$s 需要恢复。请勿拔出磁盘，重试交还给系统。</string>
+    <string name="takeover_error">操作未能完成。请检查连接，待可用时重试。</string>
+    <string name="takeover_return">交还给系统</string>
+    <string name="takeover_retry_return">重试交还</string>
+    <string name="takeover_return_confirm">将 %1$s 交还给系统？</string>
+    <string name="takeover_return_warning">应用将关闭此磁盘上的加密卷并恢复普通系统卷。请先结束文件传输并关闭已打开的文件。操作完成前请勿拔出磁盘。</string>
+    <string name="takeover_return_hint">应用已接管此磁盘，可在“连接与授权”中交还给系统。</string>
 </resources>

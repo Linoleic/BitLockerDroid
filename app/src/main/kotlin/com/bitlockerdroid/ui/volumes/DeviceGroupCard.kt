@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitlockerdroid.R
 import com.bitlockerdroid.service.DetectedVolume
+import com.bitlockerdroid.service.UsbTakeover
 import com.bitlockerdroid.service.UnencryptedVolume
 import com.bitlockerdroid.service.UnlockedVolume
 import com.bitlockerdroid.service.VolumeOperationOutcome
@@ -64,7 +65,9 @@ fun DeviceGroupCard(
     operationStates: Map<String, VolumeOperationProgress> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
-    val canEjectDevice = (group.hasUnlocked || group.hasDetected) && !group.physicalDiskPath.startsWith("storage:")
+    val takeover by UsbTakeover.state.collectAsState()
+    val managed = takeover.phase != UsbTakeover.Phase.IDLE && UsbTakeover.owns(group.physicalDiskPath)
+    val canEjectDevice = !managed && (group.hasUnlocked || group.hasDetected) && !group.physicalDiskPath.startsWith("storage:")
     val ejectLabel = stringResource(R.string.eject_device)
     var isExpanded by rememberSaveable(group.physicalDiskPath) { mutableStateOf(true) }
     var selectedId by rememberSaveable(group.physicalDiskPath) { mutableStateOf<String?>(null) }
@@ -459,7 +462,11 @@ fun DeviceGroupCard(
         }
 
         diskOperation?.let { VolumeOperationStatus(it) }
-        if (canEjectDevice && group.hasUnencrypted) {
+        if (managed) {
+            Text(stringResource(R.string.takeover_return_hint),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp))
+        } else if (canEjectDevice && group.hasUnencrypted) {
             Text(stringResource(R.string.mixed_disk_eject_hint),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp))

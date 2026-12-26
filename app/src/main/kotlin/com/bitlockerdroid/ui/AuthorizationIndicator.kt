@@ -84,7 +84,11 @@ internal fun rememberAuthorizationStatus(useRootAccess: Boolean): AuthorizationS
                     if (!useRootAccess) {
                         val ownership = withContext(Dispatchers.IO) {
                             val snapshot = UsbMountSnapshot.read(context)
-                            devices.associateWith { snapshot.state(it.deviceName) }
+                            devices.associateWith {
+                                if (UsbStorageManager.findHolderForDevice(it) != null &&
+                                    com.bitlockerdroid.service.UsbTakeover.owns("usb://${it.deviceId}"))
+                                    snapshot.ownership(it.deviceName) else snapshot.state(it.deviceName)
+                            }
                         }
                         val eligible = devices.filter { ownership[it] == UsbMountSnapshot.State.FREE }
                         blockedCount = devices.size - eligible.size

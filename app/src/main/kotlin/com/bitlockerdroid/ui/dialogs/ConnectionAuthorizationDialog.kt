@@ -5,6 +5,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -14,6 +16,7 @@ import com.bitlockerdroid.ui.AuthorizationState
 import com.bitlockerdroid.ui.AuthorizationStatus
 import com.bitlockerdroid.ui.authorizationLabel
 import com.bitlockerdroid.util.RootAccess
+import com.bitlockerdroid.service.UsbTakeover
 
 @Composable
 internal fun ConnectionAuthorizationDialog(
@@ -28,6 +31,8 @@ internal fun ConnectionAuthorizationDialog(
     onUseRootAccessChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val takeover by UsbTakeover.state.collectAsState()
+    val takeoverBusy = takeover.phase != UsbTakeover.Phase.IDLE
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.connection_authorization_title)) },
@@ -59,11 +64,11 @@ internal fun ConnectionAuthorizationDialog(
                             status.state == AuthorizationState.REQUIRED -> R.string.authorization_usb_help
                             else -> null
                         }
-                        if (status.blockedCount > 0) Text(status.mountNotice())
-                        if (help != null) {
+                        if (!takeoverBusy && status.blockedCount > 0) Text(status.mountNotice())
+                        if (!takeoverBusy && help != null) {
                             Text(stringResource(help, status.grantedCount, (status.deviceCount ?: 0) - status.blockedCount))
                         }
-                        if (!useRootAccess && status.state == AuthorizationState.REQUIRED) {
+                        if (!takeoverBusy && !useRootAccess && status.state == AuthorizationState.REQUIRED) {
                             Button(onClick = status.requestUsbPermission) { Text(stringResource(status.requestLabel)) }
                         }
                     }
@@ -72,11 +77,13 @@ internal fun ConnectionAuthorizationDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilterChip(
                         selected = !useRootAccess,
+                        enabled = !takeoverBusy,
                         onClick = { if (useRootAccess) onUseRootAccessChange(false) },
                         label = { Text(stringResource(R.string.connection_mode_usb)) }
                     )
                     FilterChip(
                         selected = useRootAccess,
+                        enabled = !takeoverBusy,
                         onClick = { if (!useRootAccess) onUseRootAccessChange(true) },
                         label = { Text(stringResource(R.string.connection_mode_root)) }
                     )
@@ -95,7 +102,7 @@ internal fun ConnectionAuthorizationDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!useRootAccess) ShizukuSection(volumes, onRecheck)
+                if (!useRootAccess || takeoverBusy) ShizukuSection(volumes, onRecheck)
                 TextButton(onClick = onDiagnostics) { Text(stringResource(R.string.settings_header_diag)) }
             }
         },

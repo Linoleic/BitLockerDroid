@@ -586,7 +586,7 @@
     <string name="device_group_unencrypted_header">Native Storage Partitions</string>
     <string name="device_smart_telemetry_btn">Disk Health</string>
     <string name="partition_system_bitlocker">BitLocker · System managed</string>
-    <string name="partition_system_bitlocker_help">The last Root scan identified this partition as BitLocker. Switch to Root to unlock it while Android uses the disk.</string>
+    <string name="partition_system_bitlocker_help">The last Root scan identified this partition as BitLocker. Use Root or take over the drive through Shizuku in Connection &amp; Authorization.</string>
     <string name="partition_unidentified">Unidentified</string>
     <string name="partition_unidentified_help">Android is managing this disk. Switch to Root to check this partition for BitLocker.</string>
     <string name="partition_number_format">Partition %1$d</string>
@@ -596,7 +596,7 @@
     <string name="authorization_su_required">su not granted</string>
     <string name="authorization_usb_granted">USB authorized</string>
     <string name="authorization_usb_held">USB access paused</string>
-    <string name="authorization_usb_mounted">Android has mounted volumes on %1$d USB device(s). Use Root to access encrypted partitions on those devices.</string>
+    <string name="authorization_usb_mounted">Android is using %1$d USB device(s). Use Root or check Shizuku takeover options in Connection &amp; Authorization.</string>
     <string name="authorization_usb_unknown_mount">Cannot identify which device owns a mounted volume. USB takeover paused for %1$d device(s). Use Root or refresh after unmounting the volume.</string>
     <string name="authorization_usb_required">USB needs access</string>
     <string name="authorization_usb_disconnected">No USB device</string>
