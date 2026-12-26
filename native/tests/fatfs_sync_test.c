@@ -115,7 +115,7 @@ FRESULT f_truncate(FIL *fil) {
 
 /* Remaining link dependencies are unreachable from these test scenarios. */
 FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) {
-    (void)fs; (void)path; (void)opt; abort();
+    assert(!fs && !opt); (void)path; return FR_OK;
 }
 FRESULT f_mkdir(const TCHAR *path) { (void)path; abort(); }
 FRESULT f_opendir(DIR *dir, const TCHAR *path) {
@@ -205,6 +205,7 @@ static void test_write_error_cleanup_preserves_failed_close(void) {
         assert(dis_fatfs_write(&test_slot, "/original", 0, &byte, 1) == -EIO);
         assert_cache_retained(&original);
         close_fails = 0;
+        if (failure < 2) assert(dis_fatfs_sync(&test_slot) == -EIO);
         assert(dis_fatfs_sync(&test_slot) == 0);
         assert(!pending_tail && persisted_tail == 0x5a);
     }
@@ -215,7 +216,51 @@ static void test_write_error_cleanup_preserves_failed_close(void) {
     assert(!test_slot.write_fil_open && persisted_tail == 0x5a);
 }
 
+static void test_metadata_close_retry(void) {
+    for (int op = 0; op < 3; ++op) {
+        reset_test();
+        test_slot.write_fil_open = 0;
+        close_fails = 1;
+        int64_t result = op == 0 ? dis_fatfs_create(&test_slot, "/", "new", 0)
+            : dis_fatfs_truncate(&test_slot, "/original", op == 1 ? 0 : 10);
+        assert(result == -EIO && test_slot.write_fil_open && test_slot.close_pending);
+        assert(dis_fatfs_create(&test_slot, "/", "other", 0) == -EIO);
+        uint8_t byte = 1;
+        assert(dis_fatfs_write(&test_slot, "/original", 0, &byte, 1) == -EIO);
+        assert(open_calls == 1);
+        close_fails = 0;
+        assert(dis_fatfs_sync(&test_slot) == 0);
+        assert(!test_slot.write_fil_open && !test_slot.close_pending);
+    }
+}
+
+static void test_umount_reports_outstanding_error(void) {
+    reset_test();
+    test_slot.in_use = 1;
+    write_result = FR_DISK_ERR;
+    uint8_t byte = 1;
+    assert(dis_fatfs_write(&test_slot, "/original", 0, &byte, 1) == -EIO);
+    assert(dis_fatfs_umount(&test_slot) == -EIO);
+    assert(!test_slot.in_use && !test_slot.ctx);
+}
+
+static void test_data_failure_survives_cleanup(void) {
+    reset_test();
+    write_result = FR_DISK_ERR;
+    uint8_t byte = 1;
+    assert(dis_fatfs_write(&test_slot, "/original", 0, &byte, 1) == -EIO);
+    assert(!test_slot.write_fil_open);
+    block_sync_fails = 1;
+    assert(dis_fatfs_sync(&test_slot) == -EIO);
+    block_sync_fails = 0;
+    assert(dis_fatfs_sync(&test_slot) == -EIO);
+    assert(dis_fatfs_sync(&test_slot) == 0);
+}
+
 int main(void) {
+    test_metadata_close_retry();
+    test_data_failure_survives_cleanup();
+    test_umount_reports_outstanding_error();
     int64_t total, available;
     test_slot.fs.csize = 8;
 #if FF_MAX_SS != FF_MIN_SS

@@ -34,6 +34,8 @@ typedef struct {
     FIL write_fil;
     char write_path[1024];
     int write_fil_open;
+    int close_pending;
+    int write_error;  /* A failed data operation cannot be repaired by closing the FIL. */
 } fatfs_slot_t;
 
 static fatfs_slot_t g_fatfs_slots[FF_VOLUMES];
@@ -231,7 +233,11 @@ static int fresult_to_errno(FRESULT res) {
  * cached object reachable so a later sync can retry its dirty data. */
 static int close_cached_write_file(fatfs_slot_t *slot) {
     if (!slot->write_fil_open) return 0;
-    if (f_close(&slot->write_fil) != FR_OK) return -EIO;
+    if (f_close(&slot->write_fil) != FR_OK) {
+        slot->close_pending = 1;
+        return -EIO;
+    }
+    slot->close_pending = 0;
     slot->write_fil_open = 0;
     slot->write_path[0] = '\0';
     return 0;
@@ -309,6 +315,7 @@ int dis_fatfs_umount(dis_fatfs_handle_t vol_handle) {
         pthread_mutex_unlock(&g_slot_lock);
         return 0;
     }
+    if (slot->write_error) result = -EIO;
     if (slot->write_fil_open) {
         if (f_close(&slot->write_fil) != FR_OK) result = -EIO;
         slot->write_fil_open = 0;
@@ -343,6 +350,7 @@ int64_t dis_fatfs_create(dis_fatfs_handle_t vol_handle, const char *parent_path,
         }
     }
 
+    if (close_cached_write_file(slot) != 0) return -EIO;
     if (is_dir) {
         FRESULT res = f_mkdir(full_path);
         if (res != FR_OK && res != FR_EXIST) {
@@ -351,19 +359,20 @@ int64_t dis_fatfs_create(dis_fatfs_handle_t vol_handle, const char *parent_path,
         }
         DIR dir;
         res = f_opendir(&dir, full_path);
-        DWORD clst = (res == FR_OK) ? dir.obj.sclust : 0;
-        if (res == FR_OK) f_closedir(&dir);
+        if (res != FR_OK) return fresult_to_errno(res);
+        DWORD clst = dir.obj.sclust;
+        if (f_closedir(&dir) != FR_OK) return -EIO;
         DLOG("f_mkdir succeeded for '%s' -> clst=%lu", full_path, (unsigned long)clst);
         return (int64_t)clst;
     } else {
-        FIL fil;
-        FRESULT res = f_open(&fil, full_path, FA_CREATE_NEW | FA_WRITE | FA_READ);
+        FRESULT res = f_open(&slot->write_fil, full_path, FA_CREATE_NEW | FA_WRITE | FA_READ);
         if (res != FR_OK) {
             DLOG("f_open create failed for '%s' (res=%d)", full_path, (int)res);
             return fresult_to_errno(res);
         }
-        DWORD clst = fil.obj.sclust;
-        f_close(&fil);
+        DWORD clst = slot->write_fil.obj.sclust;
+        slot->write_fil_open = 1;
+        if (close_cached_write_file(slot) != 0) return -EIO;
         DLOG("f_open create succeeded for '%s' -> clst=%lu", full_path, (unsigned long)clst);
         return (int64_t)clst;
     }
@@ -446,7 +455,7 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     char full_path[1024];
     make_ff_path(slot, path, full_path, sizeof(full_path));
 
-    if (!slot->write_fil_open || strcmp(slot->write_path, full_path) != 0) {
+    if (!slot->write_fil_open || slot->close_pending || strcmp(slot->write_path, full_path) != 0) {
         if (close_cached_write_file(slot) != 0) return -EIO;
         FRESULT res = f_open(&slot->write_fil, full_path, FA_WRITE | FA_OPEN_ALWAYS);
         if (res != FR_OK) {
@@ -461,7 +470,8 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     FRESULT res = f_lseek(&slot->write_fil, (FSIZE_t)offset);
     if (res != FR_OK) {
         DLOG("f_lseek failed for '%s' at %lld (res=%d)", full_path, (long long)offset, (int)res);
-        close_cached_write_file(slot);
+        if (res == FR_DISK_ERR || res == FR_INT_ERR) slot->write_error = 1;
+        if (close_cached_write_file(slot) != 0) return -EIO;
         return fresult_to_errno(res);
     }
 
@@ -469,7 +479,8 @@ int64_t dis_fatfs_write(dis_fatfs_handle_t vol_handle, const char *path, int64_t
     res = f_write(&slot->write_fil, buf, (UINT)count, &bw);
     if (res != FR_OK) {
         DLOG("f_write failed for '%s' (res=%d)", full_path, (int)res);
-        close_cached_write_file(slot);
+        if (res == FR_DISK_ERR || res == FR_INT_ERR) slot->write_error = 1;
+        if (close_cached_write_file(slot) != 0) return -EIO;
         return fresult_to_errno(res);
     }
     if (bw < (UINT)count) {
@@ -490,38 +501,17 @@ int64_t dis_fatfs_truncate(dis_fatfs_handle_t vol_handle, const char *path, int6
 
     if (close_cached_write_file(slot) != 0) return -EIO;
 
-    if (new_size == 0) {
-        FIL fil;
-        FRESULT res = f_open(&fil, full_path, FA_CREATE_ALWAYS | FA_WRITE);
-        if (res != FR_OK) {
-            DLOG("f_open create_always failed for '%s' (res=%d)", full_path, (int)res);
-            return fresult_to_errno(res);
-        }
-        if (f_close(&fil) != FR_OK) return -EIO;
-        DLOG("f_open create_always (truncate to 0) succeeded for '%s'", full_path);
-        return 0;
+    BYTE mode = FA_WRITE | (new_size == 0 ? FA_CREATE_ALWAYS : FA_OPEN_ALWAYS);
+    FRESULT res = f_open(&slot->write_fil, full_path, mode);
+    if (res != FR_OK) return fresult_to_errno(res);
+    slot->write_fil_open = 1;
+    if (new_size != 0) {
+        res = f_lseek(&slot->write_fil, (FSIZE_t)new_size);
+        if (res == FR_OK) res = f_truncate(&slot->write_fil);
+        if (res == FR_DISK_ERR || res == FR_INT_ERR) slot->write_error = 1;
     }
-
-    FIL fil;
-    FRESULT res = f_open(&fil, full_path, FA_WRITE | FA_OPEN_ALWAYS);
-    if (res != FR_OK) {
-        DLOG("f_open truncate failed for '%s' (res=%d)", full_path, (int)res);
-        return fresult_to_errno(res);
-    }
-
-    res = f_lseek(&fil, (FSIZE_t)new_size);
-    if (res != FR_OK) {
-        f_close(&fil);
-        return fresult_to_errno(res);
-    }
-
-    res = f_truncate(&fil);
-    if (f_close(&fil) != FR_OK && res == FR_OK) res = FR_DISK_ERR;
-
-    if (res != FR_OK) {
-        DLOG("f_truncate failed for '%s' (res=%d)", full_path, (int)res);
-        return fresult_to_errno(res);
-    }
+    if (close_cached_write_file(slot) != 0) return -EIO;
+    if (res != FR_OK) return fresult_to_errno(res);
     return 0;
 }
 
@@ -554,6 +544,12 @@ int dis_fatfs_sync(dis_fatfs_handle_t vol_handle) {
         if (dis_blk_sync(slot->ctx) != 0 && err == 0) {
             err = -EIO;
         }
+    }
+    /* Report an earlier data error once at the next successful flush boundary.
+     * A failed close or block sync still needs its own retry. */
+    if (!err && slot->write_error) {
+        slot->write_error = 0;
+        return -EIO;
     }
     return err;
 }
