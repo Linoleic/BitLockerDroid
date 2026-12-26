@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.provider.Settings
 import android.system.Os
 import com.bitlockerdroid.usb.UsbMountSnapshot
+import com.bitlockerdroid.usb.UsbDiskLayout
 import com.bitlockerdroid.usb.UsbStorageManager
 import com.bitlockerdroid.util.LogFile
 import com.bitlockerdroid.util.PreferenceHelper
@@ -53,6 +54,10 @@ internal object UsbTakeover {
         val target: ShizukuVolumes.Target, val address: String, val id: Int,
         val usbInode: Long, val boot: Int
     ) {
+        // Optional display metadata. A missing layout must never block recovery.
+        var layout: UsbDiskLayout? = null
+        var original: Map<Int, String> = emptyMap()
+
         fun encode() = JSONObject().put("disk", target.disk).put("name", target.name)
             .put("inode", target.inode).put("volumes", JSONObject(target.volumes))
             .put("address", address).put("id", id).put("usb", usbInode).put("boot", boot).toString()
@@ -152,6 +157,9 @@ internal object UsbTakeover {
                         check(UsbMountSnapshot.read(app).ownsDisk(ticket.address, target.disk))
                         check(target in ShizukuVolumes.targets(UnlockManager.unencryptedVolumes))
                         UsbStorageManager.checkTakeoverTarget(device)
+                        ticket.original = UnlockManager.unencryptedVolumes
+                            .filter { it.systemDisk?.path == target.disk }
+                            .associate { it.partitionIndex to it.uuid.orEmpty() }
                         check(storage(app).edit().putString("pending", ticket.encode()).commit())
                         pending = ticket
                         UsbMountSnapshot.hold(app, ticket.address)
@@ -159,7 +167,7 @@ internal object UsbTakeover {
                         val ids = target.volumes.keys.toTypedArray()
                         check(remote.release(target.disk, target.inode, ids, ids.map { target.volumes.getValue(it) }.toTypedArray()) == "OK")
                         phase(Phase.CLAIMING)
-                        UsbStorageManager.claimReleasedDisk(app, device) { attached(app, ticket) != null }
+                        ticket.layout = UsbStorageManager.claimReleasedDisk(app, device) { attached(app, ticket) != null }
                     }
                 }
                 // Publish only this holder. A full scan can prompt for unrelated USB devices.
@@ -231,7 +239,18 @@ internal object UsbTakeover {
             val inventory = SystemDiskInventory.attach(context, volumes)
             val owned = inventory.filter { it.systemDisk?.let { disk -> snapshot.ownsDisk(ticket.address, disk.path) } == true }
             if (owned.none { it.readOnly } && restored(ticket.target.volumes.values, owned.map { it.uuid })) {
-                UnlockManager.updateUnencryptedVolumes(inventory)
+                check(attached(context, ticket) != null)
+                val refreshed = ticket.layout?.let { layout ->
+                    runCatching {
+                        if (SystemDiskInventory.rememberReturned(context, ticket.address, layout, ticket.original, owned)) {
+                            SystemDiskInventory.attach(context, volumes)
+                        } else {
+                            log("Display layout rejected after return")
+                            null
+                        }
+                    }.onFailure { log("Display layout unavailable: ${it.javaClass.simpleName}") }.getOrNull()
+                }
+                UnlockManager.updateUnencryptedVolumes(refreshed ?: inventory)
                 UnlockManager.notifyStateChanged()
                 return true
             }

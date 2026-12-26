@@ -586,7 +586,7 @@
     <string name="device_group_unencrypted_header">Native Storage Partitions</string>
     <string name="device_smart_telemetry_btn">Disk Health</string>
     <string name="partition_system_bitlocker">BitLocker · System managed</string>
-    <string name="partition_system_bitlocker_help">The last Root scan identified this partition as BitLocker. Use Root or take over the drive through Shizuku in Connection &amp; Authorization.</string>
+    <string name="partition_system_bitlocker_help">The last scan identified this partition as BitLocker. Use Root or take over the drive through Shizuku in Connection &amp; Authorization.</string>
     <string name="partition_unidentified">Unidentified</string>
     <string name="partition_unidentified_help">Android is managing this disk. Switch to Root to check this partition for BitLocker.</string>
     <string name="partition_number_format">Partition %1$d</string>

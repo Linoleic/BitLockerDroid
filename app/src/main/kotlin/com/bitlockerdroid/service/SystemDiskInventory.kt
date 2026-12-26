@@ -5,6 +5,7 @@ import android.hardware.usb.UsbManager
 import android.provider.Settings
 import android.system.Os
 import com.bitlockerdroid.usb.UsbMountSnapshot
+import com.bitlockerdroid.usb.UsbDiskLayout
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.LogFile
 import com.bitlockerdroid.util.RootAccess
@@ -102,6 +103,69 @@ data class SystemDiskInventory(
                     file.writeText(listOf(id, hints.joinToString(",")).plus(rows).plus("end").joinToString("\n"))
                 }
             }.onFailure { LogFile.write("app", "System partition snapshot unavailable: ${it.javaClass.simpleName}") }
+        }
+
+        /** Rebuild the display cache with the NEW kernel nodes. Never reuse the old block identity. */
+        internal fun returnedSnapshot(
+            disk: String, layout: UsbDiskLayout, mounted: List<UnencryptedVolume>,
+            original: Map<Int, String>, nodes: List<String>, id: String?
+        ): List<String>? {
+            val sector = layout.sectorSize
+            if (id.isNullOrBlank() || !diskName.matches(disk) || sector !in setOf(512, 1024, 2048, 4096) ||
+                layout.blocks !in 1..Long.MAX_VALUE / sector || layout.entries.none { it.bitLocker }) return null
+            val entries = layout.entries.associateBy { it.index }
+            if (entries.size != layout.entries.size || entries.keys.any { it <= 0 }) return null
+            val expected = entries.keys.mapTo(mutableSetOf()) { "$disk$it" }
+            layout.extendedIndex?.let { if (it !in 1..4 || !expected.add("$disk$it")) return null }
+            if (nodes.size != expected.size || nodes.toSet() != expected) return null
+            if (original.isEmpty() || original.size != mounted.size ||
+                original.values.any { it.isBlank() } || original.values.distinct().size != original.size ||
+                mounted.associate { it.partitionIndex to it.uuid } != original) return null
+            val hints = mutableListOf<String>()
+            for (volume in mounted) {
+                val entry = entries[volume.partitionIndex] ?: return null
+                val node = "$disk${entry.index}"
+                if (entry.bitLocker || volume.readOnly || volume.partitionName != node) return null
+                val type = MountedFileSystem.display(volume.fsType, entry.fsType)
+                if (type in setOf("NTFS", "exFAT", "FAT32")) hints += "$node:$type"
+            }
+            // Same KiB rows as /proc/partitions. Major/minor are intentionally unused.
+            val rows = mutableListOf("0 0 ${layout.blocks * sector / 1024} $disk")
+            layout.extendedIndex?.let { rows += "0 0 1 $disk$it" }
+            var end = 1L
+            for (part in layout.entries.sortedBy { it.startLba }) {
+                if (part.startLba < end || part.sectorCount <= 0 ||
+                    part.startLba > layout.blocks - part.sectorCount) return null
+                end = part.startLba + part.sectorCount
+                val kib = part.sectorCount * sector / 1024
+                if (kib <= 1) return null
+                rows += "0 0 $kib $disk${part.index}"
+                if (part.bitLocker) hints += "$disk${part.index}"
+            }
+            return listOf(id, hints.joinToString(",")) + rows + "end"
+        }
+
+        internal fun rememberReturned(
+            context: Context, address: String, layout: UsbDiskLayout,
+            original: Map<Int, String>, mounted: List<UnencryptedVolume>
+        ): Boolean {
+            val path = mounted.map { it.systemDisk?.path }.distinct().singleOrNull() ?: return false
+            val disk = path.substringAfterLast('/')
+            if (!diskName.matches(disk)) return false
+            val candidates = layout.entries.map { "$disk${it.index}" } +
+                listOfNotNull(layout.extendedIndex?.let { "$disk$it" })
+            val nodes = liveNodes(disk, candidates)
+            val id = identity(context, path, address, nodes)
+            val saved = returnedSnapshot(disk, layout, mounted, original, nodes, id) ?: return false
+            val tmp = File.createTempFile("layout-", ".tmp", context.cacheDir)
+            try {
+                tmp.writeText(saved.joinToString("\n"))
+                if (!UsbMountSnapshot.read(context).ownsDisk(address, path) ||
+                    identity(context, path, address, nodes) != id) return false
+                return tmp.renameTo(cache(context, disk))
+            } finally {
+                tmp.delete()
+            }
         }
 
         internal fun combine(live: SystemDiskInventory, nodes: List<String>, id: String?, saved: List<String>): SystemDiskInventory {
