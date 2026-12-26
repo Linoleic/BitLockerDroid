@@ -207,4 +207,24 @@ class SystemVolumeEjectionTest {
             assertEquals(1, rig.events.count { it.startsWith("sm mount ") })
         }
     }
+
+    @Test fun perUserBindMountMustMatchTheSamePublicVolumeAndDisappearOnRelease() {
+        val alias = "/dev/block/vold/public:8,107 /mnt/pass_through/0/UUID107 fuseblk rw 0 0\n"
+        val rig = writable()
+        rig.extra = alias
+        val plan = rig.plan()
+        assertThrows(IllegalStateException::class.java) { plan.release() }
+        assertEquals("sm unmount ${ids.first()}", rig.events.last())
+        for (invalid in listOf(alias.replace("UUID107", "OTHER"), alias.replace("/0/", "/bad/"),
+            alias.replace("/0/", "/0/sub/"))) {
+            rig.extra = invalid
+            assertThrows(IllegalStateException::class.java) { rig.plan() }
+        }
+        val valid = writable()
+        valid.extra = alias
+        val release = valid.unmount
+        valid.unmount = { id -> release(id); valid.extra = "" }
+        valid.eject()
+        assertEquals("STOP", valid.events.last())
+    }
 }
