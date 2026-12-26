@@ -387,6 +387,8 @@
 
     <!-- 通知与后台服务 -->
     <string name="notification_drive_title">BitLocker 加密盘</string>
+    <string name="notification_eject_incomplete">部分设备未确认停盘，请勿拔出，检查设备状态后重试。</string>
+    <string name="mixed_disk_eject_hint">弹出时会一并卸载此磁盘上的系统卷，请先结束文件传输。</string>
     <string name="notification_eject_finished">弹出操作已完成，拔出设备前请确认各卷状态。</string>
     <string name="notification_service_channel">BitLocker 存储服务</string>
     <string name="notification_drives_title">BitLocker 驱动器</string>

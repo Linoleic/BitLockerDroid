@@ -884,19 +884,7 @@ object UnlockManager {
     /** Safely ejects all active unlocked BitLocker volumes. */
     fun safeEjectAll(): List<Result<EjectResult>> {
         val paths = synchronized(lock) { sessions.keys.toList() }
-        val results = mutableListOf<Result<EjectResult>>()
-        for (path in paths) {
-            val result = safeEject(path)
-            results.add(result)
-            if (result.isFailure) break
-        }
-        if (results.all { it.isSuccess }) {
-            sessionCredentials.clear()
-            com.bitlockerdroid.util.ContextProvider.app?.let { app ->
-                com.bitlockerdroid.share.LanShareManager.stopAll(app)
-            }
-        }
-        return results
+        return DeviceEjection.ejectAll(paths, DeviceIdentity::resolveParentDiskNode, ::safeEjectDevice)
     }
 
     fun setVolumeReadOnly(

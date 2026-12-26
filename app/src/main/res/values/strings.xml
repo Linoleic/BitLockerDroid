@@ -387,6 +387,8 @@
 
     <!-- Notifications & Service Strings -->
     <string name="notification_drive_title">BitLocker Encrypted Drive</string>
+    <string name="notification_eject_incomplete">Not all devices were confirmed stopped. Keep them connected and check their status.</string>
+    <string name="mixed_disk_eject_hint">Ejecting also unmounts all Android volumes on this disk. Finish file transfers first.</string>
     <string name="notification_eject_finished">Eject operations finished. Check each drive’s status before unplugging.</string>
     <string name="notification_service_channel">BitLocker Storage Service</string>
     <string name="notification_drives_title">BitLocker Drives</string>

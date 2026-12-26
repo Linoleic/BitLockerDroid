@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- Root 安全弹出会先同步并卸载同盘系统卷，未确认卸载时不会停盘。修复通知栏批量弹出误报完成的问题。
 - 免 Root 模式不再接管系统已挂载的磁盘。无法确认挂载归属时暂停接管并提示。
 
 ### English
@@ -36,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Root eject now syncs and unmounts Android volumes on the target disk before stopping it. Eject All no longer reports completion when a disk remains busy or fails to stop.
 - Non-Root mode leaves mounted disks with Android and warns when it cannot identify the device behind a mount.
 
 ## [v1.5.0] - 2026-12-24

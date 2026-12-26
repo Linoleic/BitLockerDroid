@@ -202,7 +202,7 @@ class BitLockerCoreService : Service() {
             Thread {
                 try {
                     if (devPath != null) {
-                        val res = UnlockManager.safeEject(devPath)
+                        val res = UnlockManager.safeEjectDevice(devPath)
                         val ejectRes = res.getOrNull()
                         val label = ejectRes?.label ?: getString(com.bitlockerdroid.R.string.notification_drive_title)
                         val msg = if (res.isFailure) {
@@ -223,12 +223,15 @@ class BitLockerCoreService : Service() {
                             ).show()
                         }
                     } else {
-                        val failure = UnlockManager.safeEjectAll().firstOrNull { it.isFailure }
+                        val results = UnlockManager.safeEjectAll()
+                        val stopped = results.isNotEmpty() && results.all {
+                            it.getOrNull()?.status == EjectStatus.DISK_SPUN_DOWN
+                        }
                         Handler(Looper.getMainLooper()).post {
                             android.widget.Toast.makeText(
                                 applicationContext,
-                                if (failure == null) getString(com.bitlockerdroid.R.string.notification_eject_finished)
-                                else getString(com.bitlockerdroid.R.string.safe_eject_failed, failure.exceptionOrNull()?.message ?: ""),
+                                if (stopped) getString(com.bitlockerdroid.R.string.notification_eject_finished)
+                                else getString(com.bitlockerdroid.R.string.notification_eject_incomplete),
                                 android.widget.Toast.LENGTH_LONG
                             ).show()
                         }

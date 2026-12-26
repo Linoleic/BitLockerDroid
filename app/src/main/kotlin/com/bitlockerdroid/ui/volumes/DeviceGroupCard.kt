@@ -459,7 +459,11 @@ fun DeviceGroupCard(
         }
 
         diskOperation?.let { VolumeOperationStatus(it) }
-        if (canEjectDevice && !group.hasUnlocked) {
+        if (canEjectDevice && group.hasUnencrypted) {
+            Text(stringResource(R.string.mixed_disk_eject_hint),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp))
+        } else if (canEjectDevice && !group.hasUnlocked) {
             Text(stringResource(R.string.closed_device_eject_hint),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp))
