@@ -31,6 +31,9 @@ class UsbMountSnapshotTest {
     @Test fun mixedDiskBlocksAllItsPartitionsButNotTheOtherHubPort() {
         val view = snapshot(listOf("nt", "EX", "FP"), *mounts.toTypedArray())
         assertEquals(setOf("/dev/block/sdg"), view.mountedDisks)
+        assertEquals(true, view.ownsDisk(p202, "/dev/block/sdg", links::get))
+        assertEquals(false, view.ownsDisk(lexar, "/dev/block/sdg", links::get))
+        assertEquals(false, view.ownsDisk(p202, "/dev/block/sdh", links::get))
         assertEquals(State.MOUNTED, view.state(p202, links::get))
         assertEquals(State.FREE, view.state(lexar, links::get))
     }
