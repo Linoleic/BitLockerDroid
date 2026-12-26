@@ -20,3 +20,6 @@
 -keep class com.bitlockerdroid.cli.Bld {
     public static void main(java.lang.String[]);
 }
+
+# Shizuku constructs this Binder implementation in a separate shell process.
+-keep class com.bitlockerdroid.service.ShizukuVolumeService { public <init>(); }

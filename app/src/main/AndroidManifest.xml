@@ -15,6 +15,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.google.android.documentsui" />
         <package android:name="com.android.documentsui" />
         <intent>
@@ -38,6 +39,13 @@
         android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.BitLockerDroid"
         tools:targetApi="33">
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <activity
             android:name=".ui.UnlockDialogActivity"
