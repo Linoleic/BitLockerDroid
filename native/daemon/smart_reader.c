@@ -934,9 +934,12 @@ int scsi_spindown_device(const char *dev_path) {
     // Step 1: System-wide sync and block buffer flush
     sync();
 
-    int fd = open(actual_dev, O_RDWR | O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) {
-        fd = open(actual_dev, O_RDONLY | O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW);
+    // Hold an exclusive whole-disk claim through flush and STOP. A partition
+    // may have been remounted since Android reported the last unmount.
+    const int flags = O_EXCL | O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW;
+    int fd = open(actual_dev, O_RDWR | flags);
+    if (fd < 0 && (errno == EROFS || errno == EACCES)) {
+        fd = open(actual_dev, O_RDONLY | flags);
     }
     if (fd < 0) {
         return -errno != 0 ? -errno : -ENODEV;
