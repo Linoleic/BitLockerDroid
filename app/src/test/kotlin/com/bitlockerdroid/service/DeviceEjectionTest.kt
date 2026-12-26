@@ -49,4 +49,21 @@ class DeviceEjectionTest {
             { fail("Already closed") }, { events += it })
         assertEquals(listOf("/dev/block/sda"), events)
     }
+
+    @Test fun ejectAllGroupsSessionsAndStopsOnAnUnconfirmedResult() {
+        val sessions = listOf("usb://2/p1", "usb://2/p2", "usb://3/p1", "usb://4/p1")
+        val stopped = Result.success(EjectResult("ok", EjectStatus.DISK_SPUN_DOWN))
+        for (failure in listOf(Result.success(EjectResult("busy", EjectStatus.VOLUME_CLOSED_DISK_BUSY)),
+            Result.success(EjectResult("failed", EjectStatus.VOLUME_CLOSED_SPINDOWN_FAILED)),
+            Result.failure(IOException("sync failed")))) {
+            val seen = mutableListOf<String>()
+            val results = DeviceEjection.ejectAll(sessions, ::parent) {
+                seen += it
+                if (it == "usb://3") failure else stopped
+            }
+            assertEquals(listOf("usb://2", "usb://3"), seen)
+            assertEquals(listOf(stopped, failure), results)
+        }
+        assertEquals(3, DeviceEjection.ejectAll(sessions, ::parent) { stopped }.size)
+    }
 }
