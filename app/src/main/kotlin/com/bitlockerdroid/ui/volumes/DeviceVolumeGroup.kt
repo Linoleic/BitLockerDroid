@@ -2,6 +2,7 @@ package com.bitlockerdroid.ui.volumes
 
 import androidx.compose.runtime.Immutable
 import com.bitlockerdroid.service.DetectedVolume
+import com.bitlockerdroid.service.SystemDiskInventory
 import com.bitlockerdroid.service.UnencryptedVolume
 import com.bitlockerdroid.service.UnlockedVolume
 import com.bitlockerdroid.util.DeviceIdentity
@@ -22,10 +23,14 @@ data class DeviceVolumeGroup(
     val usbDeviceId: Int? = null,
     val unlockedVolumes: List<UnlockedVolume> = emptyList(),
     val detectedVolumes: List<DetectedVolume> = emptyList(),
-    val unencryptedVolumes: List<UnencryptedVolume> = emptyList()
+    val unencryptedVolumes: List<UnencryptedVolume> = emptyList(),
+    val unidentified: List<SystemDiskInventory.Partition> = emptyList()
 ) {
     val totalVolumeCount: Int
-        get() = unlockedVolumes.size + detectedVolumes.size + unencryptedVolumes.size
+        get() = unlockedVolumes.size + detectedVolumes.size + unencryptedVolumes.size + unidentified.size
+
+    val mountedOnly: Boolean
+        get() = !hasUnlocked && !hasDetected && unencryptedVolumes.any { it.systemDisk?.capacity == 0L }
 
     val hasUnlocked: Boolean
         get() = unlockedVolumes.isNotEmpty()
@@ -91,7 +96,14 @@ object DeviceGroupBuilder {
                 compareVolumeOrder(a.blockDevice ?: a.mountPath, a.partitionIndex, b.blockDevice ?: b.mountPath, b.partitionIndex)
             }
 
-            val devInfo = DeviceIdentity.queryDeviceInfo(diskNode)
+            val inventory = holder.unencrypted.firstNotNullOfOrNull { it.systemDisk?.takeIf { disk -> disk.path == diskNode } }
+            val devInfo = if (inventory == null) DeviceIdentity.queryDeviceInfo(diskNode)
+                else DeviceIdentity.DeviceInfo(model = inventory.name, sizeBytes = inventory.capacity)
+            val represented = holder.unlocked.map { it.partitionIndex } +
+                holder.detected.map { it.partitionIndex } + holder.unencrypted.map { it.partitionIndex }
+            val unidentified = if (inventory != null && represented.all { it > 0 }) {
+                inventory.partitions.filterNot { it.index in represented }
+            } else emptyList()
             val deviceName = when {
                 devInfo.friendlyName.isNotBlank() && devInfo.friendlyName != "USB Storage Device" -> devInfo.friendlyName
                 holder.fallbackDeviceName.isNotBlank() -> holder.fallbackDeviceName
@@ -103,7 +115,7 @@ object DeviceGroupBuilder {
                     holder.detected.sumOf { it.capacity } +
                     holder.unencrypted.sumOf { it.totalBytes }
 
-            val totalCapacity = if (devInfo.sizeBytes > 0L) devInfo.sizeBytes else partitionSumBytes
+            val totalCapacity = if (devInfo.sizeBytes > 0L || inventory != null) devInfo.sizeBytes else partitionSumBytes
             val uniqueKey = if (diskNode.startsWith("storage:")) {
                 diskNode
             } else {
@@ -124,7 +136,8 @@ object DeviceGroupBuilder {
                         ?.removePrefix("usb://")?.substringBefore('/')?.toIntOrNull(),
                     unlockedVolumes = holder.unlocked.toList(),
                     detectedVolumes = holder.detected.toList(),
-                    unencryptedVolumes = holder.unencrypted.toList()
+                    unencryptedVolumes = holder.unencrypted.toList(),
+                    unidentified = unidentified
                 )
             )
         }

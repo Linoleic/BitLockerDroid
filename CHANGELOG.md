@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### 中文
 
+#### 新增
+
+- 免 Root 模式可查看系统占用磁盘的分区布局。切换模式后，同一次连接中由 Root 识别的 BitLocker 分区会保留标记。
+
 #### 变更
 
 - 从 Root 切换到免 Root 前，对需要交接的 UAS 磁盘单独同步缓存。同步失败时保留原模式。
@@ -19,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 免 Root 模式不再接管系统已挂载的磁盘。无法确认挂载归属时暂停接管并提示。
 
 ### English
+
+#### Added
+
+- Non-root mode shows available partition details for disks managed by Android. BitLocker labels from a Root scan remain visible for the same connection.
 
 #### Changed
 

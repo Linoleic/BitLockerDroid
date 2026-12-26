@@ -573,12 +573,17 @@
     <string name="smart_raw_data_copy">Copy Raw Data</string>
 
     <!-- Device Classification & Grouping -->
+    <string name="device_group_mounted_only">Showing mounted volumes only (%1$d)</string>
     <string name="device_group_partitions_count">%1$d Partitions</string>
     <string name="device_group_partition_single">1 Partition</string>
     <string name="device_group_locked_header">BitLocker Locked Partitions</string>
     <string name="device_group_unlocked_header">Unlocked partitions</string>
     <string name="device_group_unencrypted_header">Native Storage Partitions</string>
     <string name="device_smart_telemetry_btn">Disk Health</string>
+    <string name="partition_system_bitlocker">BitLocker · System managed</string>
+    <string name="partition_system_bitlocker_help">The last Root scan identified this partition as BitLocker. Switch to Root to unlock it while Android uses the disk.</string>
+    <string name="partition_unidentified">Unidentified</string>
+    <string name="partition_unidentified_help">Android is managing this disk. Switch to Root to check this partition for BitLocker.</string>
     <string name="partition_number_format">Partition %1$d</string>
     <string name="partition_number_with_node">Partition %1$d · %2$s</string>
     <string name="authorization_checking">Checking…</string>

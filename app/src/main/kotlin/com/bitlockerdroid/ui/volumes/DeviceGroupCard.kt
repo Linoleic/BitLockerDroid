@@ -96,7 +96,9 @@ fun DeviceGroupCard(
         if (group.totalCapacityBytes > 0L) DeviceIdentity.formatSize(group.totalCapacityBytes) else null
     }
 
-    val partitionCountText = if (group.totalVolumeCount <= 1) {
+    val partitionCountText = if (group.mountedOnly) {
+        stringResource(R.string.device_group_mounted_only, group.unencryptedVolumes.size)
+    } else if (group.totalVolumeCount <= 1) {
         stringResource(R.string.device_group_partition_single)
     } else {
         stringResource(R.string.device_group_partitions_count, group.totalVolumeCount)
@@ -541,6 +543,23 @@ fun DeviceGroupCard(
                     }
                 }
 
+                group.unidentified.forEach { part ->
+                    if (selection == null || selection == part.node) {
+                        key(part.node) {
+                            OutlinedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        stringResource(R.string.partition_number_with_node, part.index, part.node) +
+                                            (if (part.bytes > 0) " · " + DeviceIdentity.formatSize(part.bytes) else ""),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(stringResource(if (part.previouslyBitLocker) R.string.partition_system_bitlocker_help else R.string.partition_unidentified_help),
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
                 // 3. Unencrypted Volumes
                 if (group.hasUnencrypted) {
                     if (selection == null && (group.hasDetected || group.hasUnlocked)) {

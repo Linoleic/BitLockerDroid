@@ -573,12 +573,17 @@
     <string name="smart_raw_data_copy">复制原始数据</string>
 
     <!-- Device Classification & Grouping -->
+    <string name="device_group_mounted_only">仅显示已挂载卷（%1$d 个）</string>
     <string name="device_group_partitions_count">%1$d 个分区</string>
     <string name="device_group_partition_single">1 个分区</string>
     <string name="device_group_locked_header">待解锁加密分区</string>
     <string name="device_group_unlocked_header">已解锁分区</string>
     <string name="device_group_unencrypted_header">原生存储分区</string>
     <string name="device_smart_telemetry_btn">磁盘健康</string>
+    <string name="partition_system_bitlocker">BitLocker · 系统占用</string>
+    <string name="partition_system_bitlocker_help">上次 Root 扫描识别为 BitLocker 分区。系统正在使用此磁盘，请切换到 Root 模式解锁。</string>
+    <string name="partition_unidentified">未识别</string>
+    <string name="partition_unidentified_help">此磁盘由系统管理。切换到 Root 模式可检查该分区是否已使用 BitLocker 加密。</string>
     <string name="partition_number_format">分区 %1$d</string>
     <string name="partition_number_with_node">分区 %1$d · %2$s</string>
     <string name="authorization_checking">检测中…</string>

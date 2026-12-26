@@ -127,6 +127,11 @@ private fun partitionRows(
         rows += PartitionRow(volume.id, volume.partitionIndex, title, volume.totalBytes,
             stringResource(R.string.unencrypted_volume_status))
     }
+    for (part in group.unidentified) {
+        rows += PartitionRow(part.node, part.index,
+            stringResource(R.string.partition_number_format, part.index), part.bytes,
+            stringResource(if (part.previouslyBitLocker) R.string.partition_system_bitlocker else R.string.partition_unidentified))
+    }
     // A locked partition changes lists during unlock but keeps its place and selection.
     return rows.sortedWith(compareBy<PartitionRow> { if (it.index > 0) it.index else Int.MAX_VALUE }.thenBy { it.id })
 }
