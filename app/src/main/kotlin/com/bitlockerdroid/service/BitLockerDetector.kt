@@ -156,7 +156,8 @@ object BitLockerDetector {
         UnlockManager.forgetDetectedMissing(allPresentNodes)
 
         // Scan for unencrypted volumes mounted natively by Android OS
-        val unencryptedVols = scanUnencryptedVolumes(context)
+        val mounted = scanUnencryptedVolumes(context)
+        val unencryptedVols = if (useRoot) mounted else SystemDiskInventory.attach(context, mounted)
         UnlockManager.updateUnencryptedVolumes(unencryptedVols)
 
         LogFile.write("app", "scanAndDetect done, BitLocker found=$found, unencrypted found=${unencryptedVols.size}")

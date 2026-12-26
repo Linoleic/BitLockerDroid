@@ -9,28 +9,39 @@ import java.io.IOException
 
 /** A single observation, never cached across scans or permission dialogs. */
 internal class UsbMountSnapshot private constructor(
-    private val ports: Set<String>,
-    val mountedDisks: Set<String>,
+    private val diskPorts: Map<String, String>,
     private val unresolved: Boolean
 ) {
+    val mountedDisks: Set<String> get() = diskPorts.keys
+
     enum class State { FREE, MOUNTED, UNKNOWN }
 
     fun state(deviceName: String, readLink: (String) -> String? = ::sysLink): State {
-        if (ports.isEmpty()) return if (unresolved) State.UNKNOWN else State.FREE
-        // usbfs device nodes use major 189 and 128 minors per bus. Compare the
-        // physical port, not a VID/PID, a volume label or a SCSI disk number.
-        val address = usbPath.matchEntire(deviceName) ?: return State.UNKNOWN
-        val bus = address.groupValues[1].toInt()
-        val dev = address.groupValues[2].toInt()
-        if (bus < 1 || dev !in 1..127) return State.UNKNOWN
-        val minor = (bus - 1) * 128 + dev - 1
-        val port = readLink("/sys/dev/char/189:$minor")?.substringAfterLast('/')
-        if (port == null || !usbPort.matches(port) || !port.startsWith("$bus-")) return State.UNKNOWN
+        if (diskPorts.isEmpty()) return if (unresolved) State.UNKNOWN else State.FREE
+        val port = portOf(deviceName, readLink) ?: return State.UNKNOWN
         return when {
-            port in ports -> State.MOUNTED
+            port in diskPorts.values -> State.MOUNTED
             unresolved -> State.UNKNOWN
             else -> State.FREE
         }
+    }
+
+    fun ownsDisk(deviceName: String, disk: String, readLink: (String) -> String? = ::sysLink): Boolean {
+        val port = diskPorts[disk] ?: return false
+        return portOf(deviceName, readLink) == port
+    }
+
+    private fun portOf(deviceName: String, readLink: (String) -> String?): String? {
+        // usbfs device nodes use major 189 and 128 minors per bus. Compare the
+        // physical port, not a VID/PID, a volume label or a SCSI disk number.
+        val address = usbPath.matchEntire(deviceName) ?: return null
+        val bus = address.groupValues[1].toInt()
+        val dev = address.groupValues[2].toInt()
+        if (bus < 1 || dev !in 1..127) return null
+        val minor = (bus - 1) * 128 + dev - 1
+        val port = readLink("/sys/dev/char/189:$minor")?.substringAfterLast('/')
+        if (port == null || !usbPort.matches(port) || !port.startsWith("$bus-")) return null
+        return port
     }
 
     companion object {
@@ -40,7 +51,7 @@ internal class UsbMountSnapshot private constructor(
         private val blockNode = Regex("""/dev/block/(sd[a-z]+[0-9]*|mmcblk[0-9]+(?:p[0-9]+)?)""")
         private val activeStates = setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY,
             Environment.MEDIA_CHECKING, Environment.MEDIA_EJECTING)
-        private val unknown = UsbMountSnapshot(emptySet(), emptySet(), true)
+        private val unknown = UsbMountSnapshot(emptyMap(), true)
 
         private fun sysLink(path: String): String? = try { Os.readlink(path) } catch (_: Exception) { null }
 
@@ -57,8 +68,7 @@ internal class UsbMountSnapshot private constructor(
         internal fun parse(ids: List<String?>, lines: Sequence<String>, readLink: (String) -> String?): UsbMountSnapshot {
             val missing = ids.filterNotNull().map { it.lowercase() }.toMutableSet()
             var uncertain = ids.any { it.isNullOrBlank() }
-            val ports = mutableSetOf<String>()
-            val disks = mutableSetOf<String>()
+            val diskPorts = mutableMapOf<String, String>()
             for (line in lines) {
                 val fields = line.split(' ', limit = 3)
                 if (fields.size < 3) continue
@@ -81,13 +91,12 @@ internal class UsbMountSnapshot private constructor(
                 }
                 val port = link.substringBefore("/block/").split('/').lastOrNull(usbPort::matches)
                 if (port != null) {
-                    ports.add(port)
-                    disks.add("/dev/block/$disk")
+                    diskPorts["/dev/block/$disk"] = port
                 } else if (!disk.startsWith("mmcblk") || !link.contains("/mmc_host/")) {
                     uncertain = true
                 }
             }
-            return UsbMountSnapshot(ports, disks, uncertain || missing.isNotEmpty())
+            return UsbMountSnapshot(diskPorts, uncertain || missing.isNotEmpty())
         }
     }
 }

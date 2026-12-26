@@ -1024,14 +1024,15 @@ object UnlockManager {
             if (PreferenceHelper.useRootAccess && !targetRoot) {
                 // closeVolume returns closed volumes to detected. Include those on retry
                 // even if an earlier switch closed every session before a sync failed.
-                val disks = synchronized(lock) { detected.keys.toList() }
-                    .filter { it.startsWith("/dev/block/") }
-                    .map(DeviceIdentity::resolveParentDiskNode).distinct()
-                val systemDisks = UsbMountSnapshot.read(com.bitlockerdroid.util.ContextProvider.app).mountedDisks
+                val blockPaths = synchronized(lock) { detected.keys.filter { it.startsWith("/dev/block/") }.toSet() }
+                val disks = blockPaths.map(DeviceIdentity::resolveParentDiskNode).distinct()
+                val context = com.bitlockerdroid.util.ContextProvider.app
+                val snapshot = UsbMountSnapshot.read(context)
+                SystemDiskInventory.rememberBeforeSwitch(context, snapshot, blockPaths)
                 for (disk in disks) {
                     // No driver handoff for mounted disks. All app sessions were synced
                     // above, and the system retains its own filesystem and block cache.
-                    if (disk in systemDisks) {
+                    if (disk in snapshot.mountedDisks) {
                         LogFile.write("app", "USB handoff: leaving mounted $disk with Android")
                         continue
                     }
@@ -1632,5 +1633,6 @@ data class UnencryptedVolume(
     val uuid: String? = null,
     val blockDevice: String? = null,
     val partitionIndex: Int = 0,
-    val partitionName: String = ""
+    val partitionName: String = "",
+    val systemDisk: SystemDiskInventory? = null
 )
