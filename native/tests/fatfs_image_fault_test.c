@@ -108,6 +108,13 @@ static int append(FATFS *fs, const char *fault) {
     FRESULT first = f_sync(&file);
     assert(injected == (directory || barrier));
     assert(first == (injected ? FR_DISK_ERR : FR_OK));
+    if (injected) {
+        assert(file.flag & FA_MODIFIED);
+        if (barrier) {
+            assert(f_sync(&file) == FR_OK);
+            assert(!(file.flag & FA_MODIFIED));
+        }
+    }
     assert(f_close(&file) == FR_OK);
     int dirty = fs->wflag;
     assert(f_mount(NULL, "0:", 0) == FR_OK);
@@ -118,13 +125,11 @@ static int append(FATFS *fs, const char *fault) {
     assert(n == f_size(&file) && !memcmp(data, actual, n));
     assert(f_close(&file) == FR_OK && f_mount(NULL, "0:", 0) == FR_OK);
     printf("bytes=%u barriers=%d ", n, barriers);
-    if (barrier) {
-        assert(!dirty && n == sizeof data && barriers >= 1);
-        return check_case("CTRL_SYNC retry", barriers == 1);
-    }
-    int lost = directory && dirty && n == 512 && writes == 1;
-    assert(lost || (!dirty && n == sizeof data && (!directory || writes == 2)));
-    return check_case(fault, lost);
+    assert(!dirty && n == sizeof data);
+    if (barrier) assert(barriers == 2);
+    if (directory) assert(writes == 2);
+    printf("PASS %s\n", fault);
+    return 0;
 }
 
 int main(int argc, char **argv) {

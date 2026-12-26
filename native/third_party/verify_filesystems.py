@@ -39,6 +39,9 @@ def fatfs(directory):
         for patch in ("ff16p1.diff", "ff16p2.diff"):
             subprocess.run(["patch", "--batch", "--fuzz=0", "ff.c"], cwd=tmp,
                            input=lf((directory / patch).read_bytes()), check=True)
+        for patch in sorted((ROOT / "patches/fatfs").glob("*.patch")):
+            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "ff.c"],
+                           cwd=tmp, input=lf(patch.read_bytes()), check=True)
         files["ff.c"] = source.read_bytes()
     config = files["ffconf.h"].decode()
     for key, value in FAT_OPTIONS.items():

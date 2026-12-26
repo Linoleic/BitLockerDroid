@@ -3,3 +3,4 @@ app/src/main/assets/bld text eol=lf
 native/third_party/fatfs/* -text whitespace=cr-at-eol
 # Preserve upstream indentation in NTFS-3G 2026.12.17.
 native/third_party/libntfs-3g/src/attrib.c whitespace=-space-before-tab
+native/third_party/patches/**/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
