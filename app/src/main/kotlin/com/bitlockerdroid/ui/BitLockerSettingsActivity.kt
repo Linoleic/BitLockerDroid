@@ -677,48 +677,34 @@ class BitLockerSettingsActivity : FragmentActivity() {
     private fun openUnencryptedVolumeInFiles(volume: UnencryptedVolume) {
         LogFile.write("app", "open unencrypted volume requested for ${volume.mountPath} (uuid=${volume.uuid})")
         val sm = getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager
-        val vol = sm?.storageVolumes?.firstOrNull { it.uuid == volume.uuid }
-        var launched = false
-        if (vol != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val intent = vol.createOpenDocumentTreeIntent()
-                startActivity(intent)
-                launched = true
-            } catch (e: Exception) {
-                LogFile.write("app", "createOpenDocumentTreeIntent failed: ${e.message}")
-            }
+        val vol = sm?.storageVolumes?.singleOrNull {
+            volume.uuid != null && it.uuid == volume.uuid && it.isRemovable &&
+                it.state in setOf(android.os.Environment.MEDIA_MOUNTED, android.os.Environment.MEDIA_MOUNTED_READ_ONLY)
         }
-        if (!launched && volume.uuid != null) {
-            val rootUri = DocumentsContract.buildRootUri("com.android.externalstorage.documents", volume.uuid)
-            val knownPackages = listOf("com.google.android.documentsui", "com.android.documentsui")
-            for (pkg in knownPackages) {
-                val candidateIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setPackage(pkg)
-                    setDataAndType(rootUri, DocumentsContract.Root.MIME_TYPE_ITEM)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (candidateIntent.resolveActivity(packageManager) != null) {
-                    startActivity(candidateIntent)
-                    launched = true
-                    break
-                }
-            }
-            if (!launched) {
+        if (vol != null) {
+            val root = DocumentsContract.buildRootUri("com.android.externalstorage.documents", volume.uuid!!)
+            // Browse the selected volume directly. Do not send its URI to arbitrary VIEW handlers.
+            for (pkg in listOf("com.google.android.documentsui", "com.android.documentsui")) {
                 try {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(rootUri, DocumentsContract.Root.MIME_TYPE_ITEM)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    startActivity(intent)
-                    launched = true
-                } catch (e: Exception) {
-                    LogFile.write("app", "open Root URI failed: ${e.message}")
+                    startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setPackage(pkg)
+                        setDataAndType(root, DocumentsContract.Root.MIME_TYPE_ITEM)
+                    })
+                    return
+                } catch (_: android.content.ActivityNotFoundException) {
+                    continue
+                } catch (_: SecurityException) {
+                    continue
                 }
             }
+            try {
+                startActivity(vol.createOpenDocumentTreeIntent())
+                return
+            } catch (e: Exception) {
+                LogFile.write("app", "Open mounted volume failed: ${e.javaClass.simpleName}")
+            }
         }
-        if (!launched) {
-            Toast.makeText(this, R.string.open_failed, Toast.LENGTH_SHORT).show()
-        }
+        Toast.makeText(this, R.string.open_failed, Toast.LENGTH_SHORT).show()
     }
 
     private fun formatLogForDisplay(rawText: String): String {
