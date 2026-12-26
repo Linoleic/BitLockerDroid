@@ -34,6 +34,7 @@ import com.bitlockerdroid.service.SavedCredentialAccess
 import com.bitlockerdroid.service.EjectStatus
 import com.bitlockerdroid.service.UnencryptedVolume
 import com.bitlockerdroid.service.UnlockManager
+import com.bitlockerdroid.service.UsbTakeover
 import com.bitlockerdroid.service.UnlockedVolume
 import com.bitlockerdroid.service.VirtualStorageMountManager
 import com.bitlockerdroid.ui.dialogs.ConnectionAuthorizationDialog
@@ -984,8 +985,20 @@ fun MainAppScreen(
                 val savedCredentialGuids = remember(rememberedCredentials) {
                     rememberedCredentials.mapNotNull { it.id.takeIf { id -> id.isNotBlank() }?.lowercase() }.toSet()
                 }
+                val takeover by UsbTakeover.state.collectAsState()
                 Column(Modifier.fillMaxSize()) {
-                    if (authorization.blockedCount > 0 || authorization.state == AuthorizationState.REQUIRED || authorization.state == AuthorizationState.ERROR) {
+                    if (takeover.phase == UsbTakeover.Phase.RECOVERY) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.takeover_recovery, takeover.name),
+                                    Modifier.weight(1f).padding(vertical = 8.dp))
+                                TextButton(onClick = openConnectionAuthorization) {
+                                    Text(stringResource(R.string.connection_authorization_title))
+                                }
+                            }
+                        }
+                    } else if (authorization.blockedCount > 0 || authorization.state == AuthorizationState.REQUIRED || authorization.state == AuthorizationState.ERROR) {
                         AccessNotice(useRootAccess, authorization, openConnectionAuthorization)
                     }
                     VolumesTabContent(
