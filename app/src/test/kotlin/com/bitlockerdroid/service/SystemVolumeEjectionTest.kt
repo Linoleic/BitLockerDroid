@@ -227,4 +227,25 @@ class SystemVolumeEjectionTest {
         valid.eject()
         assertEquals("STOP", valid.events.last())
     }
+
+    @Test fun remountChecksConfirmedTargetAndRestoresAfterPartialFailure() {
+        val rig = writable()
+        val expected = ids.associateWith { "UUID" + it.takeLast(3) }
+        assertThrows(IllegalStateException::class.java) { rig.plan().remount(124, expected) }
+        assertThrows(IllegalStateException::class.java) { rig.plan().remount(123, expected - ids.first()) }
+        assertThrows(IllegalStateException::class.java) { Rig().plan().remount(123, expected) }
+        assertTrue(rig.events.isEmpty())
+        rig.failure = "sm unmount ${ids[1]}"
+        assertThrows(IllegalStateException::class.java) { rig.plan().remount(123, expected) }
+        assertEquals("sm mount ${ids.first()}", rig.events.last())
+        assertEquals(ids.toSet(), rig.mounted)
+    }
+
+    @Test fun completeRemountNeverRequestsPhysicalEjectOrAnUnrelatedVolume() {
+        val rig = writable()
+        val expected = ids.associateWith { "UUID" + it.takeLast(3) }
+        rig.plan().remount(123, expected)
+        assertEquals(listOf("sync") + ids.map { "sm unmount $it" } + ids.map { "sm mount $it" }, rig.events)
+        assertEquals(ids.toSet(), rig.mounted)
+    }
 }
