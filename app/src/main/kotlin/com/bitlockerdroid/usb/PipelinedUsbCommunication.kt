@@ -9,11 +9,12 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 /** Synchronous USB Bulk-Only Transport (BOT) communication, capped at 16KB per transfer. */
-class PipelinedUsbCommunication(
+class PipelinedUsbCommunication internal constructor(
     private val deviceConnection: UsbDeviceConnection,
     override val usbInterface: UsbInterface,
     override val inEndpoint: UsbEndpoint,
-    override val outEndpoint: UsbEndpoint
+    override val outEndpoint: UsbEndpoint,
+    private val claimGuard: UsbClaimGuard
 ) : UsbCommunication {
 
     companion object {
@@ -61,7 +62,7 @@ class PipelinedUsbCommunication(
 
     init {
         Log.i(TAG, "Claiming BOT interface ${usbInterface.id} before selecting alternate")
-        val claimed = deviceConnection.claimInterface(usbInterface, true)
+        val claimed = claimGuard.claim { deviceConnection.claimInterface(usbInterface, true) }
         if (!claimed) {
             throw IOException("Could not claim USB interface ${usbInterface.id}")
         }
@@ -137,6 +138,7 @@ class PipelinedUsbCommunication(
     @Synchronized
     override fun resetDevice() {
         if (isClosed) throw IOException("Device connection is closed")
+        claimGuard.checkAvailable()
         Log.i(TAG, "Resetting USB device interface ${usbInterface.id}")
         try {
             deviceConnection.releaseInterface(usbInterface)
@@ -145,7 +147,7 @@ class PipelinedUsbCommunication(
         if (!resetOk) {
             Log.w(TAG, "nativeResetDevice returned false")
         }
-        val claimOk = deviceConnection.claimInterface(usbInterface, true)
+        val claimOk = claimGuard.claim { deviceConnection.claimInterface(usbInterface, true) }
         if (!claimOk) {
             throw IOException("Could not reclaim interface after reset")
         }

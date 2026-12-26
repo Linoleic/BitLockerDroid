@@ -16,6 +16,7 @@ import com.bitlockerdroid.util.PreferenceHelper
 import com.bitlockerdroid.util.LogFile
 import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.RootAccess
+import com.bitlockerdroid.usb.UsbMountSnapshot
 
 /**
  * Orchestrates the unlock flow: holds the currently unlocked volumes, raises
@@ -1026,7 +1027,14 @@ object UnlockManager {
                 val disks = synchronized(lock) { detected.keys.toList() }
                     .filter { it.startsWith("/dev/block/") }
                     .map(DeviceIdentity::resolveParentDiskNode).distinct()
+                val systemDisks = UsbMountSnapshot.read(com.bitlockerdroid.util.ContextProvider.app).mountedDisks
                 for (disk in disks) {
+                    // No driver handoff for mounted disks. All app sessions were synced
+                    // above, and the system retains its own filesystem and block cache.
+                    if (disk in systemDisks) {
+                        LogFile.write("app", "USB handoff: leaving mounted $disk with Android")
+                        continue
+                    }
                     if (DeviceIdentity.detectUsbLink(disk)?.transport != "UAS") continue
                     check(!DeviceIdentity.isParentDiskInUseBySystem(disk)) { "USB disk still mounted: $disk" }
                     RootAccess.syncForUsbHandoff(disk)

@@ -20,7 +20,6 @@ import com.bitlockerdroid.util.DeviceIdentity
 import com.bitlockerdroid.util.LogFile
 import me.jahnen.libaums.core.driver.scsi.ScsiBlockDevice
 import me.jahnen.libaums.core.usb.UsbCommunication
-import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -151,109 +150,8 @@ object UsbStorageManager {
         val completed: Boolean,
     )
 
-    /**
-     * Checks whether this UsbDevice is currently mounted by Android system (vold)
-     * as an unencrypted volume (e.g. FAT32, exFAT, etc.).
-     * If mounted by system, it is guaranteed to be an unencrypted drive, and we must
-     * NOT request USB host permission or claim the interface.
-     */
-    fun isDeviceMountedBySystem(context: Context, device: UsbDevice): Boolean {
-        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? android.os.storage.StorageManager ?: return false
-        val mountedRemovableVolumes = sm.storageVolumes.filter {
-            it.isRemovable && (it.state == android.os.Environment.MEDIA_MOUNTED || it.state == android.os.Environment.MEDIA_MOUNTED_READ_ONLY)
-        }
-        if (mountedRemovableVolumes.isEmpty()) {
-            return false
-        }
-
-        // Correlate via sysfs
-        try {
-            val devParts = device.deviceName.split('/')
-            if (devParts.size >= 2) {
-                val targetBus = devParts[devParts.size - 2].toIntOrNull()
-                val targetDev = devParts.last().toIntOrNull()
-
-                val sysUsbDir = File("/sys/bus/usb/devices")
-                if (sysUsbDir.exists() && sysUsbDir.isDirectory) {
-                    val entries = sysUsbDir.listFiles() ?: emptyArray()
-                    for (entry in entries) {
-                        val busFile = File(entry, "busnum")
-                        val devFile = File(entry, "devnum")
-                        if (busFile.exists() && devFile.exists()) {
-                            val b = busFile.readText().trim().toIntOrNull()
-                            val d = devFile.readText().trim().toIntOrNull()
-                            if (b == targetBus && d == targetDev) {
-                                if (hasMountedBlockUnderSysfs(entry)) {
-                                    LogFile.write("app", "isDeviceMountedBySystem: sysfs matched mounted block device for ${device.deviceName}")
-                                    return true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            LogFile.write("app", "isDeviceMountedBySystem sysfs check error: ${e.message}")
-        }
-
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
-        val singleMassStorageDevice = usbManager?.deviceList?.values?.count { isMassStorageDevice(it) } == 1
-        if (singleMassStorageDevice) {
-            val devDesc = "${device.manufacturerName.orEmpty()} ${device.productName.orEmpty()}".trim().lowercase()
-            for (vol in mountedRemovableVolumes) {
-                val vDesc = vol.getDescription(context)?.trim()?.lowercase().orEmpty()
-                if (vDesc.isNotEmpty() && devDesc.isNotEmpty() && (devDesc.contains(vDesc) || vDesc.contains(devDesc))) {
-                    LogFile.write("app", "isDeviceMountedBySystem: description matched '$vDesc' with '$devDesc'")
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
-
-    private fun hasMountedBlockUnderSysfs(usbDir: File): Boolean {
-        val mountedMinors = mutableSetOf<String>()
-        try {
-            File("/proc/mounts").forEachLine { line ->
-                if (line.contains("/mnt/media_rw/") || line.contains("/storage/")) {
-                    val first = line.substringBefore(' ').trim()
-                    if (first.contains("public:")) {
-                        val minor = first.substringAfter("public:").replace(',', ':')
-                        mountedMinors.add(minor)
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        fun checkDir(dir: File, depth: Int): Boolean {
-            if (depth > 6) return false
-            val files = dir.listFiles() ?: return false
-            for (f in files) {
-                if (f.name == "block" && f.isDirectory) {
-                    val blockDirs = f.listFiles() ?: continue
-                    for (b in blockDirs) {
-                        val devFile = File(b, "dev")
-                        if (devFile.exists() && mountedMinors.contains(devFile.readText().trim())) {
-                            return true
-                        }
-                        val subFiles = b.listFiles() ?: continue
-                        for (sub in subFiles) {
-                            val subDev = File(sub, "dev")
-                            if (subDev.exists() && mountedMinors.contains(subDev.readText().trim())) {
-                                return true
-                            }
-                        }
-                    }
-                } else if (f.isDirectory && !f.name.startsWith("ep_")) {
-                    if (checkDir(f, depth + 1)) return true
-                }
-            }
-            return false
-        }
-
-        return checkDir(usbDir, 0)
-    }
+    private fun canTakeOver(context: Context, device: UsbDevice): Boolean =
+        UsbMountSnapshot.read(context).state(device.deviceName) == UsbMountSnapshot.State.FREE
 
     fun onPermissionDenied(device: UsbDevice) {
         onPermissionResult(null, device, granted = false)
@@ -282,7 +180,7 @@ object UsbStorageManager {
                         it.deviceId !in deniedDeviceIds &&
                         it.deviceId !in nonBitLockerDeviceIds &&
                         !usbManager.hasPermission(it) &&
-                        !isDeviceMountedBySystem(context, it)
+                        canTakeOver(context, it)
                 }
                 .associateBy { it.deviceId }
         } catch (_: Exception) {
@@ -346,7 +244,11 @@ object UsbStorageManager {
         return null
     }
 
-    private fun dispatchPermissionRequest(context: Context, usbManager: UsbManager, device: UsbDevice) {
+    private fun dispatchPermissionRequest(context: Context, usbManager: UsbManager, device: UsbDevice): Boolean {
+        if (!canTakeOver(context, device)) {
+            permissionQueue.onResult(device.deviceId, emptyList(), dispatchNext = false)
+            return false
+        }
         LogFile.write("app", "Requesting USB permission for ${device.deviceName} (id=${device.deviceId}, vid=${device.vendorId}, pid=${device.productId})")
         val intent = Intent(ACTION_USB_PERMISSION).apply {
             setPackage(context.packageName)
@@ -358,6 +260,7 @@ object UsbStorageManager {
         }
         val pendingIntent = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
         usbManager.requestPermission(device, pendingIntent)
+        return true
     }
 
     /**
@@ -366,8 +269,8 @@ object UsbStorageManager {
     fun requestPermission(context: Context, device: UsbDevice) {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
         // An explicit retry must also lift scan suppression from an earlier denial.
+        if (usbManager.hasPermission(device) || !canTakeOver(context, device)) return
         deniedDeviceIds.remove(device.deviceId)
-        if (usbManager.hasPermission(device)) return
         dispatchPermissionRequest(context, usbManager, device)
     }
 
@@ -378,7 +281,7 @@ object UsbStorageManager {
                 .filter {
                     isMassStorageDevice(it) &&
                         it.deviceId !in ejectedDeviceIds &&
-                        !usbManager.hasPermission(it)
+                        !usbManager.hasPermission(it) && canTakeOver(context, it)
                 }
                 .associateBy { it.deviceId }
         } catch (_: Exception) {
@@ -390,8 +293,7 @@ object UsbStorageManager {
             deniedDeviceIds.remove(nextId)
         }
         val target = ungranted[nextId] ?: return false
-        dispatchPermissionRequest(context, usbManager, target)
-        return true
+        return dispatchPermissionRequest(context, usbManager, target)
     }
 
     /**
@@ -421,6 +323,7 @@ object UsbStorageManager {
         deniedDeviceIds.retainAll(currentDeviceIds)
         permissionQueue.retainAttached(currentDeviceIds)
         val ungrantedEligible = LinkedHashMap<Int, UsbDevice>()
+        val mounts = UsbMountSnapshot.read(context)
 
         for (device in deviceList.values) {
             if (!isMassStorageDevice(device)) continue
@@ -434,7 +337,8 @@ object UsbStorageManager {
             val cachedHolder = activeDevices[device.deviceId]
             if (cachedHolder?.hasCachedBitLockerPartitions == true) {
                 val cached = synchronized(scanLock) {
-                    if (cachedHolder.refreshSlots && activeDevices[device.deviceId] === cachedHolder) {
+                    if (cachedHolder.refreshSlots && activeDevices[device.deviceId] === cachedHolder &&
+                        mounts.state(device.deviceName) == UsbMountSnapshot.State.FREE) {
                         refreshIdleSlots(cachedHolder)
                     }
                     cachedHolder.partitions.toList().ifEmpty {
@@ -456,10 +360,10 @@ object UsbStorageManager {
                 continue
             }
 
-            // Check if Android OS has already mounted this device as an unencrypted volume
-            if (isDeviceMountedBySystem(context, device)) {
-                LogFile.write("app", "UsbStorageManager: device ${device.deviceName} ($devKey) is mounted by system as unencrypted volume. Leaving to OS.")
-                nonBitLockerDeviceIds.add(device.deviceId)
+            // A mounted sibling is a temporary ownership conflict, not proof of an empty disk.
+            val ownership = mounts.state(device.deviceName)
+            if (ownership != UsbMountSnapshot.State.FREE) {
+                LogFile.write("app", "USB takeover blocked for ${device.deviceName}: $ownership")
                 continue
             }
 
@@ -473,7 +377,7 @@ object UsbStorageManager {
 
             synchronized(scanLock) {
                 try {
-                    val holder = getOrCreateDeviceHolder(usbManager, device)
+                    val holder = getOrCreateDeviceHolder(context.applicationContext, usbManager, device)
                     if (holder == null) {
                         LogFile.write("app", "UsbStorageManager: failed to initialize SCSI driver for ${device.deviceName}")
                         return@synchronized
@@ -571,12 +475,14 @@ object UsbStorageManager {
         activeSessions.keys.any { it.startsWith("usb://$deviceId/") }
     }
 
-    private fun getOrCreateDeviceHolder(usbManager: UsbManager, device: UsbDevice): UsbDeviceConnectionHolder? {
+    private fun getOrCreateDeviceHolder(context: Context, usbManager: UsbManager, device: UsbDevice): UsbDeviceConnectionHolder? {
         activeDevices[device.deviceId]?.let { return it }
 
         val mscInfo = findMassStorageInterface(device) ?: return null
         val (iface, inEp, outEp) = mscInfo
 
+        val guard = UsbClaimGuard { UsbMountSnapshot.read(context).state(device.deviceName) }
+        guard.checkAvailable()
         val conn = usbManager.openDevice(device) ?: run {
             Log.e(TAG, "Failed to open UsbDeviceConnection for ${device.deviceName}")
             return null
@@ -587,7 +493,7 @@ object UsbStorageManager {
             Log.i(TAG, "Initializing PipelinedUsbCommunication for ${device.deviceName}")
             // A failed claim/alternate selection must not be bypassed by opening a
             // second connection. The outer failure handler owns cleanup of conn.
-            val communication = PipelinedUsbCommunication(conn, iface, inEp, outEp)
+            val communication = PipelinedUsbCommunication(conn, iface, inEp, outEp, guard)
             comm = communication
 
             val maxLun = communication.queryMaxLun()
