@@ -133,6 +133,7 @@
     <string name="volume_operation_stage_preparing">Preparing</string>
     <string name="volume_operation_stage_waiting_writes">Waiting for writes</string>
     <string name="volume_operation_stage_stopping_shares">Stopping shares</string>
+    <string name="volume_operation_stage_system_volumes">Syncing and unmounting Android volumes</string>
     <string name="volume_operation_stage_unmounting">Unmounting virtual storage</string>
     <string name="volume_operation_stage_syncing_volume">Syncing volume</string>
     <string name="volume_operation_stage_closing_volume">Closing volume</string>

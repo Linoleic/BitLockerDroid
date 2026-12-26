@@ -635,7 +635,8 @@ object UnlockManager {
         devicePath: String,
         stopPhysicalDisk: Boolean,
         postEjectNotification: Boolean,
-        operationKind: VolumeOperationKind = if (stopPhysicalDisk) VolumeOperationKind.EJECT else VolumeOperationKind.CLOSE
+        operationKind: VolumeOperationKind = if (stopPhysicalDisk) VolumeOperationKind.EJECT else VolumeOperationKind.CLOSE,
+        systemEject: SystemVolumeEjection? = null
     ): Result<EjectResult?> {
         val app = com.bitlockerdroid.util.ContextProvider.app
         val parentDisk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
@@ -736,6 +737,17 @@ object UnlockManager {
                         otherPath != devicePath && com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(otherPath) == parentDisk
                     }
 
+                    if (!hasOtherBitLockerSessions && systemEject != null) {
+                        progress.stage(VolumeOperationStage.RELEASING_SYSTEM_VOLUMES)
+                        systemEject.release { id, uuid ->
+                            // Broadcast scans can be deferred by the admission gate. Keep unrelated
+                            // volumes and their format hints intact, including on a partial failure.
+                            synchronized(lock) {
+                                unencrypted.removeAll { it.blockDevice == "/dev/block/vold/$id" && it.uuid == uuid }
+                            }
+                        }
+                        progress.stage(VolumeOperationStage.CHECKING_DISK)
+                    }
                     val hasSystemPartitionsInUse = com.bitlockerdroid.util.DeviceIdentity.isParentDiskInUseBySystem(
                         parentDiskNode = parentDisk,
                         excludeDevicePaths = if (stale != null) setOf(devicePath) else emptySet()
@@ -762,7 +774,7 @@ object UnlockManager {
                             } else if (com.bitlockerdroid.util.RootAccess.hasSu()) {
                                 physicalStage = VolumeOperationStage.SYNCING_AND_STOPPING_DEVICE
                                 progress.stage(physicalStage)
-                                com.bitlockerdroid.util.RootAccess.spindownDevice(devicePath)
+                                com.bitlockerdroid.util.RootAccess.spindownDevice(devicePath, systemEject?.diskInode)
                             } else {
                                 false
                             }
@@ -986,11 +998,15 @@ object UnlockManager {
                 val (open, known) = synchronized(lock) {
                     sessions.keys.toList() to (sessions.keys + detected.keys).distinct()
                 }
+                val systemEject = if (parent.startsWith("usb://")) null else {
+                    check(PreferenceHelper.useRootAccess && RootAccess.hasSu()) { "Root access required" }
+                    SystemVolumeEjection(parent)
+                }
                 DeviceEjection.eject(
                     devicePath, open, known,
                     com.bitlockerdroid.util.DeviceIdentity::resolveParentDiskNode,
                     closeVolume = { path -> closeVolume(path, false, false, VolumeOperationKind.EJECT).getOrThrow() },
-                    finishDevice = { disk -> checkNotNull(closeVolume(disk, true, true).getOrThrow()) }
+                    finishDevice = { disk -> checkNotNull(closeVolume(disk, true, true, systemEject = systemEject).getOrThrow()) }
                 )
             }
         }

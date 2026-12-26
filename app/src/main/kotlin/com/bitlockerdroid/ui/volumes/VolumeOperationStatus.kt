@@ -41,6 +41,7 @@ internal fun VolumeOperationStatus(
             VolumeOperationStage.UNMOUNTING -> R.string.volume_operation_stage_unmounting
             VolumeOperationStage.SYNCING_VOLUME -> R.string.volume_operation_stage_syncing_volume
             VolumeOperationStage.CLOSING_VOLUME -> R.string.volume_operation_stage_closing_volume
+            VolumeOperationStage.RELEASING_SYSTEM_VOLUMES -> R.string.volume_operation_stage_system_volumes
             VolumeOperationStage.CHECKING_DISK -> R.string.volume_operation_stage_checking_disk
             VolumeOperationStage.SYNCING_DEVICE -> R.string.volume_operation_stage_syncing_device
             VolumeOperationStage.STOPPING_DEVICE -> R.string.volume_operation_stage_stopping_device

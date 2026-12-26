@@ -543,7 +543,7 @@ object RootAccess {
      * Safely flushes caches, issues SCSI START STOP UNIT spindown, and offlines
      * the physical block device using bitlocker_io --spindown.
      */
-    fun spindownDevice(devicePath: String): Boolean {
+    fun spindownDevice(devicePath: String, expectedDiskInode: Long? = null): Boolean {
         DevicePathSecurity.requireValid(devicePath)
         if (!hasSu()) return false
         val daemonPath = try {
@@ -555,7 +555,12 @@ object RootAccess {
             return false
         }
 
-        val daemonRes = exec("'$daemonPath' --spindown '$devicePath'", 6000)
+        val guard = if (expectedDiskInode != null) {
+            require(devicePath.matches(Regex("/dev/block/sd[a-z]+")) && expectedDiskInode > 0)
+            val disk = devicePath.substringAfterLast('/')
+            """[ "$(stat -c %i /sys/block/$disk)" = "$expectedDiskInode" ] && """
+        } else ""
+        val daemonRes = exec("$guard'$daemonPath' --spindown '$devicePath'", 6000)
         if (daemonRes != null) {
             if (daemonRes.first == 0 && daemonRes.second.contains("\"success\":true")) {
                 Log.i(TAG, "spindownDevice succeeded via daemon for $devicePath")

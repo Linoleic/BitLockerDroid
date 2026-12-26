@@ -133,6 +133,7 @@
     <string name="volume_operation_stage_preparing">准备中</string>
     <string name="volume_operation_stage_waiting_writes">等待写入完成</string>
     <string name="volume_operation_stage_stopping_shares">正在停止共享</string>
+    <string name="volume_operation_stage_system_volumes">正在同步并卸载系统挂载卷</string>
     <string name="volume_operation_stage_unmounting">正在卸载虚拟存储</string>
     <string name="volume_operation_stage_syncing_volume">正在同步卷</string>
     <string name="volume_operation_stage_closing_volume">正在关闭卷</string>
