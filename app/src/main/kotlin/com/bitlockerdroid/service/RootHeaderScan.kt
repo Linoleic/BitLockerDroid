@@ -8,6 +8,7 @@ internal class RootHeaderScan(
     private val clockMs: () -> Long,
     private val failed: (String, String, Long) -> Unit
 ) {
+    val fileSystems = mutableMapOf<String, String>()
     private val stalled = mutableSetOf<String>()
     var incomplete = false
         private set
@@ -31,6 +32,7 @@ internal class RootHeaderScan(
         }
 
         val boot = load(0, 512) ?: return
+        MountedFileSystem.bootType(boot)?.let { fileSystems[path] = it }
         val signature = String(boot, 3, 8, Charsets.US_ASCII)
         if (signature != "-FVE-FS-" && signature != "MSWIN4.1") {
             accept(null)

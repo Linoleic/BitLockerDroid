@@ -1028,7 +1028,7 @@ object UnlockManager {
                 val disks = blockPaths.map(DeviceIdentity::resolveParentDiskNode).distinct()
                 val context = com.bitlockerdroid.util.ContextProvider.app
                 val snapshot = UsbMountSnapshot.read(context)
-                SystemDiskInventory.rememberBeforeSwitch(context, snapshot, blockPaths)
+                SystemDiskInventory.rememberBeforeSwitch(context, snapshot, blockPaths, unencryptedVolumes)
                 for (disk in disks) {
                     // No driver handoff for mounted disks. All app sessions were synced
                     // above, and the system retains its own filesystem and block cache.
@@ -1634,5 +1634,6 @@ data class UnencryptedVolume(
     val blockDevice: String? = null,
     val partitionIndex: Int = 0,
     val partitionName: String = "",
-    val systemDisk: SystemDiskInventory? = null
+    val systemDisk: SystemDiskInventory? = null,
+    val readOnly: Boolean = false
 )

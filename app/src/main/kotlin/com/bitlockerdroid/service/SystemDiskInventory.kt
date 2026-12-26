@@ -17,7 +17,7 @@ data class SystemDiskInventory(
     val capacity: Long,
     val partitions: List<Partition>
 ) {
-    data class Partition(val node: String, val index: Int, val bytes: Long, val previouslyBitLocker: Boolean = false)
+    data class Partition(val node: String, val index: Int, val bytes: Long, val previouslyBitLocker: Boolean = false, val fsType: String? = null)
 
     companion object {
         private val diskName = Regex("sd[a-z]+")
@@ -76,7 +76,8 @@ data class SystemDiskInventory(
 
         private fun cache(context: Context, disk: String) = File(context.cacheDir, "layout-$disk.txt")
 
-        internal fun rememberBeforeSwitch(context: Context, snapshot: UsbMountSnapshot, bitLockerPaths: Set<String>) {
+        internal fun rememberBeforeSwitch(context: Context, snapshot: UsbMountSnapshot, bitLockerPaths: Set<String>,
+                                          mounted: List<UnencryptedVolume>) {
             if (snapshot.mountedDisks.isEmpty()) return
             runCatching {
                 val devices = context.getSystemService(UsbManager::class.java)?.deviceList?.values.orEmpty()
@@ -95,7 +96,10 @@ data class SystemDiskInventory(
                     val expected = nodes.toSet() + disk
                     val rows = lines.map { it.trim().split(whitespace).joinToString(" ") }
                         .filter { it.substringAfterLast(' ') in expected }
-                    file.writeText(listOf(id, encrypted.joinToString(",") { it.node }).plus(rows).plus("end").joinToString("\n"))
+                    val types = mounted.filter { it.partitionName in nodes && it.fsType in setOf("NTFS", "exFAT", "FAT32") }
+                        .map { "${it.partitionName}:${it.fsType}" }
+                    val hints = encrypted.map { it.node } + types
+                    file.writeText(listOf(id, hints.joinToString(",")).plus(rows).plus("end").joinToString("\n"))
                 }
             }.onFailure { LogFile.write("app", "System partition snapshot unavailable: ${it.javaClass.simpleName}") }
         }
@@ -109,7 +113,10 @@ data class SystemDiskInventory(
             val layout = parse(live.path, live.name, rows.asSequence())
             if (layout.capacity <= 0 || (live.capacity > 0 && live != layout)) return live
             val encrypted = saved[1].split(',').toSet()
-            return layout.copy(partitions = layout.partitions.map { it.copy(previouslyBitLocker = it.node in encrypted) })
+            val types = encrypted.filter { ':' in it }.associate { it.substringBefore(':') to it.substringAfter(':') }
+            return layout.copy(partitions = layout.partitions.map {
+                it.copy(previouslyBitLocker = it.node in encrypted, fsType = types[it.node])
+            })
         }
 
         internal fun attach(context: Context, volumes: List<UnencryptedVolume>): List<UnencryptedVolume> {
@@ -135,7 +142,10 @@ data class SystemDiskInventory(
             }
             return volumes.map { volume ->
                 val disk = volume.blockDevice?.let(DeviceIdentity::resolveParentDiskNode)?.let(disks::get)
-                if (disk == null) volume else volume.copy(systemDisk = disk)
+                if (disk == null) volume else {
+                    val hint = disk.partitions.firstOrNull { it.node == volume.partitionName }?.fsType
+                    volume.copy(systemDisk = disk, fsType = MountedFileSystem.display(volume.fsType, hint))
+                }
             }
         }
     }

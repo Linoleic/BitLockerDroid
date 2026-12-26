@@ -92,6 +92,7 @@ object BitLockerDetector {
         var ticket: RootScanRecovery.Ticket? = null
         val detectedGuids = mutableSetOf<String>()
 
+        var fileSystems: Map<String, String> = emptyMap()
         if (useRoot) {
             VirtualStorageMountManager.ensureUsbStorageBound()
             val nodes = enumerateVoldNodes()
@@ -99,6 +100,7 @@ object BitLockerDetector {
             LogFile.write("app", "scanAndDetect (Root): ${nodes.size} block nodes")
 
             val scan = rootScan()
+            fileSystems = scan.fileSystems
             for (node in nodes) {
                 if (!recovery.current(epoch)) return ScanResult(found)
                 scan.probe(node) { headerInfo ->
@@ -156,7 +158,7 @@ object BitLockerDetector {
         UnlockManager.forgetDetectedMissing(allPresentNodes)
 
         // Scan for unencrypted volumes mounted natively by Android OS
-        val mounted = scanUnencryptedVolumes(context)
+        val mounted = scanUnencryptedVolumes(context, fileSystems)
         val unencryptedVols = if (useRoot) mounted else SystemDiskInventory.attach(context, mounted)
         UnlockManager.updateUnencryptedVolumes(unencryptedVols)
 
@@ -416,7 +418,7 @@ object BitLockerDetector {
     /**
      * Scans for standard unencrypted removable volumes mounted natively by Android OS.
      */
-    fun scanUnencryptedVolumes(context: android.content.Context): List<UnencryptedVolume> {
+    fun scanUnencryptedVolumes(context: android.content.Context, fileSystems: Map<String, String> = emptyMap()): List<UnencryptedVolume> {
         val results = mutableListOf<UnencryptedVolume>()
         val sm = context.getSystemService(android.content.Context.STORAGE_SERVICE) as? android.os.storage.StorageManager ?: return emptyList()
 
@@ -449,13 +451,15 @@ object BitLockerDetector {
             }
 
             val total = try { dir.totalSpace } catch (_: Exception) { 0L }
-            val free = try { dir.freeSpace } catch (_: Exception) { 0L }
+            val free = try { dir.usableSpace } catch (_: Exception) { 0L }
 
             results.add(
                 UnencryptedVolume(
                     id = uuid,
                     label = label,
-                    fsType = fsType.uppercase(),
+                    fsType = MountedFileSystem.display(fsType,
+                        fileSystems[blockDev] ?: fileSystems["/dev/block/${partInfo.partitionNodeName}"]),
+                    readOnly = vol.state == android.os.Environment.MEDIA_MOUNTED_READ_ONLY,
                     mountPath = mountPath,
                     totalBytes = total,
                     freeBytes = free,
