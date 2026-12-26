@@ -14,8 +14,11 @@ class PipelinedUsbCommunication internal constructor(
     override val usbInterface: UsbInterface,
     override val inEndpoint: UsbEndpoint,
     override val outEndpoint: UsbEndpoint,
-    private val claimGuard: UsbClaimGuard
+    private val claimGuard: UsbClaimGuard,
+    private val forceClaim: Boolean = true
 ) : UsbCommunication {
+
+    internal class InterfaceBusy : IOException("USB interface already owned")
 
     companion object {
         private const val TAG = "PipelinedUsbComm"
@@ -62,8 +65,9 @@ class PipelinedUsbCommunication internal constructor(
 
     init {
         Log.i(TAG, "Claiming BOT interface ${usbInterface.id} before selecting alternate")
-        val claimed = claimGuard.claim { deviceConnection.claimInterface(usbInterface, true) }
+        val claimed = claimGuard.claim { deviceConnection.claimInterface(usbInterface, forceClaim) }
         if (!claimed) {
+            if (!forceClaim) throw InterfaceBusy()
             throw IOException("Could not claim USB interface ${usbInterface.id}")
         }
         // Claiming uses only the interface ID. Select the BOT alternate explicitly,
@@ -147,7 +151,7 @@ class PipelinedUsbCommunication internal constructor(
         if (!resetOk) {
             Log.w(TAG, "nativeResetDevice returned false")
         }
-        val claimOk = claimGuard.claim { deviceConnection.claimInterface(usbInterface, true) }
+        val claimOk = claimGuard.claim { deviceConnection.claimInterface(usbInterface, forceClaim) }
         if (!claimOk) {
             throw IOException("Could not reclaim interface after reset")
         }

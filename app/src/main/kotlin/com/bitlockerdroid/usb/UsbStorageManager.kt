@@ -520,6 +520,46 @@ object UsbStorageManager {
         discovery.layout
     }
 
+    /** Explicit return only. A non-forced claim fails if Android has already rebound. */
+    internal fun recoverReleasedInterface(
+        context: Context, device: UsbDevice, available: () -> Boolean
+    ): Boolean = synchronized(scanLock) {
+        checkTakeoverTarget(device)
+        check(!hasActiveSessionForDevice(device.deviceId))
+        val usb = checkNotNull(context.getSystemService(UsbManager::class.java))
+        val guard = UsbClaimGuard {
+            if (available() && usb.hasPermission(device)) UsbMountSnapshot.State.FREE
+            else UsbMountSnapshot.State.UNKNOWN
+        }
+        val (iface, input, output) = checkNotNull(findMassStorageInterface(device))
+        guard.checkAvailable()
+        val connection = checkNotNull(usb.openDevice(device))
+        try {
+            val comm = try {
+                PipelinedUsbCommunication(connection, iface, input, output, guard, forceClaim = false)
+            } catch (_: PipelinedUsbCommunication.InterfaceBusy) {
+                return@synchronized false
+            }
+            try {
+                guard.checkAvailable()
+                check(comm.queryMaxLun() == 0)
+                check(ScsiCacheSync(comm::bulkOutTransfer, comm::bulkInTransfer,
+                    { LogFile.write("app", "USB recovery: $it") }).synchronize()) { "Cache sync failed" }
+                guard.checkAvailable()
+                val uas = (0 until device.interfaceCount).any { device.getInterface(it).interfaceProtocol == 0x62 }
+                if (UsbKernelHandoffPolicy.needsReset(device.vendorId, device.productId, uas)) {
+                    comm.resetForKernelHandoff()
+                }
+                LogFile.write("app", "USB recovery: idle interface synchronized for ${device.deviceId}")
+            } finally {
+                comm.close()
+            }
+            true
+        } finally {
+            connection.close()
+        }
+    }
+
     /** Keep ownership on a sync error. No START STOP, offline or unrelated session cleanup. */
     internal fun returnClaimedDisk(context: Context, device: UsbDevice) {
         synchronized(scanLock) {
