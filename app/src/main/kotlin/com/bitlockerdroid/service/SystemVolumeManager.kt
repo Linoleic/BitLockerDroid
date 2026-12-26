@@ -15,7 +15,9 @@ internal data class SystemVolumeSnapshot(
     val states: Map<String, String>,
     val mounted: Map<String, String>,
     val sources: Map<String, String>,
-    val busy: Set<String>
+    val busy: Set<String>,
+    val uuids: Map<String, String> = emptyMap(),
+    val portDiskCount: Int = 1
 )
 
 /** Short-lived plan. Callers serialize operations with the disk lock and admission gate. */
@@ -44,6 +46,14 @@ internal class SystemVolumeManager(
     }
 
     /** Never start a temporary release if its original access mode cannot be restored. */
+    fun validateHandoff(inode: Long, expected: Map<String, String>) {
+        check(inode == diskInode && expected.isNotEmpty() && original.mounted == expected)
+        check(original.portDiskCount == 1) { "Multiple disks share the USB port" }
+        check(expected.keys.all { original.states[it] == "mounted" }) {
+            "Cannot guarantee a read-only remount"
+        }
+    }
+
     fun remount(inode: Long, expected: Map<String, String>, onReleased: (String) -> Unit = {}) {
         check(inode == diskInode && expected.isNotEmpty() && original.mounted == expected)
         check(expected.keys.all { original.states[it] == "mounted" })

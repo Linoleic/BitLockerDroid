@@ -28,6 +28,30 @@ class ShizukuVolumeService : ISystemVolumes.Stub() {
         }
     }
 
+    @Synchronized
+    override fun release(disk: String, inode: Long, ids: Array<String>, uuids: Array<String>): String =
+        handoff(disk, inode, ids, uuids, releasing = true)
+
+    @Synchronized
+    override fun restore(disk: String, inode: Long, ids: Array<String>, uuids: Array<String>): String =
+        handoff(disk, inode, ids, uuids, releasing = false)
+
+    private fun handoff(
+        disk: String, inode: Long, ids: Array<String>, uuids: Array<String>, releasing: Boolean
+    ): String {
+        check(Process.myUid() == 2000) { "Shell service required" }
+        return try {
+            require(ids.isNotEmpty() && ids.size == uuids.size && ids.distinct().size == ids.size)
+            val expected = ids.zip(uuids).toMap()
+            val plan = ShellVolumeHandoff(ShellSystemVolumeBackend(disk, ::execute))
+            if (releasing) plan.release(inode, expected) else plan.restore(inode, expected)
+            "OK"
+        } catch (e: Exception) {
+            Log.w(TAG, if (releasing) "Release failed" else "Restore failed", e)
+            "FAILED"
+        }
+    }
+
     private fun execute(command: String, timeout: Long): Pair<Int, String>? {
         val process = ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start()
         val output = FutureTask { process.inputStream.bufferedReader().use { it.readText() } }

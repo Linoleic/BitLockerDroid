@@ -3,7 +3,7 @@ package com.bitlockerdroid.service
 internal class ShellSystemVolumeBackend(
     private val disk: String,
     private val execute: (String, Long) -> Pair<Int, String>?
-) : SystemVolumeBackend {
+) : ShellHandoffBackend {
     private val name = disk.substringAfterLast('/')
     private val command = inspectCommand(disk)
 
@@ -22,14 +22,26 @@ internal class ShellSystemVolumeBackend(
 
     override fun mount(id: String, diskInode: Long) = changeMount(id, diskInode, true)
 
-    private fun changeMount(id: String, diskInode: Long, mount: Boolean) {
+    override fun listVolumes(): Map<String, ShellVolumeRecord> =
+        parseVolumes(run("sm list-volumes public").lines())
+
+    override fun mountVerified(id: String, diskInode: Long, uuid: String) =
+        changeMount(id, diskInode, true, uuid)
+
+    override fun unmountVerified(id: String, diskInode: Long, uuid: String) =
+        changeMount(id, diskInode, false, uuid)
+
+    private fun changeMount(id: String, diskInode: Long, mount: Boolean, uuid: String? = null) {
         require(publicId.matches(id) && diskInode > 0)
+        require(uuid == null || validUuid.matches(uuid))
         val raw = run(command)
         val snapshot = parse(name, raw)
         val allowedState = if (mount) setOf("unmounted") else setOf("mounted", "mounted_ro")
         check(snapshot.inode == diskInode && id in snapshot.nodes &&
             snapshot.busy.isEmpty() && snapshot.mounted == snapshot.sources &&
             snapshot.states[id] in allowedState) { "Unverified system volume $id" }
+        if (uuid != null) check(snapshot.uuids[id] == uuid) { "Volume identity changed: $id" }
+        if (uuid != null && !mount) check(snapshot.portDiskCount == 1 && snapshot.states[id] == "mounted")
         // Recheck both links and the disk inode in the shell that performs the action.
         val diskLink = "../" + snapshot.identity.removePrefix("/sys/")
         val linkRecord = raw.trim().lines().let { lines ->
@@ -41,7 +53,22 @@ internal class ShellSystemVolumeBackend(
         check(diskLink.matches(safeLink) && expectedLink.matches(safeLink))
         val number = id.removePrefix("public:").replace(',', ':')
         val action = if (mount) "mount" else "unmount"
-        run("""[ "$(stat -c %i /sys/block/$name)" = "$diskInode" ] && [ "$(readlink /sys/block/$name)" = "$diskLink" ] && [ "$(readlink /sys/dev/block/$number)" = "$expectedLink" ] && sm $action $id""", 15000)
+        // Check vold's current UUID in the same shell that issues mount. The node number
+        // alone can be reused after a disconnect.
+        val expectedState = if (mount) "unmounted" else "mounted"
+        val uuidGuard = if (uuid == null) "" else """
+            volumes=$(sm list-volumes public) &&
+            printf '%s\n' "${'$'}volumes" | (
+                found=0
+                while read -r vol state fsuuid rest; do
+                    if [ "${'$'}vol" = "$id" ] && [ "${'$'}state" = "$expectedState" ] && [ "${'$'}fsuuid" = "$uuid" ]; then
+                        found=${'$'}((found + 1))
+                    fi
+                done
+                [ "${'$'}found" = 1 ]
+            ) &&
+        """.trimIndent()
+        run("""[ "$(stat -c %i /sys/block/$name)" = "$diskInode" ] && [ "$(readlink /sys/block/$name)" = "$diskLink" ] && [ "$(readlink /sys/dev/block/$number)" = "$expectedLink" ] && $uuidGuard sm $action $id""", 15000)
     }
 
     companion object {
@@ -49,6 +76,19 @@ internal class ShellSystemVolumeBackend(
         private val diskId = Regex("""disk:[0-9]+,[0-9]+""")
         private val usbPath = Regex("""/usb[0-9]+/""")
         private val safeLink = Regex("""[.a-zA-Z0-9_:/+-]+""")
+        internal val validUuid = Regex("""[A-Za-z0-9-]{1,128}""")
+
+        internal fun parseVolumes(lines: List<String>): Map<String, ShellVolumeRecord> {
+            val result = linkedMapOf<String, ShellVolumeRecord>()
+            for (line in lines.filter { it.isNotBlank() }) {
+                val fields = line.trim().split(Regex("""\s+"""))
+                check(fields.size in 2..3 && publicId.matches(fields[0]))
+                val uuid = fields.getOrNull(2)?.takeUnless { it == "null" }
+                check(uuid == null || validUuid.matches(uuid))
+                check(result.put(fields[0], ShellVolumeRecord(fields[1], uuid)) == null)
+            }
+            return result
+        }
 
         internal fun inspectCommand(disk: String): String {
             require(disk.matches(Regex("/dev/block/sd[a-z]+")))
@@ -123,6 +163,12 @@ internal class ShellSystemVolumeBackend(
             }
             val diskPaths = linkMap(disks, volumes, diskId)
             check(diskPaths.values.count { it == identity } == 1) { "USB disk missing from Android" }
+            val portPattern = Regex("""[0-9]+-[0-9]+(?:\.[0-9]+)*""")
+            val parts = identity.split('/')
+            val portIndex = parts.indexOfLast { portPattern.matches(it) }
+            check(portIndex >= 0) { "USB port missing from disk path" }
+            val port = parts.take(portIndex + 1).joinToString("/")
+            val portDiskCount = diskPaths.values.count { it.startsWith("$port/") }
             val paths = linkMap(links, mounts, publicId)
             val records = lines.subList(volumes + 1, links)
             val ids = records.map { it.trim().split(Regex("""\s+""")).first() }
@@ -154,7 +200,10 @@ internal class ShellSystemVolumeBackend(
                 lines.subList(mounts + 1, lines.lastIndex).forEach { appendLine(it) }
                 append("END")
             }
+            val uuids = parseVolumes(records).filterKeys { it in nodes }
+                .mapNotNull { (id, record) -> record.uuid?.let { id to it } }.toMap()
             val result = RootSystemVolumeBackend.parse(name, normalized)
+                .copy(uuids = uuids, portDiskCount = portDiskCount)
             if (nodes.isNotEmpty()) return result
             check(result.sources.isEmpty() && result.states.isEmpty() && result.mounted.isEmpty())
             return result.copy(nodes = emptySet())
