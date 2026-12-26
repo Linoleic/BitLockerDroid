@@ -76,4 +76,20 @@ class UsbMountSnapshotTest {
         assertThrows(IOException::class.java) { guard.claim { claims++; true } }
         assertEquals(1, claims)
     }
+
+    @Test fun remountHoldBlocksClaimsEvenAfterLastMountDisappears() {
+        val held = UsbMountSnapshot.parse(emptyList(), emptySequence(), links::get, setOf(p202))
+        assertEquals(State.UNKNOWN, held.state(p202, links::get))
+        assertEquals(State.FREE, held.state(lexar, links::get))
+        val guard = UsbClaimGuard { held.state(p202, links::get) }
+        assertThrows(IOException::class.java) { guard.claim { error("must not claim") } }
+        assertEquals(State.FREE, snapshot(emptyList()).state(p202, links::get))
+    }
+
+    @Test fun remountHoldSurvivesProcessDeathButNotDeviceReboot() {
+        val addresses = mapOf(p202 to 123, lexar to 122)
+        assertEquals(setOf(p202), UsbMountSnapshot.heldAddresses(addresses, 123))
+        assertEquals(emptySet<String>(), UsbMountSnapshot.heldAddresses(addresses, 124))
+        assertEquals(addresses.keys, UsbMountSnapshot.heldAddresses(addresses, -1))
+    }
 }
