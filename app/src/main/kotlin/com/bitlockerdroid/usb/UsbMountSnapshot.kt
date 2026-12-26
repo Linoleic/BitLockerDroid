@@ -10,13 +10,15 @@ import java.io.IOException
 /** A single observation, never cached across scans or permission dialogs. */
 internal class UsbMountSnapshot private constructor(
     private val diskPorts: Map<String, String>,
-    private val unresolved: Boolean
+    private val unresolved: Boolean,
+    private val held: Set<String> = emptySet()
 ) {
     val mountedDisks: Set<String> get() = diskPorts.keys
 
     enum class State { FREE, MOUNTED, UNKNOWN }
 
     fun state(deviceName: String, readLink: (String) -> String? = ::sysLink): State {
+        if (deviceName in held) return State.UNKNOWN
         if (diskPorts.isEmpty()) return if (unresolved) State.UNKNOWN else State.FREE
         val port = portOf(deviceName, readLink) ?: return State.UNKNOWN
         return when {
@@ -55,17 +57,39 @@ internal class UsbMountSnapshot private constructor(
 
         private fun sysLink(path: String): String? = try { Os.readlink(path) } catch (_: Exception) { null }
 
+        // Persist before the first unmount. Process death must not turn an intentionally
+        // released system volume into an invitation for a forced USB claim.
+        private fun holds(context: Context) = context.getSharedPreferences("system-volume-holds", Context.MODE_PRIVATE)
+
+        private fun boot(context: Context) = android.provider.Settings.Global.getInt(
+            context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1
+        )
+
+        fun hold(context: Context, address: String) {
+            val current = boot(context)
+            check(current >= 0 && holds(context).edit().putInt(address, current).commit())
+        }
+
+        fun clearHold(context: Context, address: String) {
+            holds(context).edit().remove(address).apply()
+        }
+
+        internal fun heldAddresses(saved: Map<String, *>, currentBoot: Int): Set<String> =
+            saved.filterValues { currentBoot < 0 || it == currentBoot }.keys
+
         fun read(context: Context): UsbMountSnapshot = try {
             val manager = context.getSystemService(StorageManager::class.java)
             if (manager == null) unknown else {
                 val ids = manager.storageVolumes.filter {
                     it.isRemovable && it.state in activeStates
                 }.map { it.uuid }
-                File("/proc/self/mounts").useLines { parse(ids, it, ::sysLink) }
+                val saved = holds(context).all
+                val held = if (saved.isEmpty()) emptySet() else heldAddresses(saved, boot(context))
+                File("/proc/self/mounts").useLines { parse(ids, it, ::sysLink, held) }
             }
         } catch (_: Exception) { unknown }
 
-        internal fun parse(ids: List<String?>, lines: Sequence<String>, readLink: (String) -> String?): UsbMountSnapshot {
+        internal fun parse(ids: List<String?>, lines: Sequence<String>, readLink: (String) -> String?, held: Set<String> = emptySet()): UsbMountSnapshot {
             val missing = ids.filterNotNull().map { it.lowercase() }.toMutableSet()
             var uncertain = ids.any { it.isNullOrBlank() }
             val diskPorts = mutableMapOf<String, String>()
@@ -96,7 +120,7 @@ internal class UsbMountSnapshot private constructor(
                     uncertain = true
                 }
             }
-            return UsbMountSnapshot(diskPorts, uncertain || missing.isNotEmpty())
+            return UsbMountSnapshot(diskPorts, uncertain || missing.isNotEmpty(), held)
         }
     }
 }

@@ -1262,6 +1262,7 @@ object UsbStorageManager {
      * Handles physical detachment of a USB device.
      */
     fun onDeviceDetached(device: UsbDevice) {
+        UsbMountSnapshot.clearHold(com.bitlockerdroid.util.ContextProvider.app, device.deviceName)
         val devKey = "${device.vendorId}:${device.productId}"
         LogFile.write("app", "UsbStorageManager: onDeviceDetached $devKey (${device.deviceName})")
         nonBitLockerDeviceIds.remove(device.deviceId)
