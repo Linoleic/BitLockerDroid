@@ -75,6 +75,8 @@ static int metadata(FATFS *fs, int mirror) {
     if (mirror) {
         fs->winsect = fs->fatbase;
         assert(disk_read(0, fs->win, fs->winsect, 1) == RES_OK);
+        /* Change an unused entry in this disposable image so readback proves replication. */
+        st_32(fs->win + 400, 0x0FFFFFFF);
         fs->wflag = 1;
         fail_once(fs->fatbase + fs->fsize);
     } else {
@@ -85,9 +87,17 @@ static int metadata(FATFS *fs, int mirror) {
     assert(injected == 1);
     int dirty = mirror ? fs->wflag : fs->fsi_flag;
     assert(sync_fs(fs) == FR_OK);
+    if (mirror) {
+        BYTE copy[512];
+        assert(first == FR_DISK_ERR && dirty && !fs->wflag && writes == 2);
+        assert(disk_read(0, copy, target, 1) == RES_OK);
+        assert(ld_32(copy + 400) == 0x0FFFFFFF);
+        puts("PASS FAT32 mirror write retry");
+        return 0;
+    }
     int lost = first == FR_OK && !dirty && writes == 1;
     assert(lost || (first == FR_DISK_ERR && dirty && writes == 2));
-    return check_case(mirror ? "FAT32 mirror write retry" : "FAT32 FSInfo retry", lost);
+    return check_case("FAT32 FSInfo retry", lost);
 }
 
 static int append(FATFS *fs, const char *fault) {
