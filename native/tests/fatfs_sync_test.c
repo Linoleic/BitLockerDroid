@@ -17,6 +17,9 @@ static struct tm *localtime_r(const time_t *value, struct tm *result) {
 #endif
 #include "../dislocker/src/fatfs_device.c"
 
+enum dir_fault { NO_FAULT, OPEN_DIR, READ_DIR, DELETE_CHILD, CLOSE_DIR };
+static enum dir_fault dir_fault;
+static int dir_closes, dir_reads;
 static int close_fails;
 static int block_sync_fails;
 static FRESULT seek_result;
@@ -39,6 +42,8 @@ static void reset_test(void) {
     strcpy(test_slot.write_path, "0:/original");
     test_slot.write_fil.obj.fs = &test_slot.fs;
     test_slot.write_fil.buf[0] = 0x5a;
+    dir_fault = NO_FAULT;
+    dir_closes = dir_reads = 0;
     close_fails = 0;
     block_sync_fails = 0;
     seek_result = FR_OK;
@@ -95,8 +100,11 @@ FRESULT f_write(FIL *fil, const void *buffer, UINT count, UINT *written) {
 }
 
 FRESULT f_unlink(const TCHAR *path) {
-    (void)path;
     mutation_calls++;
+    if (dir_fault && !strcmp(path, "0:/tree") && mutation_calls == 1) return FR_DENIED;
+    if (dir_fault == DELETE_CHILD && !strcmp(path, "0:/tree/file")) {
+        return FR_DISK_ERR;
+    }
     return FR_OK;
 }
 
@@ -113,17 +121,25 @@ FRESULT f_truncate(FIL *fil) {
     return FR_OK;
 }
 
-/* Remaining link dependencies are unreachable from these test scenarios. */
 FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) {
     assert(!fs && !opt); (void)path; return FR_OK;
 }
-FRESULT f_mkdir(const TCHAR *path) { (void)path; abort(); }
+FRESULT f_mkdir(const TCHAR *path) { (void)path; return FR_OK; }
 FRESULT f_opendir(DIR *dir, const TCHAR *path) {
-    (void)dir; (void)path; abort();
+    (void)path;
+    memset(dir, 0, sizeof(*dir));
+    return dir_fault == OPEN_DIR ? FR_DISK_ERR : FR_OK;
 }
-FRESULT f_closedir(DIR *dir) { (void)dir; abort(); }
+FRESULT f_closedir(DIR *dir) {
+    (void)dir;
+    dir_closes++;
+    return dir_fault == CLOSE_DIR ? FR_DISK_ERR : FR_OK;
+}
 FRESULT f_readdir(DIR *dir, FILINFO *info) {
-    (void)dir; (void)info; abort();
+    (void)dir;
+    memset(info, 0, sizeof(*info));
+    if (dir_fault == DELETE_CHILD && !dir_reads++) strcpy(info->fname, "file");
+    return dir_fault == READ_DIR ? FR_DISK_ERR : FR_OK;
 }
 FRESULT f_getfree(const TCHAR *path, DWORD *clusters, FATFS **fs) {
     (void)path;
@@ -257,7 +273,20 @@ static void test_data_failure_survives_cleanup(void) {
     assert(dis_fatfs_sync(&test_slot) == 0);
 }
 
+static void test_directory_errors(void) {
+    for (int fault = OPEN_DIR; fault <= CLOSE_DIR; ++fault) {
+        reset_test();
+        dir_fault = fault;
+        assert(dis_fatfs_delete(&test_slot, "/tree") == -EIO);
+        assert(mutation_calls == (fault == DELETE_CHILD ? 2 : 1));
+        assert(dir_closes == (fault == OPEN_DIR ? 0 : 1));
+        if (fault == OPEN_DIR || fault == CLOSE_DIR)
+            assert(dis_fatfs_create(&test_slot, "/", "tree", 1) == -EIO);
+    }
+}
+
 int main(void) {
+    test_directory_errors();
     test_metadata_close_retry();
     test_data_failure_survives_cleanup();
     test_umount_reports_outstanding_error();

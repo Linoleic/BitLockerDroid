@@ -382,9 +382,7 @@ static FRESULT delete_recursive(const char *path) {
     DIR dir;
     FILINFO fno;
     FRESULT res = f_opendir(&dir, path);
-    if (res != FR_OK) {
-        return f_unlink(path);
-    }
+    if (res != FR_OK) return res == FR_NO_PATH ? FR_DENIED : res;
 
     char sub_path[1024];
     while (1) {
@@ -392,14 +390,17 @@ static FRESULT delete_recursive(const char *path) {
         if (res != FR_OK || fno.fname[0] == 0) break;
         if (strcmp(fno.fname, ".") == 0 || strcmp(fno.fname, "..") == 0) continue;
 
-        snprintf(sub_path, sizeof(sub_path), "%s/%s", path, fno.fname);
-        if (fno.fattrib & AM_DIR) {
-            delete_recursive(sub_path);
-        } else {
-            f_unlink(sub_path);
+        int n = snprintf(sub_path, sizeof(sub_path), "%s/%s", path, fno.fname);
+        if (n < 0 || (size_t)n >= sizeof(sub_path)) {
+            res = FR_INVALID_NAME;
+            break;
         }
+        res = (fno.fattrib & AM_DIR) ? delete_recursive(sub_path) : f_unlink(sub_path);
+        if (res != FR_OK) break;
     }
-    f_closedir(&dir);
+    FRESULT closed = f_closedir(&dir);
+    if (res != FR_OK) return res;
+    if (closed != FR_OK) return closed;
     return f_unlink(path);
 }
 
