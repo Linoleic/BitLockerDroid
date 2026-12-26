@@ -19,6 +19,11 @@ internal class UsbMountSnapshot private constructor(
 
     fun state(deviceName: String, readLink: (String) -> String? = ::sysLink): State {
         if (deviceName in held) return State.UNKNOWN
+        return ownership(deviceName, readLink)
+    }
+
+    /** Only explicit handoff code may bypass the app's own hold, never a live system mount. */
+    internal fun ownership(deviceName: String, readLink: (String) -> String? = ::sysLink): State {
         if (diskPorts.isEmpty()) return if (unresolved) State.UNKNOWN else State.FREE
         val port = portOf(deviceName, readLink) ?: return State.UNKNOWN
         return when {

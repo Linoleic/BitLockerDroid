@@ -55,7 +55,7 @@ internal object ShizukuVolumes {
         }
 
     /** Runs on an IO worker. Binder callbacks arrive on the main thread. */
-    fun remount(context: Context, target: Target) {
+    fun withService(context: Context, action: (ISystemVolumes) -> Unit) {
         val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuVolumeService::class.java))
             .daemon(false).tag("system-volumes").processNameSuffix("volumes").version(BuildConfig.VERSION_CODE)
         val future = CompletableFuture<ISystemVolumes>()
@@ -71,24 +71,29 @@ internal object ShizukuVolumes {
         try {
             Shizuku.bindUserService(args, connection)
             val remote = future.get(12, TimeUnit.SECONDS)
-            ProcessSessionTransition.gate.withAdmissionsPaused {
-                check(!PreferenceHelper.useRootAccess && access(context) == Access.GRANTED)
-                val mounts = UsbMountSnapshot.read(context)
-                val device = context.getSystemService(UsbManager::class.java)!!.deviceList.values.single {
-                    mounts.ownsDisk(it.deviceName, target.disk)
-                }
-                check(UsbStorageManager.findHolderForDevice(device) == null)
-                check(target in targets(UnlockManager.unencryptedVolumes))
-                UsbMountSnapshot.hold(context, device.deviceName)
-                val ids = target.volumes.keys.toTypedArray()
-                val result = remote.remount(target.disk, target.inode, ids, ids.map { target.volumes.getValue(it) }.toTypedArray())
-                check(result == "OK")
-                check(UsbMountSnapshot.read(context).ownsDisk(device.deviceName, target.disk))
-                UsbMountSnapshot.clearHold(context, device.deviceName)
-                LogFile.write("app", "Shizuku remount confirmed for ${target.disk}, count=${ids.size}")
-            }
+            action(remote)
         } finally {
             runCatching { Shizuku.unbindUserService(args, connection, true) }
+        }
+    }
+
+    fun remount(context: Context, target: Target) = withService(context) { remote ->
+        ProcessSessionTransition.gate.withAdmissionsPaused {
+            check(UsbTakeover.state.value.phase == UsbTakeover.Phase.IDLE)
+            check(!PreferenceHelper.useRootAccess && access(context) == Access.GRANTED)
+            val mounts = UsbMountSnapshot.read(context)
+            val device = context.getSystemService(UsbManager::class.java)!!.deviceList.values.single {
+                mounts.ownsDisk(it.deviceName, target.disk)
+            }
+            check(UsbStorageManager.findHolderForDevice(device) == null)
+            check(target in targets(UnlockManager.unencryptedVolumes))
+            UsbMountSnapshot.hold(context, device.deviceName)
+            val ids = target.volumes.keys.toTypedArray()
+            val result = remote.remount(target.disk, target.inode, ids, ids.map { target.volumes.getValue(it) }.toTypedArray())
+            check(result == "OK")
+            check(UsbMountSnapshot.read(context).ownsDisk(device.deviceName, target.disk))
+            UsbMountSnapshot.clearHold(context, device.deviceName)
+            LogFile.write("app", "Shizuku remount confirmed for ${target.disk}, count=${ids.size}")
         }
     }
 }

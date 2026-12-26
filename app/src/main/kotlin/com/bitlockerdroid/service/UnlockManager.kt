@@ -636,10 +636,12 @@ object UnlockManager {
         stopPhysicalDisk: Boolean,
         postEjectNotification: Boolean,
         operationKind: VolumeOperationKind = if (stopPhysicalDisk) VolumeOperationKind.EJECT else VolumeOperationKind.CLOSE,
-        systemEject: SystemVolumeManager? = null
+        systemEject: SystemVolumeManager? = null,
+        rememberManualLock: Boolean = true
     ): Result<EjectResult?> {
         val app = com.bitlockerdroid.util.ContextProvider.app
         val parentDisk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
+        if (stopPhysicalDisk && UsbTakeover.owns(parentDisk)) return Result.failure(IllegalStateException("Return the USB disk first"))
         val diskLock = getParentDiskLock(parentDisk)
 
         synchronized(diskLock) {
@@ -667,10 +669,10 @@ object UnlockManager {
                     } else {
                         val guid = core.volumeGuid ?: BitLockerDetector.getVolumeGuid(devicePath)
                         val recoveryKeyId = core.recoveryKeyId ?: BitLockerDetector.getRecoveryKeyId(devicePath)
-                        if (!guid.isNullOrBlank()) {
-                            manuallyLockedGuids.add(guid)
+                        if (rememberManualLock) {
+                            if (!guid.isNullOrBlank()) manuallyLockedGuids.add(guid)
+                            manuallyLockedGuids.add(devicePath)
                         }
-                        manuallyLockedGuids.add(devicePath)
                         val fallbackLabel = app.getString(R.string.notification_drive_title)
                         effectiveLabel = core.volumeLabel.ifBlank { devInfo.friendlyName.ifBlank { fallbackLabel } }
                         progress.label(effectiveLabel)
@@ -960,17 +962,7 @@ object UnlockManager {
     /** Flushes and closes this device's volumes without stopping or releasing the device. */
     fun closeDeviceVolumes(devicePath: String): Result<Int> = try {
         val count = ProcessSessionTransition.gate.withAdmissionsPaused {
-            val parentDisk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
-            synchronized(getParentDiskLock(parentDisk)) {
-                DeviceVolumeClosure.close(
-                    devicePath = devicePath,
-                    sessionPaths = synchronized(lock) { sessions.keys.toList() },
-                    parentDisk = com.bitlockerdroid.util.DeviceIdentity::resolveParentDiskNode,
-                    closeVolume = { path ->
-                        closeVolume(path, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
-                    }
-                )
-            }
+            closeForHandoff(devicePath, rememberManualLock = true)
         }
         Result.success(count)
     } catch (e: Exception) {
@@ -978,10 +970,27 @@ object UnlockManager {
         Result.failure(e)
     }
 
+    /** Caller must hold the admission gate for the entire close and driver handoff. */
+    internal fun closeForHandoff(devicePath: String, rememberManualLock: Boolean = false): Int {
+        val parentDisk = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
+        return synchronized(getParentDiskLock(parentDisk)) {
+            DeviceVolumeClosure.close(
+                devicePath = devicePath,
+                sessionPaths = synchronized(lock) { sessions.keys.toList() },
+                parentDisk = com.bitlockerdroid.util.DeviceIdentity::resolveParentDiskNode,
+                closeVolume = { path ->
+                    closeVolume(path, stopPhysicalDisk = false, postEjectNotification = false,
+                        rememberManualLock = rememberManualLock).getOrThrow()
+                }
+            )
+        }
+    }
+
     /** Closes all tracked sessions, then ejects even when they were already closed. */
     fun safeEjectDevice(devicePath: String): Result<EjectResult> = try {
         val result = ProcessSessionTransition.gate.withAdmissionsPaused {
             val parent = com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath)
+            check(!UsbTakeover.owns(parent)) { "Return the USB disk first" }
             synchronized(getParentDiskLock(parent)) {
                 val (open, known) = synchronized(lock) {
                     sessions.keys.toList() to (sessions.keys + detected.keys).distinct()
@@ -1016,6 +1025,7 @@ object UnlockManager {
     /** Quiesces sessions and shared USB state before changing connection mode. */
     fun prepareForModeSwitch(targetRoot: Boolean, beforeClose: () -> Unit = {}): Result<Unit> = try {
         ProcessSessionTransition.gate.prepare {
+            check(UsbTakeover.state.value.phase == UsbTakeover.Phase.IDLE) { "Return the USB disk first" }
             // Validate ADB scope after blocking new sessions, before closing any volume.
             beforeClose()
             // A mode change hands disks to another backend; STOP UNIT

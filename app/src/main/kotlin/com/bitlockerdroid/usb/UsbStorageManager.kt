@@ -480,13 +480,77 @@ object UsbStorageManager {
         activeSessions.keys.any { it.startsWith("usb://$deviceId/") }
     }
 
-    private fun getOrCreateDeviceHolder(context: Context, usbManager: UsbManager, device: UsbDevice): UsbDeviceConnectionHolder? {
+    internal fun checkTakeoverTarget(device: UsbDevice) {
+        check(findMassStorageInterface(device) != null && device.deviceId !in ejectedDeviceIds)
+        val interfaces = (0 until device.interfaceCount).map(device::getInterface)
+        check(interfaces.map { it.id }.distinct().size == 1) { "Composite device" }
+        val uas = interfaces.any { it.interfaceProtocol == 0x62 }
+        check(!uas || UsbKernelHandoffPolicy.needsReset(device.vendorId, device.productId, true)) {
+            "Unverified UAS bridge"
+        }
+        check(activeDevices[device.deviceId] == null && stoppedSlots(device.deviceId).isEmpty())
+    }
+
+    /** The caller owns the admission gate. Do not enumerate, prompt for or reset other disks. */
+    internal fun claimReleasedDisk(
+        context: Context, device: UsbDevice, sameAttachment: () -> Boolean
+    ): List<UsbPartitionInfo> = synchronized(scanLock) {
+        checkTakeoverTarget(device)
+        val manager = checkNotNull(context.getSystemService(UsbManager::class.java))
+        val guard = UsbClaimGuard {
+            if (!sameAttachment() || !manager.hasPermission(device)) UsbMountSnapshot.State.UNKNOWN
+            else UsbMountSnapshot.read(context).ownership(device.deviceName)
+        }
+        val holder = checkNotNull(getOrCreateDeviceHolder(context, manager, device, guard)) { "USB claim failed" }
+        check(holder.maxLun == 0 && holder.scsiDevices.keys == setOf(0)) { "Multiple LUNs" }
+        val discovery = discoverPartitions(holder)
+        check(discovery.completed && discovery.partitions.isNotEmpty() && holder.transportHealthy) {
+            "No complete BitLocker layout"
+        }
+        check(sameAttachment())
+        holder.partitions.addAll(discovery.partitions)
+        holder.hasCachedBitLockerPartitions = true
+        for (part in discovery.partitions) {
+            discoveredPartitions[part.devicePath] = part
+            DeviceIdentity.invalidate(part.devicePath)
+        }
+        holder.partitions.toList()
+    }
+
+    /** Keep ownership on a sync error. No START STOP, offline or unrelated session cleanup. */
+    internal fun returnClaimedDisk(context: Context, device: UsbDevice) {
+        synchronized(scanLock) {
+            synchronized(activeSessionLock) {
+                val id = device.deviceId
+                val holder = activeDevices[id] ?: return
+                check(holder.usbDevice.deviceName == device.deviceName && !hasActiveSessionForDevice(id))
+                check(UsbMountSnapshot.read(context).ownership(device.deviceName) == UsbMountSnapshot.State.FREE)
+                synchronized(holder.scsiLock) {
+                    val comm = holder.communication
+                    if (holder.hasCachedBitLockerPartitions) {
+                        check(holder.transportHealthy && holder.maxLun == 0)
+                        check(ScsiCacheSync(comm::bulkOutTransfer, comm::bulkInTransfer,
+                            { LogFile.write("app", "USB return: $it") }).synchronize()) { "Cache sync failed" }
+                        LogFile.write("app", "USB return: cache sync confirmed for $id")
+                    }
+                    if (UsbKernelHandoffPolicy.needsReset(device.vendorId, device.productId, exposesUas(holder))) {
+                        (comm as PipelinedUsbCommunication).resetForKernelHandoff()
+                    }
+                }
+                closeDevice(id)
+            }
+        }
+    }
+
+    private fun getOrCreateDeviceHolder(
+        context: Context, usbManager: UsbManager, device: UsbDevice,
+        guard: UsbClaimGuard = UsbClaimGuard { UsbMountSnapshot.read(context).state(device.deviceName) }
+    ): UsbDeviceConnectionHolder? {
         activeDevices[device.deviceId]?.let { return it }
 
         val mscInfo = findMassStorageInterface(device) ?: return null
         val (iface, inEp, outEp) = mscInfo
 
-        val guard = UsbClaimGuard { UsbMountSnapshot.read(context).state(device.deviceName) }
         guard.checkAvailable()
         val conn = usbManager.openDevice(device) ?: run {
             Log.e(TAG, "Failed to open UsbDeviceConnection for ${device.deviceName}")
@@ -1262,7 +1326,9 @@ object UsbStorageManager {
      * Handles physical detachment of a USB device.
      */
     fun onDeviceDetached(device: UsbDevice) {
-        UsbMountSnapshot.clearHold(com.bitlockerdroid.util.ContextProvider.app, device.deviceName)
+        val context = com.bitlockerdroid.util.ContextProvider.app
+        com.bitlockerdroid.service.UsbTakeover.detached(context, device.deviceName)
+        UsbMountSnapshot.clearHold(context, device.deviceName)
         val devKey = "${device.vendorId}:${device.productId}"
         LogFile.write("app", "UsbStorageManager: onDeviceDetached $devKey (${device.deviceName})")
         nonBitLockerDeviceIds.remove(device.deviceId)

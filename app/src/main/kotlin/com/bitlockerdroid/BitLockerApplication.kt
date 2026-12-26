@@ -33,6 +33,7 @@ class BitLockerApplication : Application() {
         try {
             ContextProvider.app = applicationContext
             LogFile.init(applicationContext)
+            com.bitlockerdroid.service.UsbTakeover.resume(applicationContext)
             LogFile.write("app", "=== Application onCreate ===")
             com.bitlockerdroid.util.PreferenceHelper.purgeLegacyNodeKeys(applicationContext)
             try {
