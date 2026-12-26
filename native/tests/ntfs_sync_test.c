@@ -16,6 +16,7 @@ int dis_blk_sync(dis_ctx_t *ctx)
 	return 0;
 }
 
+void ntfs_free(void *ptr) { free(ptr); }
 void *ntfs_malloc(size_t size) { return calloc(1, size); }
 
 ntfs_volume *ntfs_device_mount(struct ntfs_device *dev, ntfs_mount_flags flags)

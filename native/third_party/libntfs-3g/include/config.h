@@ -11,6 +11,7 @@
 #define HAVE_SYS_TYPES_H 1
 #define HAVE_INTTYPES_H 1
 #define HAVE_STDINT_H 1
+#define HAVE_STDDEF_H 1
 #define HAVE_TIME_H 1
 #define HAVE_LIMITS_H 1
 #define HAVE_WCHAR_H 1
@@ -32,6 +33,8 @@
 #define WORDS_LITTLEENDIAN 1
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE 1
-#define PACKAGE_VERSION "2022.10.3"
+#define PACKAGE_VERSION "2026.12.17"
+
+#include <limits.h>
 
 #endif /* _NTFS_CONFIG_H */

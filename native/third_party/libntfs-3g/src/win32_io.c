@@ -1081,7 +1081,7 @@ static BOOL ntfs_device_win32_find_partition(HANDLE handle, DWORD partition_id,
 				0, (BYTE*)drive_layout, buf_size, &i, NULL))
 			break;
 		err = GetLastError();
-		free(drive_layout);
+		ntfs_free(drive_layout);
 		if (err != ERROR_INSUFFICIENT_BUFFER) {
 			ntfs_log_trace("GetDriveLayout failed.\n");
 			errno = ntfs_w32error_to_errno(err);
@@ -1105,11 +1105,11 @@ static BOOL ntfs_device_win32_find_partition(HANDLE handle, DWORD partition_id,
 					PartitionLength.QuadPart;
 			*hidden_sectors = drive_layout->PartitionEntry[i].
 					HiddenSectors;
-			free(drive_layout);
+			ntfs_free(drive_layout);
 			return TRUE;
 		}
 	}
-	free(drive_layout);
+	ntfs_free(drive_layout);
 	errno = ENOENT;
 	return FALSE;
 }
@@ -1530,6 +1530,7 @@ read_error:
 static int ntfs_device_win32_close(struct ntfs_device *dev)
 {
 	win32_fd *fd = (win32_fd *)dev->d_private;
+	BOOL ntdll;
 	BOOL rvl;
 
 	ntfs_log_trace("Closing device %p.\n", dev);
@@ -1545,16 +1546,17 @@ static int ntfs_device_win32_close(struct ntfs_device *dev)
 		if (!CloseHandle(fd->vol_handle))
 			ntfs_log_trace("CloseHandle() failed for volume.\n");
 	}
-	if (fd->ntdll) {
+	ntdll = fd->ntdll;
+	if (ntdll) {
 		ntfs_device_win32_setlock(fd->handle,FSCTL_UNLOCK_VOLUME);
 		rvl = NtClose(fd->handle) == STATUS_SUCCESS;
 	} else
 		rvl = CloseHandle(fd->handle);
 	NDevClearOpen(dev);
-	free(fd);
+	ntfs_free(fd);
 	if (!rvl) {
 		errno = ntfs_w32error_to_errno(GetLastError());
-		if (fd->ntdll)
+		if (ntdll)
 			ntfs_log_trace("NtClose() failed.\n");
 		else
 			ntfs_log_trace("CloseHandle() failed.\n");

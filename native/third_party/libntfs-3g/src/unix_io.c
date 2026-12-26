@@ -186,7 +186,7 @@ static int ntfs_device_unix_io_open(struct ntfs_device *dev, int flags)
 	NDevSetOpen(dev);
 	return 0;
 err_out:
-	free(dev->d_private);
+	ntfs_free(dev->d_private);
 	dev->d_private = NULL;
 	errno = err;
 	return -1;
@@ -226,7 +226,7 @@ static int ntfs_device_unix_io_close(struct ntfs_device *dev)
 		return -1;
 	}
 	NDevClearOpen(dev);
-	free(dev->d_private);
+	ntfs_free(dev->d_private);
 	dev->d_private = NULL;
 	return 0;
 }
