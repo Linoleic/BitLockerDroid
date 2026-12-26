@@ -62,8 +62,11 @@ data class SystemDiskInventory(
             return "$boot|$address|$path|${ids.joinToString()}"
         }
 
-        private fun liveNodes(disk: String): List<String> {
-            val names = runCatching { File("/sys/class/block").list() }.getOrNull() ?: return emptyList()
+        private fun liveNodes(disk: String, rows: List<String>): List<String> {
+            // Some Android builds allow readlink/lstat but deny directory listing.
+            // Use kernel row names as candidates only, then verify each live sysfs link.
+            val names = runCatching { File("/sys/class/block").list()?.asList() }.getOrNull()
+                ?: rows.map { it.trim().split(whitespace).last() }.distinct()
             return names.filter { node ->
                 node.startsWith(disk) && node.removePrefix(disk).toIntOrNull() != null &&
                     runCatching { Os.readlink("/sys/class/block/$node").endsWith("/block/$disk/$node") }
@@ -84,7 +87,7 @@ data class SystemDiskInventory(
                     val file = cache(context, disk)
                     file.delete()
                     val device = devices.singleOrNull { snapshot.ownsDisk(it.deviceName, path) } ?: continue
-                    val nodes = liveNodes(disk)
+                    val nodes = liveNodes(disk, lines)
                     val id = identity(context, path, device.deviceName, nodes) ?: continue
                     val layout = parse(path, "", lines.asSequence())
                     if (layout.capacity <= 0 || !nodes.containsAll(layout.partitions.map { it.node })) continue
@@ -123,9 +126,9 @@ data class SystemDiskInventory(
                     .map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(" ")
                 val disk = path.substringAfterLast('/')
                 if (!diskName.matches(disk)) return@associateWith null
-                val nodes = liveNodes(disk)
-                val id = usb?.let { identity(context, path, it.deviceName, nodes) }
                 val saved = runCatching { cache(context, disk).readLines() }.getOrDefault(emptyList())
+                val nodes = liveNodes(disk, lines.ifEmpty { saved.drop(2) })
+                val id = usb?.let { identity(context, path, it.deviceName, nodes) }
                 val inventory = combine(parse(path, name, lines.asSequence()), nodes, id, saved)
                 LogFile.write("app", "System inventory $path: ${inventory.capacity} bytes, ${inventory.partitions.size} partitions")
                 inventory
