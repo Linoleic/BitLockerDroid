@@ -15,10 +15,12 @@ class SystemVolumeEjectionTest {
         val mounted = ids.toMutableSet()
         var inode = 123
         var extra = ""
+        var uuidPrefix = "UUID"
         var timeout: String? = null
         var failure: String? = null
         var waitCount = 0
         var onWait: () -> Unit = {}
+        var mount: (String) -> Unit = { states[it] = "mounted"; mounted.add(it) }
         var unmount: (String) -> Unit = { states[it] = "unmounted"; mounted.remove(it) }
 
         fun snapshot() = buildString {
@@ -28,10 +30,10 @@ class SystemVolumeEjectionTest {
             for (i in 101..109) appendLine("8:$i")
             appendLine("VOLUMES")
             for (i in 101..106) appendLine("public:8,$i unmountable 0000-0000")
-            for ((id, state) in states) appendLine("$id $state UUID${id.takeLast(3)}")
+            for ((id, state) in states) appendLine("$id $state ${uuidPrefix}${id.takeLast(3)}")
             appendLine("public:8,117 mounted OTHER")
             appendLine("MOUNTS")
-            for (id in mounted) appendLine("/dev/block/vold/$id /mnt/media_rw/UUID${id.takeLast(3)} fuseblk rw 0 0")
+            for (id in mounted) appendLine("/dev/block/vold/$id /mnt/media_rw/${uuidPrefix}${id.takeLast(3)} fuseblk rw 0 0")
             appendLine("/dev/block/vold/public:8,117 /mnt/media_rw/OTHER exfat rw 0 0")
             append(extra)
             append("END")
@@ -39,7 +41,7 @@ class SystemVolumeEjectionTest {
 
         fun plan() = SystemVolumeManager(RootSystemVolumeBackend(disk) { command, _ ->
             val cmd = command.substringAfter(" && ")
-            if (cmd.startsWith("sm unmount ")) {
+            if (cmd.startsWith("sm ")) {
                 assertTrue(command.startsWith("""[ "$(stat -c %i /sys/block/sdg)" = "123" ] && """))
             }
             if (cmd != inspect) events += cmd
@@ -49,8 +51,11 @@ class SystemVolumeEjectionTest {
                 inspect -> 0 to snapshot()
                 "sync" -> 0 to ""
                 else -> {
-                    require(cmd.startsWith("sm unmount "))
-                    unmount(cmd.removePrefix("sm unmount "))
+                    if (cmd.startsWith("sm mount ")) mount(cmd.removePrefix("sm mount "))
+                    else {
+                        require(cmd.startsWith("sm unmount "))
+                        unmount(cmd.removePrefix("sm unmount "))
+                    }
                     0 to ""
                 }
             }
@@ -142,5 +147,64 @@ class SystemVolumeEjectionTest {
             assertThrows(IllegalStateException::class.java) { RootSystemVolumeBackend.parse("sdg", bad) }
         }
         assertThrows(IllegalArgumentException::class.java) { RootSystemVolumeBackend.inspectCommand("$disk;bad") }
+    }
+
+    private fun writable() = Rig().apply { states[ids.last()] = "mounted" }
+
+    @Test fun restoresOnlyConfirmedReleasesAndWaitsForAndroidChecking() {
+        val rig = writable()
+        rig.states[ids.last()] = "unmounted"
+        rig.mounted.remove(ids.last())
+        val plan = rig.plan()
+        plan.release()
+        val mount = rig.mount
+        rig.mount = { id -> rig.states[id] = "checking"; rig.onWait = { mount(id) } }
+        plan.restoreReleased()
+        plan.restoreReleased()
+        assertEquals(2, rig.waitCount)
+        assertEquals(ids.take(2).map { "sm mount $it" }, rig.events.filter { it.startsWith("sm mount ") })
+    }
+
+    @Test fun partialFailureRecoversOnlyTheReleasedVolume() {
+        val rig = writable()
+        rig.failure = "sm unmount ${ids[1]}"
+        val plan = rig.plan()
+        assertThrows(IllegalStateException::class.java) { plan.release() }
+        plan.restoreReleased()
+        assertEquals("sm mount ${ids.first()}", rig.events.last())
+        assertEquals(ids.toSet(), rig.mounted)
+    }
+
+    @Test fun refusesReplacementReadOnlyAndChangedMountState() {
+        for (replaced in listOf(false, true)) {
+            val rig = if (replaced) writable() else Rig()
+            val plan = rig.plan()
+            plan.release()
+            if (replaced) rig.inode++
+            assertThrows(IllegalStateException::class.java) { plan.restoreReleased() }
+            assertFalse(rig.events.any { it.startsWith("sm mount ") })
+        }
+        val changed = writable()
+        val plan = changed.plan()
+        changed.states[ids.first()] = "mounted_ro"
+        assertThrows(IllegalStateException::class.java) { plan.release() }
+        assertTrue(changed.events.isEmpty())
+    }
+
+    @Test fun remountTimeoutAndUnexpectedUuidCannotBeReportedAsRestored() {
+        for (wrongUuid in listOf(false, true)) {
+            val rig = writable()
+            val plan = rig.plan()
+            plan.release()
+            rig.mount = { id ->
+                if (wrongUuid) {
+                    rig.states[id] = "mounted"
+                    rig.mounted.add(id)
+                    rig.uuidPrefix = "OTHER"
+                }
+            }
+            assertThrows(IllegalStateException::class.java) { plan.restoreReleased() }
+            assertEquals(1, rig.events.count { it.startsWith("sm mount ") })
+        }
     }
 }
