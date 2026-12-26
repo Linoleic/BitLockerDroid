@@ -440,11 +440,12 @@ object UnlockManager {
         credential: String,
         isRecovery: Boolean,
         remember: Boolean?,
-        expectedGuid: String? = null
+        expectedGuid: String? = null,
+        autoUnlock: Boolean? = null
     ): Result<DislockerCore> {
         return when (val admission = ProcessSessionTransition.gate.admit {
             synchronized(getParentDiskLock(com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(devicePath))) {
-                unlockWithCredentialLocked(context, devicePath, offset, credential, isRecovery, remember, expectedGuid)
+                unlockWithCredentialLocked(context, devicePath, offset, credential, isRecovery, remember, expectedGuid, autoUnlock)
             }
         }) {
             is SessionTransitionGate.Admission.Accepted -> admission.value
@@ -456,7 +457,7 @@ object UnlockManager {
 
     private fun unlockWithCredentialLocked(
         context: Context, devicePath: String, offset: Long, credential: String,
-        isRecovery: Boolean, remember: Boolean?, expectedGuid: String?
+        isRecovery: Boolean, remember: Boolean?, expectedGuid: String?, autoUnlock: Boolean? = null
     ): Result<DislockerCore> {
         return try {
             if (devicePath.startsWith("/dev/block/") && !expectedGuid.isNullOrBlank() &&
@@ -525,7 +526,10 @@ object UnlockManager {
                         val friendly = core.volumeLabel.ifBlank {
                             com.bitlockerdroid.util.DeviceIdentity.queryDeviceInfo(devicePath, forceRefresh = true).friendlyName
                         }
-                        PreferenceHelper.saveRememberedPassword(context, effectiveGuid, blob, friendlyName = friendly, isRecoveryKey = isRecovery)
+                        PreferenceHelper.saveRememberedPassword(
+                            context, effectiveGuid, blob, friendlyName = friendly,
+                            isRecoveryKey = isRecovery, autoUnlock = autoUnlock
+                        )
                     }
                 }, forget = {
                     PreferenceHelper.clearRememberedPassword(context, effectiveGuid)

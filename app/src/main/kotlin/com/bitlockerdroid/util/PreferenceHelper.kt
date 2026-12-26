@@ -32,13 +32,18 @@ object PreferenceHelper {
         return false
     }
 
+    /** An orphaned switch from a previous one-time unlock is not a saved preference. */
+    internal fun autoUnlockForSave(hasCredential: Boolean, stored: Boolean, requested: Boolean?): Boolean =
+        requested ?: (!hasCredential || stored)
+
     /** Saves an encrypted password keyed strictly by persistent Volume GUID. */
     fun saveRememberedPassword(
         context: Context,
         volumeGuid: String?,
         encryptedBlob: String,
         friendlyName: String? = null,
-        isRecoveryKey: Boolean = false
+        isRecoveryKey: Boolean = false,
+        autoUnlock: Boolean? = null
     ) {
         if (isInvalidGuid(volumeGuid)) {
             return
@@ -49,10 +54,12 @@ object PreferenceHelper {
         if (!friendlyName.isNullOrBlank()) {
             editor.putString("name_vol_$volumeGuid", friendlyName)
         }
-        val autoKey = "autounlock_vol_$volumeGuid"
-        if (!prefs(context).contains(autoKey)) {
-            editor.putBoolean(autoKey, true)
-        }
+        val enabled = autoUnlockForSave(
+            hasCredential = getRememberedPassword(context, volumeGuid) != null,
+            stored = isAutoUnlockEnabled(context, volumeGuid),
+            requested = autoUnlock
+        )
+        editor.putBoolean("autounlock_vol_$volumeGuid", enabled)
         editor.apply()
     }
 
@@ -65,7 +72,7 @@ object PreferenceHelper {
 
     /** Enables or disables auto-unlock for a specific volume GUID. */
     fun setAutoUnlockEnabled(context: Context, volumeGuid: String?, enabled: Boolean) {
-        if (isInvalidGuid(volumeGuid)) return
+        if (getRememberedPassword(context, volumeGuid) == null) return
         prefs(context).edit().putBoolean("autounlock_vol_$volumeGuid", enabled).apply()
     }
 

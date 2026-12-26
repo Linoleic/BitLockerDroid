@@ -136,36 +136,18 @@ class UnlockDialogActivity : FragmentActivity() {
                         lifecycleScope.launch(Dispatchers.IO) {
                             var errorMsg: String? = null
                             val guid = targetGuid ?: com.bitlockerdroid.service.BitLockerDetector.getVolumeGuid(targetPath)
-                            val res = if (isRecovery) {
-                                UnlockManager.unlockWithRecoveryKey(
-                                    this@UnlockDialogActivity,
-                                    targetPath,
-                                    targetOffset,
-                                    value,
-                                    remember,
-                                    expectedGuid = guid
-                                )
-                            } else {
-                                UnlockManager.unlockWithPassword(
-                                    this@UnlockDialogActivity,
-                                    targetPath,
-                                    targetOffset,
-                                    value,
-                                    remember,
-                                    expectedGuid = guid
-                                )
-                            }
+                            val res = UnlockManager.unlockWithCredential(
+                                context = this@UnlockDialogActivity,
+                                devicePath = targetPath,
+                                offset = targetOffset,
+                                credential = value,
+                                isRecovery = isRecovery,
+                                remember = remember,
+                                expectedGuid = guid,
+                                autoUnlock = autoUnlock
+                            )
                             val success = res.isSuccess
-                            if (success) {
-                                val effectiveGuid = res.getOrNull()?.volumeGuid ?: guid
-                                if (!effectiveGuid.isNullOrBlank()) {
-                                    PreferenceHelper.setAutoUnlockEnabled(
-                                        this@UnlockDialogActivity,
-                                        effectiveGuid,
-                                        if (remember) autoUnlock else false
-                                    )
-                                }
-                            } else {
+                            if (!success) {
                                 errorMsg = res.exceptionOrNull()?.message
                                 LogFile.write("app", "unlock failed (isRecovery=$isRecovery): $errorMsg")
                             }
@@ -264,8 +246,14 @@ fun UnlockDialogScreen(
     var isRecoveryKey by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf(false) }
     var inputValue by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf("") }
     var passwordVisible by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf(false) }
-    var rememberPassword by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf(false) }
-    var autoUnlockOnScan by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf(true) }
+    var rememberPassword by remember(preflight) { mutableStateOf(preflight?.hasSavedCredential == true) }
+    var autoUnlockOnScan by remember(preflight) {
+        mutableStateOf(PreferenceHelper.autoUnlockForSave(
+            hasCredential = preflight?.hasSavedCredential == true,
+            stored = PreferenceHelper.isAutoUnlockEnabled(context, guid),
+            requested = null
+        ))
+    }
 
     // Fill in the saved credentials once the preflight arrives — but only if
     // the user has not started typing yet. Protected credentials are never
@@ -277,17 +265,11 @@ fun UnlockDialogScreen(
                 if (saved.startsWith(UnlockManager.RECOVERY_PREFIX)) {
                     isRecoveryKey = true
                     inputValue = saved.removePrefix(UnlockManager.RECOVERY_PREFIX)
-                    rememberPassword = true
                 } else {
                     isRecoveryKey = false
                     inputValue = saved
-                    rememberPassword = true
                 }
             }
-        }
-        if (pf.hasSavedCredential) rememberPassword = true
-        if (!pf.guid.isNullOrBlank()) {
-            autoUnlockOnScan = PreferenceHelper.isAutoUnlockEnabled(context, pf.guid)
         }
     }
     var isUnlocking by remember(devicePath, offset, requestGeneration, initialGuid) { mutableStateOf(false) }
@@ -706,7 +688,7 @@ fun UnlockDialogScreen(
                     ),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            triggerUnlock()
+                            if (!isUnlocking && preflight != null) triggerUnlock()
                         }
                     ),
                     trailingIcon = {
@@ -746,11 +728,8 @@ fun UnlockDialogScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !isUnlocking) {
+                        .clickable(enabled = !isUnlocking && preflight != null) {
                             rememberPassword = !rememberPassword
-                            if (rememberPassword && !guid.isNullOrBlank()) {
-                                autoUnlockOnScan = PreferenceHelper.isAutoUnlockEnabled(context, guid)
-                            }
                         }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -758,7 +737,7 @@ fun UnlockDialogScreen(
                     Checkbox(
                         checked = rememberPassword,
                         onCheckedChange = null,
-                        enabled = !isUnlocking
+                        enabled = !isUnlocking && preflight != null
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -830,7 +809,7 @@ fun UnlockDialogScreen(
 
                     Button(
                         onClick = triggerUnlock,
-                        enabled = !isUnlocking && inputValue.isNotBlank(),
+                        enabled = !isUnlocking && preflight != null && inputValue.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
                     ) {
