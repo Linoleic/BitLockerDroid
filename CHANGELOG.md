@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
+- 系统挂载卷显示文件系统和挂载状态，支持直接在系统文件管理器中打开对应卷。
 - 从 Root 切换到免 Root 前，对需要交接的 UAS 磁盘单独同步缓存。同步失败时保留原模式。
 
 #### 修复
@@ -30,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- System-mounted volumes show their file system and mount status and open directly in the system file manager.
 - Flush UAS disks before handing them to USB Host. A failed flush leaves the app in Root mode.
 
 #### Fixed

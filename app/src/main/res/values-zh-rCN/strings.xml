@@ -24,9 +24,11 @@
     <string name="detected_hint">检测到加密特征，点击解锁输入凭据。</string>
     <string name="no_detected_volumes">未检测到待解锁的 BitLocker 卷。</string>
     <string name="unencrypted_volumes_header">未加密存储设备</string>
-    <string name="unencrypted_volume_status">系统已就绪 (未加密)</string>
+    <string name="unencrypted_volume_status">系统已挂载</string>
+    <string name="system_mounted_read_only">系统只读挂载</string>
+    <string name="mounted_format_unknown">格式未知</string>
     <string name="open_in_file_manager">在文件管理器中打开</string>
-    <string name="unencrypted_hint">该存储设备未加密，由 Android 系统原生管理。</string>
+    <string name="unencrypted_hint">此卷由 Android 管理，可在系统文件管理器中浏览。</string>
     <string name="refresh">刷新</string>
     <string name="lock">安全锁定</string>
     <string name="open">打开文件</string>

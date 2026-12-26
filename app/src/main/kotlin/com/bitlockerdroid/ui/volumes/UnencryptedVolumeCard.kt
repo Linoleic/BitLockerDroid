@@ -86,7 +86,7 @@ fun UnencryptedVolumeCard(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
-                    text = stringResource(R.string.unencrypted_volume_status),
+                    text = stringResource(if (volume.readOnly) R.string.system_mounted_read_only else R.string.unencrypted_volume_status),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     color = SuccessGreen,
@@ -104,9 +104,7 @@ fun UnencryptedVolumeCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (volume.fsType.isNotBlank()) {
-                    MetaChip(text = volume.fsType)
-                }
+                MetaChip(text = volume.fsType.ifBlank { stringResource(R.string.mounted_format_unknown) })
                 if (volume.totalBytes > 0) {
                     MetaChip(text = FveMetadataContainer.formatBytes(volume.totalBytes))
                 }

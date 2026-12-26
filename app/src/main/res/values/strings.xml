@@ -22,9 +22,11 @@
     <string name="detected_hint">BitLocker drive detected. Tap Unlock to enter credentials.</string>
     <string name="no_detected_volumes">No locked BitLocker volumes detected.</string>
     <string name="unencrypted_volumes_header">Unencrypted storage devices</string>
-    <string name="unencrypted_volume_status">System Ready (Unencrypted)</string>
+    <string name="unencrypted_volume_status">System mounted</string>
+    <string name="system_mounted_read_only">Mounted read-only</string>
+    <string name="mounted_format_unknown">Unknown format</string>
     <string name="open_in_file_manager">Open in Files</string>
-    <string name="unencrypted_hint">This device is not encrypted and is managed natively by Android.</string>
+    <string name="unencrypted_hint">Android manages this volume. Open it in the system file manager.</string>
     <string name="refresh">Refresh</string>
     <string name="lock">Lock</string>
     <string name="open">Open files</string>

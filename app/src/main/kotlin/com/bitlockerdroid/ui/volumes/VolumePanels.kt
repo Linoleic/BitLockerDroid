@@ -124,8 +124,12 @@ private fun partitionRows(
     }
     for (volume in group.unencryptedVolumes) {
         val title = volume.label.ifBlank { volume.mountPath }
-        rows += PartitionRow(volume.id, volume.partitionIndex, title, volume.totalBytes,
-            stringResource(R.string.unencrypted_volume_status))
+        val partition = if (volume.partitionIndex > 0) {
+            stringResource(R.string.partition_number_format, volume.partitionIndex)
+        } else volume.partitionName
+        val status = stringResource(if (volume.readOnly) R.string.system_mounted_read_only else R.string.unencrypted_volume_status)
+        val summary = listOf(partition, volume.fsType, status).filter { it.isNotBlank() }.joinToString(" · ")
+        rows += PartitionRow(volume.id, volume.partitionIndex, title, volume.totalBytes, summary)
     }
     for (part in group.unidentified) {
         rows += PartitionRow(part.node, part.index,
