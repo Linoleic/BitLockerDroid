@@ -10,7 +10,7 @@
 
 static FILE *image;
 static LBA_t target;
-static int armed, injected, writes, barriers;
+static int read_fault, armed, injected, writes, barriers;
 
 DWORD get_fattime(void) { return 0x5a210000; }
 void *ff_memalloc(UINT n) { return malloc(n); }
@@ -23,6 +23,11 @@ DSTATUS disk_initialize(BYTE drive) { return 0; }
 DSTATUS disk_status(BYTE drive) { return 0; }
 
 DRESULT disk_read(BYTE drive, BYTE *buf, LBA_t sector, UINT count) {
+    if (read_fault && armed && sector == target) {
+        armed = 0;
+        injected++;
+        return RES_ERROR;
+    }
     assert(!fseeko(image, sector * 512, SEEK_SET));
     assert(fread(buf, 512, count, image) == count);
     return RES_OK;
@@ -63,13 +68,6 @@ static void fail_once(LBA_t sector) {
     armed = 1;
 }
 
-/* Accept only the precise known failure signature in the baseline run. */
-static int check_case(const char *name, int known_failure) {
-    const char *strict = getenv("BLD_STRICT_WRITE_FAULTS");
-    printf("%s %s\n", known_failure ? "XFAIL" : "PASS", name);
-    return known_failure && strict && !strcmp(strict, "1");
-}
-
 static int metadata(FATFS *fs, int mirror) {
     assert(fs->fs_type == FS_FAT32 && fs->n_fats == 2);
     if (mirror) {
@@ -80,6 +78,7 @@ static int metadata(FATFS *fs, int mirror) {
         fs->wflag = 1;
         fail_once(fs->fatbase + fs->fsize);
     } else {
+        fs->free_clst = 1234;
         fs->fsi_flag = 1;
         fail_once(fs->volbase + 1);
     }
@@ -95,9 +94,27 @@ static int metadata(FATFS *fs, int mirror) {
         puts("PASS FAT32 mirror write retry");
         return 0;
     }
-    int lost = first == FR_OK && !dirty && writes == 1;
-    assert(lost || (first == FR_DISK_ERR && dirty && writes == 2));
-    return check_case("FAT32 FSInfo retry", lost);
+    BYTE info[512];
+    assert(first == FR_DISK_ERR && dirty && !fs->fsi_flag && writes == 2);
+    assert(disk_read(0, info, target, 1) == RES_OK && ld_32(info + FSI_Free_Count) == 1234);
+    puts("PASS FAT32 FSInfo retry");
+    return 0;
+}
+
+static void exfat_usage(FATFS *fs, int fail_read) {
+    BYTE boot[512];
+    assert(fs->fs_type == FS_EXFAT);
+    assert(disk_read(0, boot, fs->volbase, 1) == RES_OK);
+    assert(boot[BPB_PercInUseEx] != 100);
+    fs->free_clst = 0;
+    fs->fsi_flag = 1;
+    read_fault = fail_read;
+    fail_once(fs->volbase);
+    assert(sync_fs(fs) == FR_DISK_ERR && injected == 1);
+    assert(fs->fsi_flag == 1 && fs->winsect == (LBA_t)-1);
+    assert(sync_fs(fs) == FR_OK && !fs->fsi_flag && writes == (fail_read ? 1 : 2));
+    assert(disk_read(0, boot, fs->volbase, 1) == RES_OK && boot[BPB_PercInUseEx] == 100);
+    puts(fail_read ? "PASS VBR read retry" : "PASS VBR write retry");
 }
 
 static int append(FATFS *fs, const char *fault) {
@@ -156,6 +173,10 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[3], "mirror") || !strcmp(argv[3], "fsinfo")) {
         rc = metadata(&fs, !strcmp(argv[3], "mirror"));
         assert(f_mount(NULL, "0:", 0) == FR_OK);
+    } else if (!strcmp(argv[3], "vbr-read") || !strcmp(argv[3], "vbr-write")) {
+        exfat_usage(&fs, !strcmp(argv[3], "vbr-read"));
+        assert(f_mount(NULL, "0:", 0) == FR_OK);
+        rc = 0;
     } else rc = append(&fs, argv[3]);
     assert(!fclose(image));
     return rc;

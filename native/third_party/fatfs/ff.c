@@ -1121,7 +1121,6 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 	res = sync_window(fs);
 	if (res == FR_OK) {
 		if (fs->fsi_flag == 1) {	/* Allocation changed? */
-			fs->fsi_flag = 0;
 			if (fs->fs_type == FS_FAT32) {	/* FAT32: Update FSInfo sector */
 				/* Create FSInfo structure */
 				memset(fs->win, 0, sizeof fs->win);
@@ -1130,7 +1129,7 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 				st_32(fs->win + FSI_Free_Count, fs->free_clst);	/* Number of free clusters */
 				st_32(fs->win + FSI_Nxt_Free, fs->last_clst);	/* Last allocated culuster */
 				st_32(fs->win + FSI_TrailSig, 0xAA550000);		/* Trailing signature */
-				disk_write(fs->pdrv, fs->win, fs->winsect = fs->volbase + 1, 1);	/* Write it into the FSInfo sector (Next to VBR) */
+				if (disk_write(fs->pdrv, fs->win, fs->winsect = fs->volbase + 1, 1) != RES_OK) res = FR_DISK_ERR;	/* Write it into the FSInfo sector (Next to VBR) */
 			}
 #if FF_FS_EXFAT
 			else if (fs->fs_type == FS_EXFAT) {	/* exFAT: Update PercInUse field in BPB */
@@ -1139,11 +1138,18 @@ static FRESULT sync_fs (	/* Returns FR_OK or FR_DISK_ERR */
 
 					if (fs->win[BPB_PercInUseEx] != perc_inuse) {	/* Write it back into VBR if needed */
 						fs->win[BPB_PercInUseEx] = perc_inuse;
-						disk_write(fs->pdrv, fs->win, fs->winsect, 1);
+						if (disk_write(fs->pdrv, fs->win, fs->winsect, 1) != RES_OK) res = FR_DISK_ERR;
 					}
+				} else {
+					res = FR_DISK_ERR;
 				}
 			}
 #endif
+			if (res == FR_OK) {
+				fs->fsi_flag = 0;
+			} else {
+				fs->winsect = (LBA_t)-1;	/* Failed read or uncommitted metadata. */
+			}
 		}
 		/* Make sure that no pending write process in the lower layer */
 		if (disk_ioctl(fs->pdrv, CTRL_SYNC, 0) != RES_OK) res = FR_DISK_ERR;

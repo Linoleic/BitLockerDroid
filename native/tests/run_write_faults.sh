@@ -16,7 +16,7 @@ fat=third_party/fatfs
 status=0
 for fs in fat32 exfat; do
     cases=(control directory barrier)
-    if [[ $fs == fat32 ]]; then cases+=(mirror fsinfo); fi
+    if [[ $fs == fat32 ]]; then cases+=(mirror fsinfo); else cases+=(vbr-read vbr-write); fi
     for fault in "${cases[@]}"; do
         truncate -s 128M "$tmp/image"
         if [[ $fs == fat32 ]]; then
