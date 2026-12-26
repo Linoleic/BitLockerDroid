@@ -4,6 +4,7 @@ import com.bitlockerdroid.service.UsbTakeover.Phase
 import com.bitlockerdroid.service.UsbTakeover.State
 import org.junit.Assert.*
 import org.junit.Test
+import com.bitlockerdroid.usb.UsbMountSnapshot
 
 class UsbTakeoverTest {
     @Test fun onlyOneDiskCanBeRequestedAndOnlyActiveOrRecoveryCanReturn() {
@@ -56,5 +57,13 @@ class UsbTakeoverTest {
         }
         assertFalse(UsbTakeover.restored(emptyList(), emptyList()))
         assertFalse(UsbTakeover.restored(listOf("NP", "NP"), listOf("NP", "NP")))
+    }
+
+    @Test fun interruptedReturnNeverTakesOverAnExistingOrUncertainMount() {
+        for (ownership in UsbMountSnapshot.State.values()) {
+            assertFalse(UsbTakeover.needsInterfaceRecovery(ownership, originalNodePresent = true))
+            assertEquals(ownership == UsbMountSnapshot.State.FREE,
+                UsbTakeover.needsInterfaceRecovery(ownership, originalNodePresent = false))
+        }
     }
 }
