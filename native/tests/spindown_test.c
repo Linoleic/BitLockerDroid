@@ -417,6 +417,11 @@ static void test_success_order(void) {
 }
 
 static void test_flush_failure_stops_before_scsi(void) {
+    reset_fake(BUSY_DISK);
+    assert(scsi_spindown_device("/dev/block/sda") == -EBUSY);
+    assert(strcmp(g_events, "s") == 0);
+    assert(!g_open_device_count && !g_open_delete_count && !g_sg_stop_count);
+
     reset_fake(FAIL_BLOCK_FLUSH);
     assert(scsi_spindown_device("/dev/block/sda") < 0);
     assert(strcmp(g_events, "sB") == 0);
