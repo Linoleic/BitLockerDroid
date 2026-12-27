@@ -7,6 +7,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -266,6 +267,86 @@ def undo_restarts(seed, image, fixture):
                     or probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096):
                 raise RuntimeError(f"Failed to restore {batch} {phase}")
             print(f"restart KiB={batch >> 10} {phase} result=ok", flush=True)
+            results.append("ok")
+    return results
+
+
+def metadata_limits(seed, image, fixture):
+    def journal_regions():
+        # Independent check against the original on-image bytes. No user
+        # payload or padding beyond the three records may appear in the log.
+        with image.open("rb") as f:
+            return [(offset, os.pread(f.fileno(), length, offset))
+                    for offset, length in ((fixture.bitmap, CLUSTER), (fixture.target, RECORD),
+                                           (fixture.index, CLUSTER))]
+
+    def verify_log(regions):
+        data = image.with_suffix(".undo").read_bytes()
+        header = struct.Struct("=QQQQII")
+        pos = 8
+        for offset, original in regions:
+            _, _, start, size, _, _ = header.unpack_from(data, pos)
+            pos += header.size
+            if (start, size, data[pos:pos+size]) != (offset, len(original), original):
+                raise RuntimeError("Journal does not match original metadata")
+            pos += size
+        if pos != len(data) or struct.unpack_from("=Q", data)[0] != pos:
+            raise RuntimeError("Unexpected metadata journal length")
+
+    def free():
+        return int(probe(image, "ntfs", "space", "-"))
+
+    def verify(layout, expected, available):
+        if (layout.check(image) or check(image, "ntfs") or free() != available or
+                probe(image, "ntfs", "read", "/probe.bin") != expected or
+                probe(image, "ntfs", "read", "/guard.bin") != b"G" * CLUSTER):
+            raise RuntimeError("Metadata journal boundary check failed")
+
+    results = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        payload = batch_payload(batch)
+        shutil.copyfile(seed, image)
+        probe(image, "ntfs", "append", "clean", batch=batch)
+        available = free()
+        for mode, status in (("unaligned", 81), ("overlap", 82)):
+            probe(image, "ntfs", "boundary", mode, status, batch=batch)
+            probe(image, "ntfs", "remount", "-")
+            verify(fixture, OLD + payload, available)
+            print(f"limits KiB={batch >> 10} {mode} rejected ok", flush=True)
+            results.append("ok")
+
+        for fragmented in (False, True):
+            shutil.copyfile(seed, image)
+            if fragmented:
+                # Leave one half-batch hole, a live cluster, then a full filler
+                # file and another half-batch of free space at the other end.
+                probe(image, "ntfs", "gap", "create", batch=batch)
+            spare = batch // 2 if fragmented else batch - CLUSTER
+            probe(image, "ntfs", "fill", str(free() - spare))
+            if fragmented:
+                probe(image, "ntfs", "gap", "remove")
+            layout = NtfsFixture(image)
+            if layout.journal_layout() != fixture.journal_layout():
+                raise RuntimeError("Unexpected fixture relocation")
+            available = batch if fragmented else spare
+            verify(layout, OLD, available)
+            with image.open("rb") as f:
+                before = layout.allocated(f)
+            regions = journal_regions()
+            probe(image, "ntfs", "append", "before-commit", 77 if fragmented else 80, batch=batch)
+            verify_log(regions)
+            probe(image, "ntfs", "remount", "-")
+            verify(layout, OLD, available)
+            if fragmented:
+                probe(image, "ntfs", "append", "first", 77, batch=batch)
+                probe(image, "ntfs", "remount", "-")
+                verify(layout, OLD + payload[:batch], 0)
+                with image.open("rb") as f:
+                    added = layout.allocated(f) - before
+                if (len(added) != batch // CLUSTER or max(added) - min(added) + 1 == len(added)
+                        or probe(image, "ntfs", "read", "/pin.bin") != b"P" * CLUSTER):
+                    raise RuntimeError("Expected disjoint allocations and intact pin")
+            print(f"limits KiB={batch >> 10} {'fragmented' if fragmented else 'ENOSPC'} ok", flush=True)
             results.append("ok")
     return results
 
@@ -580,6 +661,8 @@ def run(directory, fs, mode):
         return rollback_cases(seed, image, fixture)
     if mode == "restarts":
         return undo_restarts(seed, image, fixture)
+    if mode == "limits":
+        return metadata_limits(seed, image, fixture)
     if mode == "blocks":
         return block_cuts(seed, image, fixture)
     if mode in ("batches", "data-error"):
@@ -632,14 +715,15 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
     scopes.add_argument("--ntfs-rollback", dest="mode", action="store_const", const="rollback")
     scopes.add_argument("--ntfs-restarts", dest="mode", action="store_const", const="restarts")
+    scopes.add_argument("--ntfs-limits", dest="mode", action="store_const", const="limits")
     scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
     scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
     scopes.add_argument("--ntfs-persistent", dest="mode", action="store_const", const="persistent")
     args = parser.parse_args()
-    if args.mode == "restarts" and not args.undo:
-        parser.error("--ntfs-restarts requires --undo")
-    if args.undo and args.mode not in ("reclaim", "rollback", "restarts"):
-        parser.error("--undo requires --ntfs-reclaim, --ntfs-rollback or --ntfs-restarts")
+    if args.mode in ("restarts", "limits") and not args.undo:
+        parser.error("journal checks require --undo")
+    if args.undo and args.mode not in ("reclaim", "rollback", "restarts", "limits"):
+        parser.error("unsupported journal test")
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
         if not shutil.which(tool):

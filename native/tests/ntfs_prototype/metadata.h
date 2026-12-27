@@ -61,10 +61,11 @@ s64 __real_ntfs_attr_pwrite(ntfs_attr *, s64, s64, const void *);
 s64 __wrap_ntfs_attr_pwrite(ntfs_attr *na, s64 pos, s64 size, const void *buf)
 {
     if (active && buf == payload) {
+        if (pos != na->data_size) _exit(82);
         require_ok(!checked_attr && na->ni->mft_no == target_inode && na->type == AT_DATA &&
                    na->name == AT_UNNAMED && NAttrNonResident(na) && !na->data_flags &&
                    !NInoAttrList(na->ni) && na->initialized_size == pos &&
-                   na->allocated_size == pos && na->data_size == pos &&
+                   na->allocated_size == pos &&
                    pos == append_at && size == (s64)remaining);
         checked_attr = 1;
     }

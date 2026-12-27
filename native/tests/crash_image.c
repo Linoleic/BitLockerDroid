@@ -348,6 +348,27 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (is_ntfs && !strcmp(argv[3], "gap")) {
+        skip_trace = 1;
+        if (!strcmp(argv[4], "remove")) {
+            assert(dis_ntfs_delete(mount_handle, "/gap.bin") == 0);
+        } else {
+            assert(argc == 6 && atoi(argv[5]) > 0 && atoi(argv[5]) <= MAX_BATCH);
+            seed("/gap.bin", atoi(argv[5]) / 2, 'H');
+            seed("/pin.bin", 4096, 'P');
+        }
+        assert(!dis_ntfs_umount(mount_handle));
+        return 0;
+    }
+    if (is_ntfs && !strcmp(argv[3], "boundary")) {
+        assert(argc == 6);
+        skip_trace = 1;
+        int batch = atoi(argv[5]);
+        assert(batch > 0 && batch <= MAX_BATCH);
+        int offset = 8192 + 2 * batch + (!strcmp(argv[4], "unaligned") ? TAIL : 0);
+        write_bytes("/probe.bin", offset, batch, 'X');
+        return 2; /* Both unsupported writes must stop before modifying data. */
+    }
     if (is_ntfs && !strcmp(argv[3], "persistent")) {
         assert(argc == 6);
         persistent_trial(argv[4], atoi(argv[5]));

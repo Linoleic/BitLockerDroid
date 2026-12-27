@@ -61,6 +61,8 @@ def compare(probes, modes):
             benchmark(probes)
             continue
         for name, binary in probes.items():
+            if mode == "limits" and not name.startswith("metadata"):
+                continue
             if mode == "restarts" and name not in JOURNALED:
                 continue
             print(f"=== {name} {mode} ===", flush=True)
@@ -136,11 +138,13 @@ if __name__ == "__main__":
     variants.add_argument("--metadata", action="store_true", help="compare metadata-only and full journals")
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
                                                     "data-error", "reclaim", "capacity", "faults",
-                                                    "persistent", "rollback", "restarts", "benchmark"))
+                                                    "persistent", "rollback", "restarts", "limits", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
         if "restarts" in args.modes and not (args.undo or args.metadata):
             parser.error("restarts requires --undo or --metadata")
-        if (args.undo or args.metadata) and set(args.modes) - {"reclaim", "rollback", "restarts", "benchmark"}:
-            parser.error("journal experiments support reclaim, rollback, restarts and benchmark")
+        if "limits" in args.modes and not args.metadata:
+            parser.error("limits requires --metadata")
+        if (args.undo or args.metadata) and set(args.modes) - {"reclaim", "rollback", "restarts", "limits", "benchmark"}:
+            parser.error("unsupported journal test")
         sys.exit(compare(build(Path(tmp), args.matrix, args.undo, args.metadata), args.modes))
