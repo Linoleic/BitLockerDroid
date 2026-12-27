@@ -49,8 +49,9 @@ jobs:
       - name: Check filesystem write faults on disposable images
         run: |
           sudo apt-get update
-          sudo apt-get install -y dosfstools exfatprogs
+          sudo apt-get install -y dosfstools exfatprogs ntfs-3g
           bash native/tests/run_write_faults.sh
+          bash native/tests/run_crash_images.sh --ntfs-growth
 
       - name: Run native host tests
         run: |
