@@ -18,6 +18,8 @@ int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 static int image, is_ntfs, in_sync, write_index;
 static int barriers, fail_data;
 static int skip_trace, write_count;
+static int short_once, sync_once, fail_nth, fail_length;
+static off_t fail_offset;
 static off_t cut_cluster = -1;
 static const char *cut;
 static void *mount_handle;
@@ -38,6 +40,15 @@ int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t size)
 
 int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t size)
 {
+    if (fail_nth && offset < fail_offset + fail_length && fail_offset < offset + (off_t)size &&
+        --fail_nth == 0) {
+        errno = EIO;
+        return -EIO;
+    }
+    if (short_once && size >= 512 * 1024) {
+        short_once = 0;
+        size /= 2;
+    }
     if (fail_data && size >= 512 * 1024) {
         fail_data = 0;
         errno = EIO;
@@ -68,6 +79,11 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
 int dis_blk_sync(dis_ctx_t *ctx)
 {
     (void)ctx;
+    if (sync_once) {
+        sync_once = 0;
+        errno = EIO;
+        return -EIO;
+    }
     assert(fsync(image) == 0);
     barriers++;
     if (skip_trace) return 0;
@@ -215,6 +231,41 @@ static void capacity_trial(const char *operation, const char *arg, int batch)
     assert(dis_ntfs_umount(mount_handle) == 0);
 }
 
+static void fault_trial(const char *arg, int batch)
+{
+    assert(batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH);
+    skip_trace = 1;
+    int replay = !strcmp(arg, "replay");
+    if (!replay) {
+        write_bytes("/probe.bin", 8192, batch, 'B');
+        sync_volume();
+    }
+    if (!strcmp(arg, "short"))
+        short_once = 1;
+    else if (!replay && strcmp(arg, "sync")) {
+        long long target;
+        assert(sscanf(arg, "%lld:%d:%d", &target, &fail_length, &fail_nth) == 3);
+        assert(target >= 0 && fail_length > 0 && fail_nth > 0);
+        fail_offset = target;
+    }
+    /* Distinct sectors make a misplaced continuation after short I/O visible. */
+    for (int j = 0; j < batch; j += 512) {
+        memset(data + j, 'C', 512);
+        data[j] = (batch + j) / 512;
+        data[j + 1] = (batch + j) / 512 / 256;
+    }
+    int64_t n = dis_ntfs_write(mount_handle, "/probe.bin", 8192 + batch, data, batch);
+    if (fail_nth) exit(78); /* No such metadata write in this append. */
+    assert(!short_once);
+    sync_once = !strcmp(arg, "sync");
+    int before = barriers;
+    int rc = dis_ntfs_sync(mount_handle);
+    assert(!sync_once);
+    int retry = rc ? dis_ntfs_sync(mount_handle) : 0;
+    printf("%lld %d %d %d\n", (long long)n, rc, retry, barriers - before);
+    /* Inspect the result before unmount can flush or repair it. */
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5 || argc == 6);
@@ -246,6 +297,11 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (is_ntfs && !strcmp(argv[3], "fault")) {
+        assert(argc == 6);
+        fault_trial(argv[4], atoi(argv[5]));
+        return 0;
+    }
     if (is_ntfs && (!strcmp(argv[3], "fill") || !strcmp(argv[3], "release")
                     || !strcmp(argv[3], "capacity"))) {
         capacity_trial(argv[3], argv[4], argc == 6 ? atoi(argv[5]) : 0);

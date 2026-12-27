@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from ntfs_fixture import CLUSTER, NtfsFixture, unexpected_tail
+from ntfs_fixture import CLUSTER, RECORD, NtfsFixture, unexpected_tail
 
 FORMATS = {
     "fat32": (["mkfs.fat", "-F", "32"], ["fsck.fat", "-n"]),
@@ -27,7 +27,7 @@ def probe(image, fs, operation, arg, expected=0, allow_read_error=False, batch=N
             command.append(str(batch))
         result = subprocess.run(command,
                                 pass_fds=(fd,), capture_output=True, timeout=30)
-    if arg.startswith("block-") and result.returncode == 78:
+    if (arg.startswith("block-") or operation == "fault") and result.returncode == 78:
         return None
     if allow_read_error and operation == "read" and result.returncode == 1:
         return None
@@ -279,6 +279,74 @@ def reclaim_cycles(seed, image, fixture):
     return results
 
 
+def fault_cases(seed, image, fixture):
+    def inspect(prefix, final, require_full):
+        problems = fixture.check(image)
+        if check(image, "ntfs"):
+            problems.append("ntfsfix")
+        if probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096:
+            problems.append("guard")
+        content = probe(image, "ntfs", "read", "/probe.bin", allow_read_error=True)
+        if content == final:
+            state = "full"
+        elif content == prefix:
+            state = "prefix"
+        else:
+            state = "unreadable" if content is None else f"unexpected-{len(content)}"
+        if state != "full" and (require_full or state != "prefix"):
+            problems.append("content")
+        return state, problems
+
+    outcomes = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        prefix = OLD + b"B" * batch
+        final = prefix + batch_payload(batch)[batch:2 * batch]
+        for kind, target in (("short", None), ("sync", None), ("bitmap", fixture.bitmap),
+                             ("index", fixture.index), ("mft", fixture.target)):
+            for nth in range(1, 33):
+                shutil.copyfile(seed, image)
+                span = RECORD if kind == "mft" else CLUSTER
+                arg = kind if target is None else f"{target}:{span}:{nth}"
+                result = probe(image, "ntfs", "fault", arg, batch=batch)
+                if result is None:
+                    if target is None or nth == 1:
+                        raise RuntimeError(f"Missing injection point: {kind}")
+                    break
+                n, sync, retry, barriers = map(int, result.split())
+                state, problems = inspect(prefix, final, n == batch)
+                if retry or not barriers:
+                    problems.append("no-successful-sync")
+                if kind == "sync":
+                    if n != batch or sync >= 0:
+                        problems.append("sync-status")
+                elif kind == "short":
+                    if n != batch or sync:
+                        problems.append("short-not-completed")
+                elif n == batch and not sync:
+                    problems.append("metadata-error-not-reported")
+                if problems:
+                    probe(image, "ntfs", "remount", "-")
+                    _, reopened = inspect(prefix, final, n == batch)
+                    problems.extend("remount-" + item for item in reopened)
+                if n != batch or problems:
+                    replay = probe(image, "ntfs", "fault", "replay", batch=batch)
+                    written, rc, _, count = map(int, replay.split())
+                    if written != batch or rc or not count:
+                        problems.append("rewrite-status")
+                    _, after = inspect(prefix, final, True)
+                    problems.extend("rewrite-" + item for item in after)
+                outcome = "ISSUE" if problems else "ok"
+                print(f"fault KiB={batch >> 10} {kind}-{nth} write={n} sync={sync} "
+                      f"retry={retry if sync else '-'} state={state} result={outcome} "
+                      f"{','.join(problems) or '-'}", flush=True)
+                outcomes.append(outcome)
+                if target is None:
+                    break
+            else:
+                raise RuntimeError(f"Too many {kind} writes")
+    return outcomes
+
+
 def capacity_cases(seed, image, original):
     """Leave a precise number of real free clusters for the second append."""
     def free():
@@ -364,6 +432,8 @@ def run(directory, fs, mode):
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
     fixture = NtfsFixture(seed) if fs == "ntfs" else None
+    if mode == "faults":
+        return fault_cases(seed, image, fixture)
     if mode == "capacity":
         return capacity_cases(seed, image, fixture)
     if mode == "reclaim":
@@ -418,6 +488,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
     scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
+    scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
     args = parser.parse_args()
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
