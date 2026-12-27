@@ -84,7 +84,7 @@ def benchmark(probes):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
-                                                    "data-error", "benchmark"))
+                                                    "data-error", "reclaim", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
         sys.exit(compare(build(Path(tmp)), args.modes))

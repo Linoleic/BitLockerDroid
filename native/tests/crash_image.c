@@ -18,6 +18,7 @@ int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 static int image, is_ntfs, in_sync, write_index;
 static int barriers, fail_data;
 static int measuring, write_count;
+static off_t cut_cluster = -1;
 static const char *cut;
 static void *mount_handle;
 enum { MAX_BATCH = 4 * 1024 * 1024, TAIL = 37 };
@@ -57,6 +58,8 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
     assert(fwrite(old, 1, size, stdout) == size && fflush(stdout) == 0);
     free(old);
     assert(pwrite(image, buf, size, offset) == (ssize_t)size);
+    if (cut_cluster >= 0 && offset / 4096 <= cut_cluster &&
+        (offset + (off_t)size - 1) / 4096 >= cut_cluster) _exit(77);
     if (write_index > 0 && --write_index == 0) _exit(77);
     if (in_sync) checkpoint("sync-write");
     return (int)size;
@@ -194,8 +197,29 @@ int main(int argc, char **argv)
         assert(fwrite(data, 1, size, stdout) == (size_t)size);
         return 0;
     }
+    if (is_ntfs && !strcmp(argv[3], "space")) {
+        mount_handle = dis_ntfs_mount(&ctx, 1);
+        int64_t total, available;
+        assert(mount_handle && dis_ntfs_get_space(mount_handle, &total, &available) == 0);
+        assert(dis_ntfs_umount(mount_handle) == 0);
+        printf("%lld\n", (long long)available);
+        return 0;
+    }
+    if (is_ntfs && !strcmp(argv[3], "absent")) {
+        assert(crash_read_file(&ctx, 1, "/probe.bin", data, sizeof(data)) == -ENOENT);
+        return 0;
+    }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (is_ntfs && (!strcmp(argv[3], "remount") || !strcmp(argv[3], "delete")
+                    || !strcmp(argv[3], "recreate"))) {
+        if (!strcmp(argv[3], "delete"))
+            assert(dis_ntfs_delete(mount_handle, "/probe.bin") == 0);
+        if (!strcmp(argv[3], "recreate"))
+            seed("/probe.bin", 8192, 'A');
+        assert(dis_ntfs_umount(mount_handle) == 0);
+        return 0;
+    }
     if (!strcmp(argv[3], "measure")) {
         measure_append(atoi(argv[4]));
         return 0; /* No unmount writes before the independent readback. */
@@ -213,6 +237,11 @@ int main(int argc, char **argv)
     }
     /* Number only the write phase, after any truncate and its own barrier. */
     if (argc == 6) {
+        if (!strncmp(cut, "cluster-", 8)) {
+            char *end;
+            cut_cluster = strtoll(cut + 8, &end, 10);
+            assert(!*end && cut_cluster > 0 && cut_cluster < st.st_size / 4096);
+        }
         batch_write(argv[3], atoi(argv[5]));
         return 2;
     }

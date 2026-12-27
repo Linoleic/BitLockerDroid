@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from ntfs_fixture import NtfsFixture, unexpected_tail
+from ntfs_fixture import CLUSTER, NtfsFixture, unexpected_tail
 
 FORMATS = {
     "fat32": (["mkfs.fat", "-F", "32"], ["fsck.fat", "-n"]),
@@ -19,7 +19,7 @@ NEW = b"B" * 4096 + b"C" * 61441
 
 
 def probe(image, fs, operation, arg, expected=0, allow_read_error=False, batch=None):
-    with image.open("rb" if operation == "read" else "r+b") as f:
+    with image.open("rb" if operation in ("read", "space", "absent") else "r+b") as f:
         fd = f.fileno()
         command = [args.probe, str(fd), fs, operation, arg]
         if batch is not None:
@@ -208,6 +208,59 @@ def block_cuts(seed, image, fixture):
     return outcomes
 
 
+def reclaim_cycles(seed, image, fixture):
+    """Repeat on the same volume. Only the first round starts from a clean copy."""
+    def allocated():
+        with image.open("rb") as f:
+            return fixture.allocated(f)
+
+    def free():
+        return int(probe(image, "ntfs", "space", "-"))
+
+    results = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        for phase, cut in (("synced", "synced"), ("returned", "first"),
+                           ("bitmap", f"cluster-{fixture.bitmap // CLUSTER}"),
+                           ("index", f"cluster-{fixture.index // CLUSTER}")):
+            shutil.copyfile(seed, image)
+            start_free = free()
+            start_count = len(allocated())
+            for cycle in range(1, 6):
+                if probe(image, "ntfs", "read", "/probe.bin") != OLD:
+                    raise RuntimeError("Incorrect target before append")
+                before = allocated()
+                probe(image, "ntfs", "append", cut, 77, batch=batch)
+                after = allocated()
+                probe(image, "ntfs", "remount", "-")
+                remounted = allocated()
+                probe(image, "ntfs", "delete", "-")
+                probe(image, "ntfs", "absent", "-")
+                deleted = allocated()
+                if not fixture.fixed <= deleted:
+                    raise RuntimeError("Deletion released unrelated clusters")
+                probe(image, "ntfs", "recreate", "-")
+                probe(image, "ntfs", "remount", "-")
+                restored = allocated()
+                lost = start_free - free()
+                if lost != (len(restored) - start_count) * CLUSTER:
+                    raise RuntimeError("Reported free space disagrees with the volume bitmap")
+                if probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096:
+                    raise RuntimeError("Unrelated guard file changed")
+                if probe(image, "ntfs", "read", "/probe.bin") != OLD:
+                    raise RuntimeError("Target recreation failed")
+                residual = deleted - fixture.fixed
+                if lost != len(residual) * CLUSTER:
+                    raise RuntimeError("Recreation changed the residual allocation count")
+                outcome = "ISSUE" if residual else "ok"
+                print(f"reclaim KiB={batch >> 10} phase={phase} cycle={cycle} "
+                      f"added={len(after - before)} after_mount={len(remounted - before)} "
+                      f"after_delete={len(residual)} lost_bytes={lost} result={outcome}", flush=True)
+                if residual and phase in ("synced", "returned"):
+                    raise RuntimeError("Clean growth control leaked space")
+                results.append(outcome)
+    return results
+
+
 def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
@@ -224,6 +277,8 @@ def run(directory, fs, mode):
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
     fixture = NtfsFixture(seed) if fs == "ntfs" else None
+    if mode == "reclaim":
+        return reclaim_cycles(seed, image, fixture)
     if mode == "blocks":
         return block_cuts(seed, image, fixture)
     if mode in ("batches", "data-error"):
@@ -272,6 +327,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-batches", dest="mode", action="store_const", const="batches")
     scopes.add_argument("--ntfs-batch-blocks", dest="mode", action="store_const", const="batch-blocks")
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
+    scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
     args = parser.parse_args()
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
