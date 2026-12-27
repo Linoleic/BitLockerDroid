@@ -14,14 +14,26 @@ TESTS = Path(__file__).resolve().parent
 EXPERIMENT = TESTS / "ntfs_prototype"
 
 
-def build(directory):
+def build(directory, matrix=False):
     original = TESTS.parent / "third_party" / "libntfs-3g"
-    copy = directory / "libntfs-3g"
-    shutil.copytree(original, copy)
-    subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
-                    "-i", EXPERIMENT / "defer-growth.patch"], cwd=copy, check=True)
+    growth = "defer-growth.patch"
+    index = "report-index-error.patch"
+    variants = {"baseline": (), "prototype": (growth,)}
+    if matrix:
+        variants.update(index=(index,), combined=(growth, index))
     probes = {}
-    for name, source in (("baseline", original), ("prototype", copy)):
+    for name, patches in variants.items():
+        source = original
+        if patches:
+            source = directory / (name + "-src")
+            shutil.copytree(original, source)
+            if index in patches:
+                # Windows checkouts can have CRLF in the vendored header.
+                header = source / "include/ntfs-3g/index.h"
+                header.write_bytes(header.read_bytes().replace(b"\r\n", b"\n"))
+            for patch in patches:
+                subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
+                                "-i", EXPERIMENT / patch], cwd=source, check=True)
         probes[name] = directory / name
         subprocess.run(["bash", TESTS / "compile_crash_probe.sh", probes[name], source],
                        check=True)
@@ -64,8 +76,9 @@ def benchmark(probes):
                 bytes([i]) + b"B" * (batch - 1) for i in range((32 << 20) // batch))
             times = {name: [] for name in probes}
             for trial in range(9):
-                order = list(probes) if trial % 2 == 0 else list(reversed(probes))
-                for name in order:
+                order = list(probes)
+                start = trial % len(order)
+                for name in order[start:] + order[:start]:
                     shutil.copyfile(seed, image)
                     ns, writes, barriers = map(int, invoke(probes[name], image, "measure", batch).split())
                     data = subprocess.run(["ntfscat", image, "/probe.bin"], capture_output=True,
@@ -76,15 +89,18 @@ def benchmark(probes):
                     report.writerow([batch >> 10, trial, name, ns / 1e6, writes, barriers])
                     if trial:
                         times[name].append(ns / 1e6)
-            old, new = median(times["baseline"]), median(times["prototype"])
-            print(f"{batch >> 10} KiB: {old:.3f} -> {new:.3f} ms ({new / old - 1:+.1%})",
-                  file=sys.stderr, flush=True)
+            old = median(times["baseline"])
+            for name in list(probes)[1:]:
+                new = median(times[name])
+                print(f"{batch >> 10} KiB {name}: {old:.3f} -> {new:.3f} ms ({new / old - 1:+.1%})",
+                      file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix", action="store_true", help="include index-only and combined builds")
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
                                                     "data-error", "reclaim", "capacity", "faults", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
-        sys.exit(compare(build(Path(tmp)), args.modes))
+        sys.exit(compare(build(Path(tmp), args.matrix), args.modes))
