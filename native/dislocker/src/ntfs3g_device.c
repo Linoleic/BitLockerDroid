@@ -243,7 +243,7 @@ typedef struct dis_ntfs_mount {
 	pthread_mutex_t write_lock;
 } dis_ntfs_mount_t;
 
-static int dis_ntfs_flush_write_cache_locked(ntfs_write_cache_t *cache)
+static int dis_ntfs_finish_writer_locked(ntfs_write_cache_t *cache, int unmounting)
 {
 	int result = 0;
 	if (cache->na) {
@@ -251,13 +251,27 @@ static int dis_ntfs_flush_write_cache_locked(ntfs_write_cache_t *cache)
 		cache->na = NULL;
 	}
 	if (cache->ni) {
-		if (ntfs_inode_sync(cache->ni) != 0) result = -EIO;
+		if (ntfs_inode_sync(cache->ni) != 0) {
+			/* A failed FILE_NAME update must survive a normal flush.
+			 * With na closed, even same-path writes retry this inode
+			 * before opening another writer. Unmount consumes the mount. */
+			if (!unmounting && NInoFileNameDirty(cache->ni)) {
+				cache->pending_inode_sync = 1;
+				return -EIO;
+			}
+			result = -EIO;
+		}
 		if (ntfs_inode_close(cache->ni) != 0) result = -EIO;
 		cache->ni = NULL;
 	}
 	cache->pending_inode_sync = 0;
 	cache->path[0] = '\0';
 	return result;
+}
+
+static int dis_ntfs_flush_write_cache_locked(ntfs_write_cache_t *cache)
+{
+	return dis_ntfs_finish_writer_locked(cache, 0);
 }
 
 dis_ntfs_handle_t dis_ntfs_mount(dis_ctx_t *ctx, int read_only)
@@ -307,7 +321,7 @@ int dis_ntfs_umount(dis_ntfs_handle_t vol_handle)
 		return 0;
 	dis_ntfs_mount_t *m = vol_handle;
 	pthread_mutex_lock(&m->write_lock);
-	int flush_result = dis_ntfs_flush_write_cache_locked(&m->cache);
+	int flush_result = dis_ntfs_finish_writer_locked(&m->cache, 1);
 	pthread_mutex_unlock(&m->write_lock);
 
 	int result = ntfs_umount(m->vol, FALSE);

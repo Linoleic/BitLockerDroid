@@ -14,20 +14,13 @@ TESTS = Path(__file__).resolve().parent
 EXPERIMENT = TESTS / "ntfs_prototype"
 
 
-def build(directory, matrix=False, retry=False):
+def build(directory, matrix=False):
     original = TESTS.parent / "third_party" / "libntfs-3g"
     growth = "defer-growth.patch"
     index = original.parent / "patches/libntfs-3g/0001-report-index-error.patch"
     variants = {"baseline": (), "prototype": (growth,)}
     if matrix:
         variants.update(upstream=(index,), upstream_growth=(index, growth))
-    if retry:
-        adapter = directory / "ntfs3g_device.c"
-        original_adapter = TESTS.parent / "dislocker/src" / adapter.name
-        adapter.write_bytes(original_adapter.read_bytes().replace(b"\r\n", b"\n"))
-        subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
-                        "-i", EXPERIMENT / "retry-index.patch"], cwd=directory, check=True)
-        variants.update(index_retry=(), combined_retry=(growth,))
     probes = {}
     for name, patches in variants.items():
         source = original
@@ -45,8 +38,6 @@ def build(directory, matrix=False, retry=False):
                                 "-i", EXPERIMENT / patch], cwd=source, check=True)
         probes[name] = directory / name
         command = ["bash", TESTS / "compile_crash_probe.sh", probes[name], source]
-        if name.endswith("_retry"):
-            command.append(adapter)
         subprocess.run(command, check=True)
     return probes
 
@@ -109,11 +100,10 @@ def benchmark(probes):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--matrix", action="store_true", help="include index-only and combined builds")
-    parser.add_argument("--retry", action="store_true", help="include isolated index retry adapter builds")
+    parser.add_argument("--matrix", action="store_true", help="include controls without the index fix")
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
                                                     "data-error", "reclaim", "capacity", "faults",
                                                     "persistent", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
-        sys.exit(compare(build(Path(tmp), args.matrix, args.retry), args.modes))
+        sys.exit(compare(build(Path(tmp), args.matrix), args.modes))
