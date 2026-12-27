@@ -20,6 +20,7 @@ static int barriers, fail_data;
 static int skip_trace, write_count;
 static int short_once, sync_once, fail_nth, fail_length;
 static off_t fail_offset;
+static int reject_index, rejected, repaired;
 static off_t cut_cluster = -1;
 static const char *cut;
 static void *mount_handle;
@@ -40,6 +41,14 @@ int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t size)
 
 int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t size)
 {
+    if (fail_length && offset < fail_offset + fail_length && fail_offset < offset + (off_t)size) {
+        if (reject_index) {
+            rejected++;
+            errno = EIO;
+            return -EIO;
+        }
+        if (rejected) repaired++;
+    }
     if (fail_nth && offset < fail_offset + fail_length && fail_offset < offset + (off_t)size &&
         --fail_nth == 0) {
         errno = EIO;
@@ -231,6 +240,42 @@ static void capacity_trial(const char *operation, const char *arg, int batch)
     assert(dis_ntfs_umount(mount_handle) == 0);
 }
 
+static void persistent_trial(const char *arg, int batch)
+{
+    char mode[24];
+    long long target;
+    assert(sscanf(arg, "%23[^:]:%lld", mode, &target) == 2 && target > 0);
+    assert(batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH);
+    skip_trace = 1;
+    write_bytes("/probe.bin", 8192, batch, 'B');
+    sync_volume();
+    fail_offset = target;
+    fail_length = 4096;
+    reject_index = 1;
+    memset(data, 'C', batch);
+    int64_t n = dis_ntfs_write(mount_handle, "/probe.bin", 8192 + batch, data, batch);
+    assert(rejected > 0);
+    printf("%lld", (long long)n);
+    for (int i = 0; i < 3; i++) {
+        int before = rejected;
+        /* Changing paths forces the adapter to close its cached writer. */
+        int rc = !strcmp(mode, "switch")
+            ? (int)dis_ntfs_write(mount_handle, "/guard.bin", 0, (const uint8_t *)"X", 1)
+            : dis_ntfs_sync(mount_handle);
+        printf(" %d %d", rc, rejected - before);
+    }
+    reject_index = !strcmp(mode, "offline");
+    if (!strcmp(mode, "sync") || !strcmp(mode, "switch")) {
+        int before = barriers;
+        int rc = dis_ntfs_sync(mount_handle);
+        printf(" %d %d %d", rc, repaired, barriers - before);
+    }
+    int before = rejected;
+    int rc = dis_ntfs_umount(mount_handle);
+    mount_handle = NULL;
+    printf(" %d %d %d\n", rc, rejected - before, repaired);
+}
+
 static void fault_trial(const char *arg, int batch)
 {
     assert(batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH);
@@ -297,6 +342,11 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (is_ntfs && !strcmp(argv[3], "persistent")) {
+        assert(argc == 6);
+        persistent_trial(argv[4], atoi(argv[5]));
+        return 0;
+    }
     if (is_ntfs && !strcmp(argv[3], "fault")) {
         assert(argc == 6);
         fault_trial(argv[4], atoi(argv[5]));

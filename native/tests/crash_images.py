@@ -279,6 +279,49 @@ def reclaim_cycles(seed, image, fixture):
     return results
 
 
+def persistent_cases(seed, image, fixture):
+    outcomes = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        expected = OLD + b"B" * batch + b"C" * batch
+        for mode in ("sync", "switch", "unmount", "offline"):
+            shutil.copyfile(seed, image)
+            raw = probe(image, "ntfs", "persistent", f"{mode}:{fixture.index}", batch=batch)
+            write, *steps, unmount, denied, repaired = map(int, raw.split())
+            problems = []
+            if write != -errno.EIO:
+                problems.append("write-status")
+            for i in range(3):
+                rc, hits = steps[2*i:2*i+2]
+                if rc != -errno.EIO or not hits:
+                    problems.append(f"retry-{i+1}")
+            if mode in ("sync", "switch"):
+                rc, restored, barriers = steps[6:]
+                if rc or not restored or not barriers:
+                    problems.append("sync-recovery")
+            metadata = fixture.check(image)
+            if mode == "offline":
+                # A terminal unmount cannot repair a block still refusing writes.
+                if unmount >= 0 or not denied or repaired:
+                    problems.append("unmount-status")
+                if metadata != [f"index-size={len(OLD)+batch}/{len(expected)}"]:
+                    problems.append("unexpected-offline-state")
+            else:
+                if unmount or not repaired:
+                    problems.append("unmount-recovery")
+                problems.extend(metadata)
+            if check(image, "ntfs"):
+                problems.append("ntfsfix")
+            for path, content in (("/guard.bin", b"G" * 4096), ("/probe.bin", expected)):
+                if probe(image, "ntfs", "read", path, allow_read_error=True) != content:
+                    problems.append(path)
+            outcome = "ISSUE" if problems else "ok"
+            print(f"persistent KiB={batch >> 10} {mode} write={write} steps={steps} "
+                  f"unmount={unmount} denied={denied} repaired={repaired} "
+                  f"result={outcome} {','.join(problems) or '-'}", flush=True)
+            outcomes.append(outcome)
+    return outcomes
+
+
 def fault_cases(seed, image, fixture):
     def inspect(prefix, final, require_full):
         problems = fixture.check(image)
@@ -434,6 +477,8 @@ def run(directory, fs, mode):
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
     fixture = NtfsFixture(seed) if fs == "ntfs" else None
+    if mode == "persistent":
+        return persistent_cases(seed, image, fixture)
     if mode == "faults":
         return fault_cases(seed, image, fixture)
     if mode == "capacity":
@@ -491,6 +536,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
     scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
     scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
+    scopes.add_argument("--ntfs-persistent", dest="mode", action="store_const", const="persistent")
     args = parser.parse_args()
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
