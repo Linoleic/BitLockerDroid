@@ -243,6 +243,10 @@ int main(int argc, char **argv)
             assert(!*end && cut_cluster > 0 && cut_cluster < st.st_size / 4096);
         }
         batch_write(argv[3], atoi(argv[5]));
+        if (!strcmp(cut, "clean")) {
+            assert(dis_ntfs_umount(mount_handle) == 0);
+            return 0;
+        }
         return 2;
     }
     if (!strncmp(cut, "block-", 6)) write_index = atoi(cut + 6);

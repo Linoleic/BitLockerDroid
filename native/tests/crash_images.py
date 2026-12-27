@@ -225,11 +225,20 @@ def reclaim_cycles(seed, image, fixture):
             shutil.copyfile(seed, image)
             start_free = free()
             start_count = len(allocated())
-            for cycle in range(1, 6):
+            previous = set()
+            # Finish with a fully synced append and clean unmount on the same
+            # image, so a successful write has a chance to reclaim old space.
+            for cycle in range(1, 7):
+                recovery = cycle == 6
                 if probe(image, "ntfs", "read", "/probe.bin") != OLD:
                     raise RuntimeError("Incorrect target before append")
                 before = allocated()
-                probe(image, "ntfs", "append", cut, 77, batch=batch)
+                if recovery:
+                    probe(image, "ntfs", "append", "clean", batch=batch)
+                    if probe(image, "ntfs", "read", "/probe.bin") != OLD + batch_payload(batch):
+                        raise RuntimeError("Clean append after repeated exits lost data")
+                else:
+                    probe(image, "ntfs", "append", cut, 77, batch=batch)
                 after = allocated()
                 probe(image, "ntfs", "remount", "-")
                 remounted = allocated()
@@ -251,10 +260,18 @@ def reclaim_cycles(seed, image, fixture):
                 residual = deleted - fixture.fixed
                 if lost != len(residual) * CLUSTER:
                     raise RuntimeError("Recreation changed the residual allocation count")
+                new = residual - previous
+                if not new <= after - before or not new <= remounted:
+                    raise RuntimeError("Residual clusters cannot be attributed to this append")
+                if recovery and new:
+                    raise RuntimeError("Clean append left new unreferenced clusters")
                 outcome = "ISSUE" if residual else "ok"
-                print(f"reclaim KiB={batch >> 10} phase={phase} cycle={cycle} "
+                step = "clean" if recovery else str(cycle)
+                print(f"reclaim KiB={batch >> 10} phase={phase} cycle={step} "
                       f"added={len(after - before)} after_mount={len(remounted - before)} "
+                      f"retained={len(previous & residual)} new={len(new)} "
                       f"after_delete={len(residual)} lost_bytes={lost} result={outcome}", flush=True)
+                previous = residual
                 if residual and phase in ("synced", "returned"):
                     raise RuntimeError("Clean growth control leaked space")
                 results.append(outcome)

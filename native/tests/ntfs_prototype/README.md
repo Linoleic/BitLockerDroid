@@ -5,6 +5,7 @@
 ```sh
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py growth batches data-error
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py blocks batch-blocks
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py reclaim
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 ```
 
@@ -15,6 +16,20 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 实验仅覆盖连续扩展普通未压缩、未加密、无属性列表的未命名数据流。将提前写回文件记录替换为标记记录待写，依赖项目适配层在扩展写入成功返回前调用 ntfs_inode_sync。失败回滚时也不提前发布尚未恢复映射的文件记录。涉及常驻属性、稀疏文件、压缩文件、复杂分片及其他调用者的行为不能从本样本外推。
 
 此补丁没有事务日志，不能把卷分配位图、目录索引和文件记录变成原子更新。仅供实验，禁止将其加入正式依赖的补丁重放清单。
+
+## 中断后的空间回收
+
+`reclaim` 对每个批次和检查点使用独立的 128 MiB 镜像。每组在同一个镜像上做五轮追加与退出，分别在卷位图写入后、目录索引写入后、首批成功返回后或最终同步后退出。中断位置由镜像布局确定，不依赖两版不同的写请求编号。每轮重新读写挂载、卸载、删除目标文件，确认其已不存在，再重建相同的 8 KiB 文件。最后正常追加两个批次和 37 字节，显式同步并正常卸载，回读全部内容，再重复删除与重建。
+
+按物理簇号跟踪新增及保留的分配，核对独立校验文件，比较重建后位图计数与新挂载的适配层可用空间。每版 72 个检查点，原版和原型逐项一致。位图和目录索引两个中断组均出现以下结果，两个返回后退出的对照组没有损失。
+
+|首批大小|每轮新增未回收簇|五轮后损失|再正常写入并删除后损失|
+|---|---:|---:|---:|
+|512 KiB|128|2.5 MiB|2.5 MiB|
+|2 MiB|512|10 MiB|10 MiB|
+|4 MiB|1024|20 MiB|20 MiB|
+
+每版 30 次中断新增了未回收簇，6 次后续正常写入仍保留已有损失，因此各报告 36 个 ISSUE 并返回 1。这里保留所有已到达块接口的写入，未模拟掉电重排或运行外部文件系统修复。此差集方法只适用于不发生其他分配的一次性镜像，不可用于判断或释放真实卷上的簇。
 
 ## 性能口径
 
