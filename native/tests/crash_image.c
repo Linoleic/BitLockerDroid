@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "dislocker/dislocker_priv.h"
 #include "dislocker/fatfs_device.h"
@@ -16,6 +17,7 @@ int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 
 static int image, is_ntfs, in_sync, write_index;
 static int barriers, fail_data;
+static int measuring, write_count;
 static const char *cut;
 static void *mount_handle;
 enum { MAX_BATCH = 4 * 1024 * 1024, TAIL = 37 };
@@ -40,6 +42,12 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
         errno = EIO;
         return -1;
     }
+    if (measuring) {
+        assert(offset >= 0 && (uint64_t)offset + size <= ctx->volume_size);
+        assert(pwrite(image, buf, size, offset) == (ssize_t)size);
+        write_count++;
+        return (int)size;
+    }
     /* Save preimages so the parent can discard exactly the writes since the
      * last successful device sync, including overlapping write ranges. */
     uint8_t *old = malloc(size);
@@ -59,6 +67,7 @@ int dis_blk_sync(dis_ctx_t *ctx)
     (void)ctx;
     assert(fsync(image) == 0);
     barriers++;
+    if (measuring) return 0;
     puts("B");
     assert(fflush(stdout) == 0);
     return 0;
@@ -143,6 +152,31 @@ static void batch_write(const char *operation, int batch)
     checkpoint("synced");
 }
 
+static int64_t now_ns(void)
+{
+    struct timespec t;
+    assert(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static void measure_append(int batch)
+{
+    assert(is_ntfs && (batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH));
+    memset(data, 'B', batch);
+    int before = barriers;
+    measuring = 1;
+    int64_t start = now_ns();
+    for (int offset = 0; offset < 32 * 1024 * 1024; offset += batch) {
+        data[0] = offset / batch;
+        assert(dis_ntfs_write(mount_handle, "/probe.bin", 8192 + offset, data, batch) == batch);
+    }
+    sync_volume();
+    int64_t elapsed = now_ns() - start;
+    measuring = 0;
+    assert(barriers > before && write_count > 0);
+    printf("%lld %d %d\n", (long long)elapsed, write_count, barriers - before);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5 || argc == 6);
@@ -162,6 +196,10 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (!strcmp(argv[3], "measure")) {
+        measure_append(atoi(argv[4]));
+        return 0; /* No unmount writes before the independent readback. */
+    }
     if (!strcmp(argv[3], "seed")) {
         seed("/guard.bin", 4096, 'G');
         seed("/probe.bin", 8192, 'A');

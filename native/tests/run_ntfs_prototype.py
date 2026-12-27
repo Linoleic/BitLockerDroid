@@ -1,10 +1,14 @@
 """Compare the unmodified library with an isolated, host-only experiment."""
 import argparse
+import csv
 from pathlib import Path
 import shutil
+from statistics import median
 import subprocess
 import sys
 import tempfile
+
+from ntfs_fixture import NtfsFixture
 
 TESTS = Path(__file__).resolve().parent
 EXPERIMENT = TESTS / "ntfs_prototype"
@@ -14,7 +18,7 @@ def build(directory):
     original = TESTS.parent / "third_party" / "libntfs-3g"
     copy = directory / "libntfs-3g"
     shutil.copytree(original, copy)
-    subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1",
+    subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
                     "-i", EXPERIMENT / "defer-growth.patch"], cwd=copy, check=True)
     probes = {}
     for name, source in (("baseline", original), ("prototype", copy)):
@@ -27,6 +31,9 @@ def build(directory):
 def compare(probes, modes):
     failed = False
     for mode in modes:
+        if mode == "benchmark":
+            benchmark(probes)
+            continue
         for name, binary in probes.items():
             print(f"=== {name} {mode} ===", flush=True)
             result = subprocess.run([sys.executable, "-B", TESTS / "crash_images.py",
@@ -35,9 +42,49 @@ def compare(probes, modes):
     return int(failed)
 
 
+def invoke(binary, image, operation, arg):
+    with image.open("rb" if operation == "read" else "r+b") as f:
+        return subprocess.check_output([binary, str(f.fileno()), "ntfs", operation, str(arg)],
+                                       pass_fds=(f.fileno(),), timeout=60)
+
+
+def benchmark(probes):
+    with tempfile.TemporaryDirectory(prefix="bld-ntfs-bench-") as tmp:
+        seed, image = Path(tmp) / "seed", Path(tmp) / "trial"
+        with seed.open("xb") as f:
+            f.truncate(128 << 20)
+        subprocess.run(["mkntfs", "-Q", "-F", "-s", "512", seed], check=True,
+                       stdout=subprocess.DEVNULL, timeout=30)
+        invoke(probes["baseline"], seed, "seed", "-")
+        fixture = NtfsFixture(seed)
+        report = csv.writer(sys.stdout, lineterminator="\n")
+        report.writerow(["batch_KiB", "round", "variant", "ms", "writes", "barriers"])
+        for batch in (512 << 10, 2 << 20, 4 << 20):
+            expected = b"A" * 8192 + b"".join(
+                bytes([i]) + b"B" * (batch - 1) for i in range((32 << 20) // batch))
+            times = {name: [] for name in probes}
+            for trial in range(9):
+                order = list(probes) if trial % 2 == 0 else list(reversed(probes))
+                for name in order:
+                    shutil.copyfile(seed, image)
+                    ns, writes, barriers = map(int, invoke(probes[name], image, "measure", batch).split())
+                    data = subprocess.run(["ntfscat", image, "/probe.bin"], capture_output=True,
+                                          timeout=30, check=True)
+                    if (data.stderr or data.stdout != expected or fixture.check(image)
+                            or invoke(probes[name], image, "read", "/guard.bin") != b"G" * 4096):
+                        raise RuntimeError(f"Invalid benchmark image: {name} {batch} {trial}")
+                    report.writerow([batch >> 10, trial, name, ns / 1e6, writes, barriers])
+                    if trial:
+                        times[name].append(ns / 1e6)
+            old, new = median(times["baseline"]), median(times["prototype"])
+            print(f"{batch >> 10} KiB: {old:.3f} -> {new:.3f} ms ({new / old - 1:+.1%})",
+                  file=sys.stderr, flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks", "data-error"))
+    parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
+                                                    "data-error", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
         sys.exit(compare(build(Path(tmp)), args.modes))
