@@ -17,10 +17,13 @@ OLD = b"A" * 8192
 NEW = b"B" * 4096 + b"C" * 61441
 
 
-def probe(image, fs, operation, arg, expected=0, allow_read_error=False):
+def probe(image, fs, operation, arg, expected=0, allow_read_error=False, batch=None):
     with image.open("rb" if operation == "read" else "r+b") as f:
         fd = f.fileno()
-        result = subprocess.run([args.probe, str(fd), fs, operation, arg],
+        command = [args.probe, str(fd), fs, operation, arg]
+        if batch is not None:
+            command.append(str(batch))
+        result = subprocess.run(command,
                                 pass_fds=(fd,), capture_output=True, timeout=30)
     if arg.startswith("block-") and result.returncode == 78:
         return None
@@ -58,12 +61,12 @@ def check(image, fs):
     return ""
 
 
-def inspect(image, fs, operation, cut, model):
+def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None):
     guard = probe(image, fs, "read", "/guard.bin")
     data = probe(image, fs, "read", "/probe.bin", allow_read_error=True)
     if guard != b"G" * 4096:
         raise RuntimeError("Unrelated guard file changed")
-    final = (OLD if operation == "append" else b"") + NEW
+    final = (OLD if operation == "append" else b"") + payload
     if operation == "overwrite":
         final = NEW[:5121]
     problem = check(image, fs)
@@ -90,8 +93,8 @@ def inspect(image, fs, operation, cut, model):
         problem += "File bytes do not match the original or expected prefix\n"
     if fs == "ntfs" and operation in ("append", "replace") and model == "process" and cut in ("partial", "written"):
         acknowledged = (OLD if operation == "append" else b"") + (NEW[:4096] if cut == "partial" else NEW)
-        if data != acknowledged:
-            problem += "NTFS did not preserve all bytes acknowledged before process exit\n"
+    if acknowledged is not None and data != acknowledged:
+        problem += "NTFS did not preserve the exact bytes acknowledged before process exit\n"
     length = len(data) if data is not None else -1
     outcome = "ISSUE" if problem else "EXPOSED" if state in ("mixed", "empty", "prefix") else "ok"
     print(f"{fs:5} {operation:7} {cut:10} {model:7} {state:9} {length:6} "
@@ -113,6 +116,42 @@ def rollback(image, writes):
             f.write(data)
         f.flush()
         os.fsync(f.fileno())
+
+
+def batch_payload(batch):
+    # Independent byte oracle for two full requests and a non-sector-aligned tail.
+    sectors = batch // 512
+    return b"".join(i.to_bytes(2, "little") + bytes([ord("B") + i // sectors]) * 510
+                    for i in range(2 * sectors + 1))[:2 * batch + 37]
+
+
+def batch_cuts(seed, image):
+    outcomes = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        payload = batch_payload(batch)
+        print(f"NTFS batch={batch} bytes", flush=True)
+        for operation in ("append", "replace", "saf"):
+            final = (OLD if operation == "append" else b"") + payload
+            cuts = ["first", "second", "tail", "synced"]
+            if operation == "saf":
+                cuts.insert(-1, "finalized")
+            for cut in cuts:
+                subprocess.run(["cp", "--sparse=always", seed, image], check=True)
+                trace = probe(image, "ntfs", operation, cut, 77, batch=batch)
+                pending, barriers = uncommitted(trace)
+                durable = cut in ("finalized", "synced")
+                if durable and (pending or not barriers):
+                    raise RuntimeError("Missing device barrier after finalization")
+                if not durable and not pending:
+                    raise RuntimeError("Expected unflushed NTFS growth")
+                length = {"first": batch, "second": 2 * batch}.get(cut, len(payload))
+                if operation == "append":
+                    length += len(OLD)
+                outcomes.append(inspect(image, "ntfs", operation, cut, "process",
+                                        payload, final[:length]))
+                rollback(image, pending)
+                outcomes.append(inspect(image, "ntfs", operation, cut, "power", payload))
+    return outcomes
 
 
 def block_cuts(seed, image):
@@ -145,6 +184,8 @@ def run(directory, fs, mode):
         raise RuntimeError(f"{fs} invalid baseline")
     if mode == "blocks":
         return block_cuts(seed, image)
+    if mode == "batches":
+        return batch_cuts(seed, image)
     outcomes = []
     for operation in ("append", "replace", "overwrite"):
         if mode == "growth" and operation == "overwrite":
@@ -184,6 +225,7 @@ if __name__ == "__main__":
     scopes = parser.add_mutually_exclusive_group()
     scopes.add_argument("--ntfs-blocks", dest="mode", action="store_const", const="blocks")
     scopes.add_argument("--ntfs-growth", dest="mode", action="store_const", const="growth")
+    scopes.add_argument("--ntfs-batches", dest="mode", action="store_const", const="batches")
     args = parser.parse_args()
     results = []
     if not shutil.which("ntfscat"):

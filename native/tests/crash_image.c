@@ -14,9 +14,11 @@
 int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 
 static int image, is_ntfs, in_sync, write_index;
+static int barriers;
 static const char *cut;
 static void *mount_handle;
-static uint8_t data[131072];
+enum { MAX_BATCH = 4 * 1024 * 1024, TAIL = 37 };
+static uint8_t data[8192 + 2 * MAX_BATCH + TAIL];
 
 static void checkpoint(const char *name)
 {
@@ -50,6 +52,7 @@ int dis_blk_sync(dis_ctx_t *ctx)
 {
     (void)ctx;
     assert(fsync(image) == 0);
+    barriers++;
     puts("B");
     assert(fflush(stdout) == 0);
     return 0;
@@ -87,9 +90,40 @@ static void seed(const char *path, int size, int value)
     sync_volume();
 }
 
+static void batch_write(const char *operation, int batch)
+{
+    assert(is_ntfs && (batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH));
+    int offset = !strcmp(operation, "append") ? 8192 : 0;
+    const char *cuts[] = {"first", "second", "tail"};
+    for (int i = 0; i < 3; i++) {
+        int length = i == 2 ? TAIL : batch;
+        /* Distinguish reordered sectors, duplicate batches and a stale tail. */
+        for (int j = 0; j < length; j += 512) {
+            unsigned sector = (i * batch + j) / 512;
+            int n = length - j < 512 ? length - j : 512;
+            memset(data + j, 'B' + i, n);
+            data[j] = sector & 255;
+            data[j + 1] = sector >> 8;
+        }
+        assert(dis_ntfs_write(mount_handle, "/probe.bin", offset, data, length) == length);
+        offset += length;
+        checkpoint(cuts[i]);
+    }
+    if (!strcmp(operation, "saf")) {
+        int before = barriers;
+        resize_probe(offset);
+        assert(barriers > before);
+        checkpoint("finalized");
+    }
+    int before = barriers;
+    sync_volume();
+    assert(barriers > before);
+    checkpoint("synced");
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 5);
+    assert(argc == 5 || argc == 6);
     image = atoi(argv[1]);
     struct stat st;
     assert(fstat(image, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1);
@@ -119,6 +153,10 @@ int main(int argc, char **argv)
     }
     /* Number only the write phase, after any truncate and its own barrier. */
     if (!strncmp(cut, "block-", 6)) write_index = atoi(cut + 6);
+    if (argc == 6) {
+        batch_write(argv[3], atoi(argv[5]));
+        return 2;
+    }
     int offset = !strcmp(argv[3], "append") ? 8192 : 0;
     write_bytes("/probe.bin", offset, 4096, 'B');
     checkpoint("partial");

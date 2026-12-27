@@ -6,6 +6,8 @@
 LC_ALL=C bash native/tests/run_crash_images.sh
 # 只验证 NTFS 写入返回后进程退出，构建和发布 CI 均执行
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-growth
+# NTFS 免 Root 写入批次与回退档位，分别验证进程退出和丢失全部未同步写入
+LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-batches
 # 逐次中断 NTFS 适配层内部的块写入
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-blocks
 ```
@@ -49,6 +51,14 @@ LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-blocks
 NTFS 在追加和截断重写期间出现目标文件不可完整读取。追加首块后直接退出的样本中，`ntfsinfo` 显示数据长度为 12,288 字节，已分配长度为 8,192 字节，`ntfscat` 只读出 8,192 字节并报 I/O 错误。FAT32 检查发现簇链长于文件长度或存在未引用的已分配簇。三种文件系统都出现了原地覆盖后新旧内容混合，或先截断后只剩空文件的情况。
 
 ## NTFS 扩展写入复测
+
+### 大批次回归
+
+`--ntfs-batches` 覆盖 512 KiB、2 MiB、4 MiB，每档分别追加、先清空再写、按 SAF 顺序写入后调整长度。每次提交两个完整批次和 37 字节尾部，逐扇区标记位置，逐字节核对。检查点为三次写入分别返回后、SAF 调整长度后和最终同步后。每个检查点分别验证进程退出及丢失全部未同步写入。
+
+进程退出必须恰好读回已确认内容。设备同步前丢失全部未刷新写入应回到旧文件，先清空再写的操作应回到已同步的空文件。SAF 调整长度和最终同步各自必须发生设备刷新，之后两种模型都要求完整内容。共 78 个快照，其中 27 个预期为 `EXPOSED`（18 个已确认前缀、9 个已清空文件），不代表原子替换。该组不模拟批次选择、内存压力或 USB 传输。
+
+### 历史结果
 
 适配层从 `35d4356` 起在文件长度增加后同步文件元数据，保留打开的句柄。设备刷新仍在原来的同步点执行。追加和截断重写都要求进程退出后能读回每次成功返回的全部字节。
 
