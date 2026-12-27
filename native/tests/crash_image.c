@@ -95,6 +95,11 @@ static void batch_write(const char *operation, int batch)
     assert(is_ntfs && (batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH));
     int offset = !strcmp(operation, "append") ? 8192 : 0;
     const char *cuts[] = {"first", "second", "tail"};
+    int stage = -1, index = 0;
+    if (!strncmp(cut, "block-", 6)) {
+        assert(sscanf(cut, "block-%d-%d", &stage, &index) == 2);
+        assert(stage >= 0 && stage < 3 && index > 0);
+    }
     for (int i = 0; i < 3; i++) {
         int length = i == 2 ? TAIL : batch;
         /* Distinguish reordered sectors, duplicate batches and a stale tail. */
@@ -105,7 +110,9 @@ static void batch_write(const char *operation, int batch)
             data[j] = sector & 255;
             data[j + 1] = sector >> 8;
         }
+        if (stage == i) write_index = index;
         assert(dis_ntfs_write(mount_handle, "/probe.bin", offset, data, length) == length);
+        if (stage == i) _exit(78); /* No such block in this request. */
         offset += length;
         checkpoint(cuts[i]);
     }
@@ -152,11 +159,11 @@ int main(int argc, char **argv)
         checkpoint("truncated");
     }
     /* Number only the write phase, after any truncate and its own barrier. */
-    if (!strncmp(cut, "block-", 6)) write_index = atoi(cut + 6);
     if (argc == 6) {
         batch_write(argv[3], atoi(argv[5]));
         return 2;
     }
+    if (!strncmp(cut, "block-", 6)) write_index = atoi(cut + 6);
     int offset = !strcmp(argv[3], "append") ? 8192 : 0;
     write_bytes("/probe.bin", offset, 4096, 'B');
     checkpoint("partial");

@@ -61,7 +61,7 @@ def check(image, fs):
     return ""
 
 
-def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None):
+def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None, prior=None):
     guard = probe(image, fs, "read", "/guard.bin")
     data = probe(image, fs, "read", "/probe.bin", allow_read_error=True)
     if guard != b"G" * 4096:
@@ -77,6 +77,9 @@ def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None):
             # ntfscat may return zero even after a partial read. Keep stderr too.
             out = subprocess.run(["ntfscat", image, "/probe.bin"], capture_output=True, timeout=30)
             problem += f"ntfscat bytes={len(out.stdout)}: {out.stderr.decode(errors='replace')}"
+            if prior:
+                status = "intact" if out.stdout.startswith(prior) else "missing or changed"
+                problem += f"\nPreviously acknowledged prefix: {status}\n"
     elif data == final:
         state = "complete"
     elif operation != "replace" and data == OLD:
@@ -95,6 +98,8 @@ def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None):
         acknowledged = (OLD if operation == "append" else b"") + (NEW[:4096] if cut == "partial" else NEW)
     if acknowledged is not None and data != acknowledged:
         problem += "NTFS did not preserve the exact bytes acknowledged before process exit\n"
+    if prior is not None and data is not None and not data.startswith(prior):
+        problem += "In-flight write damaged a previously acknowledged prefix\n"
     length = len(data) if data is not None else -1
     outcome = "ISSUE" if problem else "EXPOSED" if state in ("mixed", "empty", "prefix") else "ok"
     print(f"{fs:5} {operation:7} {cut:10} {model:7} {state:9} {length:6} "
@@ -154,22 +159,41 @@ def batch_cuts(seed, image):
     return outcomes
 
 
+def numbered_cuts(seed, image, operation, stage=None, batch=None):
+    # Each trial starts from a fresh copy. Stop at the first absent write.
+    for index in range(1, 257):
+        cut = f"block-{index}" if stage is None else f"block-{stage}-{index}"
+        subprocess.run(["cp", "--sparse=always", seed, image], check=True)
+        if probe(image, "ntfs", operation, cut, 77, batch=batch) is None:
+            if index == 1:
+                raise RuntimeError(f"No writes at {operation} {cut}")
+            return
+        yield cut
+    raise RuntimeError("Unexpected NTFS write count")
+
+
+def batch_block_cuts(seed, image):
+    # Unlike batch_cuts, these exits can land inside a metadata update. Keep
+    # this diagnostic separate from the passing acknowledgement regression.
+    batch = 4 << 20
+    payload = batch_payload(batch)
+    outcomes = []
+    for operation in ("append", "replace", "saf"):
+        for stage in range(3):
+            prior = (OLD if operation == "append" else b"") + payload[:stage * batch]
+            for cut in numbered_cuts(seed, image, operation, stage, batch):
+                outcomes.append(inspect(image, "ntfs", operation, cut, "process",
+                                        payload, prior=prior))
+    return outcomes
+
+
 def block_cuts(seed, image):
     # Stop after each successful low-level write in the two adapter calls.
     # Each trial gets a fresh copy; never count the preceding truncate.
     outcomes = []
     for operation in ("append", "replace"):
-        for index in range(1, 257):
-            cut = f"block-{index}"
-            subprocess.run(["cp", "--sparse=always", seed, image], check=True)
-            trace = probe(image, "ntfs", operation, cut, 77)
-            if trace is None:
-                if index == 1:
-                    raise RuntimeError("NTFS emitted no writes")
-                break
+        for cut in numbered_cuts(seed, image, operation):
             outcomes.append(inspect(image, "ntfs", operation, cut, "process"))
-        else:
-            raise RuntimeError("Unexpected NTFS write count")
     return outcomes
 
 
@@ -186,6 +210,8 @@ def run(directory, fs, mode):
         return block_cuts(seed, image)
     if mode == "batches":
         return batch_cuts(seed, image)
+    if mode == "batch-blocks":
+        return batch_block_cuts(seed, image)
     outcomes = []
     for operation in ("append", "replace", "overwrite"):
         if mode == "growth" and operation == "overwrite":
@@ -226,6 +252,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-blocks", dest="mode", action="store_const", const="blocks")
     scopes.add_argument("--ntfs-growth", dest="mode", action="store_const", const="growth")
     scopes.add_argument("--ntfs-batches", dest="mode", action="store_const", const="batches")
+    scopes.add_argument("--ntfs-batch-blocks", dest="mode", action="store_const", const="batch-blocks")
     args = parser.parse_args()
     results = []
     if not shutil.which("ntfscat"):
