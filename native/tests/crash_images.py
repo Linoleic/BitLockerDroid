@@ -1,5 +1,6 @@
 """Replay process exits and partial or complete loss of unsynced writes."""
 import argparse
+import errno
 import io
 import os
 from pathlib import Path
@@ -278,6 +279,75 @@ def reclaim_cycles(seed, image, fixture):
     return results
 
 
+def capacity_cases(seed, image, original):
+    """Leave a precise number of real free clusters for the second append."""
+    def free():
+        return int(probe(image, "ntfs", "space", "-"))
+
+    def verify(fixture, expected, available):
+        actual = free()
+        if actual != available:
+            raise RuntimeError(f"Expected {available} free bytes, got {actual}")
+        if probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096:
+            raise RuntimeError("Guard file changed")
+        if probe(image, "ntfs", "read", "/probe.bin") != expected:
+            raise RuntimeError("Target differs from acknowledged bytes")
+        problems = fixture.check(image)
+        report = check(image, "ntfs")
+        if report:
+            problems.append(report)
+        if problems:
+            raise RuntimeError(f"Invalid capacity trial metadata: {problems}")
+
+    def verify_fill(length):
+        with tempfile.TemporaryFile() as output:
+            subprocess.run(["ntfscat", image, "/fill.bin"], stdout=output, timeout=30, check=True)
+            if output.tell() != length:
+                raise RuntimeError("Filler length changed")
+            output.seek(0)
+            while chunk := output.read(1 << 20):
+                if chunk != b"F" * len(chunk):
+                    raise RuntimeError("Filler content changed")
+
+    outcomes = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        for spare in (0, batch - CLUSTER, batch, batch + CLUSTER):
+            print(f"capacity KiB={batch >> 10} spare={spare}", flush=True)
+            shutil.copyfile(seed, image)
+            initial = free()
+            fill_size = initial - batch - spare
+            probe(image, "ntfs", "fill", str(fill_size))
+            filled = NtfsFixture(image)
+            verify(filled, OLD, batch + spare)
+            first = probe(image, "ntfs", "capacity", "first", batch=batch)
+            if int(first.split()[0]) != batch:
+                raise RuntimeError(f"First append failed: {first!r}")
+            prefix = OLD + b"B" * batch
+            verify(filled, prefix, spare)
+            result = probe(image, "ntfs", "capacity", "retry", batch=batch)
+            attempts = [tuple(map(int, row.split())) for row in result.splitlines()]
+            final = prefix + b"C" * batch
+            if spare < batch:
+                if len(attempts) != 3 or any(n >= 0 or err != errno.ENOSPC for n, err in attempts):
+                    raise RuntimeError(f"Expected three ENOSPC failures: {attempts}")
+                verify(filled, prefix, spare)
+            else:
+                if len(attempts) != 1 or attempts[0][0] != batch:
+                    raise RuntimeError(f"Second append failed: {attempts}")
+                verify(filled, final, spare - batch)
+            verify_fill(fill_size)
+            probe(image, "ntfs", "release", "-")
+            if spare < batch:
+                verify(original, prefix, initial - batch)
+                result = probe(image, "ntfs", "capacity", "second", batch=batch)
+                if int(result.split()[0]) != batch:
+                    raise RuntimeError(f"Retry after freeing space failed: {result!r}")
+            verify(original, final, initial - 2 * batch)
+            print(f"attempts={attempts} result=ok", flush=True)
+            outcomes.append("ok")
+    return outcomes
+
+
 def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
@@ -294,6 +364,8 @@ def run(directory, fs, mode):
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
     fixture = NtfsFixture(seed) if fs == "ntfs" else None
+    if mode == "capacity":
+        return capacity_cases(seed, image, fixture)
     if mode == "reclaim":
         return reclaim_cycles(seed, image, fixture)
     if mode == "blocks":
@@ -345,6 +417,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-batch-blocks", dest="mode", action="store_const", const="batch-blocks")
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
+    scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
     args = parser.parse_args()
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):

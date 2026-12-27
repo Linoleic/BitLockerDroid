@@ -8,6 +8,8 @@ LC_ALL=C bash native/tests/run_crash_images.sh
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-growth
 # 构建和发布 CI 也验证免 Root 写入批次与回退档位
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-batches
+# 实际填充 NTFS 镜像，检查满盘失败和释放空间后的重试
+LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-capacity
 # 逐次中断 NTFS 适配层内部的块写入
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-blocks
 # 逐次中断两个 4 MiB 批次和尾部的内部写入，单独诊断
@@ -17,6 +19,8 @@ LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-batch-blocks
 完整诊断和逐块中断实验单独运行。全部场景跑完后，只要有 `ISSUE` 就返回 1。构建、基线、工具或关键断言失败也会中止并返回非零，需区分是否有最后的汇总行。
 
 ## 测量边界
+
+`--ntfs-capacity` 使用 512 KiB、2 MiB 和 4 MiB 批次。首批追加成功后，分别剩余零空间、比第二批少一个簇、恰好容纳第二批、多一个簇（每簇 4 KiB）。空间不足时在同一次挂载内连续尝试三次，均须返回 ENOSPC，已确认的内容和空闲空间须保持不变。删除占位文件后重新挂载并重试。空间充足时须首次写满。检查目标文件、旁路文件、占位文件、目录大小、簇位图及可用空间。该模式正常同步和卸载，不模拟中断。
 
 脚本只格式化私有临时目录下新建的 128 MiB 普通文件。每次从同一文件系统的干净基线复制镜像。使用项目的 FatFs、libntfs-3g 和写入适配层，在解密后的块读写接口接入文件，扇区大小为 512 字节。测试不挂载系统目录，不调用 ADB，不经过实际加密、Android 文件管理器、内核 USB 栈或设备固件。
 

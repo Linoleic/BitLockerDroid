@@ -17,7 +17,7 @@ int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 
 static int image, is_ntfs, in_sync, write_index;
 static int barriers, fail_data;
-static int measuring, write_count;
+static int skip_trace, write_count;
 static off_t cut_cluster = -1;
 static const char *cut;
 static void *mount_handle;
@@ -43,7 +43,7 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
         errno = EIO;
         return -1;
     }
-    if (measuring) {
+    if (skip_trace) {
         assert(offset >= 0 && (uint64_t)offset + size <= ctx->volume_size);
         assert(pwrite(image, buf, size, offset) == (ssize_t)size);
         write_count++;
@@ -70,7 +70,7 @@ int dis_blk_sync(dis_ctx_t *ctx)
     (void)ctx;
     assert(fsync(image) == 0);
     barriers++;
-    if (measuring) return 0;
+    if (skip_trace) return 0;
     puts("B");
     assert(fflush(stdout) == 0);
     return 0;
@@ -167,7 +167,7 @@ static void measure_append(int batch)
     assert(is_ntfs && (batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH));
     memset(data, 'B', batch);
     int before = barriers;
-    measuring = 1;
+    skip_trace = 1;
     int64_t start = now_ns();
     for (int offset = 0; offset < 32 * 1024 * 1024; offset += batch) {
         data[0] = offset / batch;
@@ -175,9 +175,44 @@ static void measure_append(int batch)
     }
     sync_volume();
     int64_t elapsed = now_ns() - start;
-    measuring = 0;
+    skip_trace = 0;
     assert(barriers > before && write_count > 0);
     printf("%lld %d %d\n", (long long)elapsed, write_count, barriers - before);
+}
+
+/* Exercise actual NTFS allocation limits without filling the host filesystem.
+ * This mode does not need preimages. Keep stdout for write results only. */
+static void capacity_trial(const char *operation, const char *arg, int batch)
+{
+    skip_trace = 1;
+    if (!strcmp(operation, "fill")) {
+        int bytes = atoi(arg);
+        assert(bytes > 0 && bytes <= 128 * 1024 * 1024 && bytes % 4096 == 0);
+        assert(dis_ntfs_create(mount_handle, "/", "fill.bin", 0) >= 0);
+        for (int offset = 0; offset < bytes; offset += MAX_BATCH) {
+            int n = bytes - offset;
+            write_bytes("/fill.bin", offset, n < MAX_BATCH ? n : MAX_BATCH, 'F');
+        }
+    } else if (!strcmp(operation, "release")) {
+        assert(dis_ntfs_delete(mount_handle, "/fill.bin") == 0);
+    } else {
+        assert(batch == 512 * 1024 || batch == 2 * 1024 * 1024 || batch == MAX_BATCH);
+        int first = !strcmp(arg, "first");
+        int attempts = !strcmp(arg, "retry") ? 3 : 1;
+        int offset = 8192 + (first ? 0 : batch);
+        memset(data, first ? 'B' : 'C', batch);
+        for (int i = 0; i < attempts; i++) {
+            errno = 0;
+            int64_t n = dis_ntfs_write(mount_handle, "/probe.bin", offset, data, batch);
+            int error = errno;
+            printf("%lld %d\n", (long long)n, n < 0 ? error : 0);
+            if (n >= 0) break;
+        }
+    }
+    int before = barriers;
+    sync_volume();
+    assert(barriers > before);
+    assert(dis_ntfs_umount(mount_handle) == 0);
 }
 
 int main(int argc, char **argv)
@@ -211,6 +246,11 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+    if (is_ntfs && (!strcmp(argv[3], "fill") || !strcmp(argv[3], "release")
+                    || !strcmp(argv[3], "capacity"))) {
+        capacity_trial(argv[3], argv[4], argc == 6 ? atoi(argv[5]) : 0);
+        return 0;
+    }
     if (is_ntfs && (!strcmp(argv[3], "remount") || !strcmp(argv[3], "delete")
                     || !strcmp(argv[3], "recreate"))) {
         if (!strcmp(argv[3], "delete"))
