@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- NTFS 文件扩展后及时同步文件长度和空间映射，降低写入返回后应用意外退出导致文件无法完整读取的风险。
 - 修复首次保存凭据时，自动解锁可能因之前临时解锁而默认关闭的问题。
 - 修复 NTFS 创建文件或目录时，元数据同步或关闭失败仍可能显示成功的问题。
 - 修复 FAT32 和 exFAT 同步失败后再次关闭文件可能误报成功、文件长度未更新的问题。递归删除遇到错误时停止并报告失败。
@@ -45,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Sync NTFS file size and allocation metadata after extending a file to reduce the risk of unreadable data if the app exits after a write returns.
 - Fixed a previous one-time unlock disabling auto-unlock by default when saving a credential for the first time.
 - Report NTFS file and directory creation failures when syncing or closing the new entry or its parent fails.
 - Fixed FAT32 and exFAT file closes reporting success after a failed sync left the old file size on disk. Recursive deletion now stops and reports errors.
