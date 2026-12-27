@@ -46,7 +46,7 @@ class Trial:
                                     env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(journal.fileno()),
                                              BLD_TEST_LAYOUT=self.fixture.journal_layout()),
                                     capture_output=True, timeout=60)
-        require(result.returncode in (0, 77, 78), (operation, phase, result.returncode,
+        require(result.returncode in (0, 77, 78, 83), (operation, phase, result.returncode,
                                                   result.stderr[-500:]))
         return result.returncode, result.stdout.decode().splitlines()
 
@@ -86,7 +86,8 @@ def consistency(trial, limit):
         if rc == 78:
             require(phase.startswith("block-") and not trial.log.stat().st_size, "Invalid end")
             return False
-        require(rc == 77 and trial.log.stat().st_size == (0 if committed else LOG_SIZE),
+        require(rc == (83 if phase == "data-error" else 77)
+                and trial.log.stat().st_size == (0 if committed else LOG_SIZE),
                 (label, phase, rc, trial.log.stat().st_size))
         if phase == "image-synced":
             require(trial.run("remount", "during-undo")[0] == 77, "Recovery did not stop")
@@ -96,7 +97,7 @@ def consistency(trial, limit):
         return True
 
     phases = ("log-synced", "image-synced", "committed", "returned",
-              "tail-cut", "tail", "serial-cut")
+              "tail-cut", "tail", "serial-cut", "data-error")
     for phase in phases:
         check(phase)
     for index in range(1, 129):
@@ -110,29 +111,33 @@ def consistency(trial, limit):
 
 def benchmark(trials):
     report = csv.writer(sys.stdout, lineterminator="\n")
-    report.writerow(["variant", "group_MiB", "round", "ms", "first_ack_ms", "image_writes",
+    report.writerow(["variant", "limit_MiB", "request_MiB", "round", "ms", "first_ack_ms", "image_writes",
                      "barriers", "log_bytes", "peak_log_bytes", "extra_fsyncs"])
-    order = [(trial, limit) for limit in LIMITS for trial in trials]
+    order = [(trial, limit, limit) for limit in LIMITS for trial in trials]
+    # Even with a 32 MiB ceiling, eight independent synchronous calls must
+    # still create eight separate transactions.
+    order.extend((trial, 32, 4) for trial in trials)
     times = {key: [] for key in order}
-    for i in range(9):
+    for i in range(1 + len(order)):
         start = i % len(order)
-        for trial, limit in order[start:] + order[:start]:
+        for trial, limit, request in order[start:] + order[:start]:
             trial.fresh()
-            rc, lines = trial.run("group", "bench", limit)
+            rc, lines = trial.run("group", "bench" if limit == request else "serial", limit)
             require(rc == 0 and len(lines) == 2, (rc, lines))
             ns, first, writes, barriers = map(int, lines[0].split())
             logged, peak, syncs = map(int, lines[1].split())
-            groups = 32 // limit
+            groups = 32 // request
             require((logged, peak, syncs, barriers) == (groups * LOG_SIZE, LOG_SIZE, 3 * groups, 1),
                     (trial.binary.name, limit, lines))
             trial.verify(32 * MIB)
-            report.writerow([trial.binary.name, limit, i, ns / 1e6, first / 1e6, writes,
+            report.writerow([trial.binary.name, limit, request, i, ns / 1e6, first / 1e6, writes,
                              barriers, logged, peak, syncs])
             sys.stdout.flush()
             if i:
-                times[trial, limit].append(ns / 1e6)
-    for (trial, limit), samples in times.items():
-        print(f"{trial.binary.name} {limit} MiB: {median(samples):.3f} ms", file=sys.stderr)
+                times[trial, limit, request].append(ns / 1e6)
+    for (trial, limit, request), samples in times.items():
+        print(f"{trial.binary.name} limit={limit} request={request} MiB: "
+              f"{median(samples):.3f} ms", file=sys.stderr)
 
 
 def run(directory, probes, modes):

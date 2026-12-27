@@ -24,6 +24,7 @@ static size_t total_bytes, peak_bytes, extra_syncs;
 static const char *stop;
 #ifdef BLD_METADATA_ONLY
 static size_t group_limit, groups_done;
+static int fail_last_chunk, data_failed;
 static int group_cut(const char *phase)
 {
     return group_limit && groups_done == 1 && !strcmp(stop, phase);
@@ -140,7 +141,13 @@ int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, si
 {
     if (active && size) {
 #ifdef BLD_METADATA_ONLY
+        size_t before = remaining;
         check_range(buf, off, size);
+        if (fail_last_chunk && remaining < before) {
+            data_failed = 1;
+            errno = EIO;
+            return -EIO;
+        }
 #else
         struct record r = {identity.st_dev, identity.st_ino, off, size, 0, 0x554e444f};
         if (!used) used = sizeof(uint64_t);
@@ -185,10 +192,14 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
         if (chunk > (4 << 20)) chunk = 4 << 20;
 #ifdef BLD_METADATA_ONLY
         begin_chunk(buf + done, offset + done, chunk);
+        fail_last_chunk = group_cut("data-error") && done + chunk == length;
 #endif
         active = 1;
         int64_t result = __real_dis_ntfs_write(mount, path, offset + done, buf + done, chunk);
         active = 0;
+#ifdef BLD_METADATA_ONLY
+        if (data_failed && result < 0) _exit(83); /* No acknowledgement. */
+#endif
         if (result < 0 && errno == ENOSPC) _exit(80);
         require_ok(result == chunk && used);
 #ifdef BLD_METADATA_ONLY
