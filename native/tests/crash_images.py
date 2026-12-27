@@ -1,4 +1,5 @@
 """Replay process exits and partial or complete loss of unsynced writes."""
+import argparse
 import io
 import os
 from pathlib import Path
@@ -19,8 +20,10 @@ NEW = b"B" * 4096 + b"C" * 61441
 def probe(image, fs, operation, arg, expected=0, allow_read_error=False):
     with image.open("rb" if operation == "read" else "r+b") as f:
         fd = f.fileno()
-        result = subprocess.run([sys.argv[1], str(fd), fs, operation, arg],
+        result = subprocess.run([args.probe, str(fd), fs, operation, arg],
                                 pass_fds=(fd,), capture_output=True, timeout=30)
+    if arg.startswith("block-") and result.returncode == 78:
+        return None
     if allow_read_error and operation == "read" and result.returncode == 1:
         return None
     if result.returncode != expected:
@@ -85,6 +88,10 @@ def inspect(image, fs, operation, cut, model):
     else:
         state = "mismatch"
         problem += "File bytes do not match the original or expected prefix\n"
+    if fs == "ntfs" and operation in ("append", "replace") and model == "process" and cut in ("partial", "written"):
+        acknowledged = (OLD if operation == "append" else b"") + (NEW[:4096] if cut == "partial" else NEW)
+        if data != acknowledged:
+            problem += "NTFS did not preserve all bytes acknowledged before process exit\n"
     length = len(data) if data is not None else -1
     outcome = "ISSUE" if problem else "EXPOSED" if state in ("mixed", "empty", "prefix") else "ok"
     print(f"{fs:5} {operation:7} {cut:10} {model:7} {state:9} {length:6} "
@@ -108,7 +115,26 @@ def rollback(image, writes):
         os.fsync(f.fileno())
 
 
-def run(directory, fs):
+def block_cuts(seed, image):
+    # Stop after each successful low-level write in the two adapter calls.
+    # Each trial gets a fresh copy; never count the preceding truncate.
+    outcomes = []
+    for operation in ("append", "replace"):
+        for index in range(1, 257):
+            cut = f"block-{index}"
+            subprocess.run(["cp", "--sparse=always", seed, image], check=True)
+            trace = probe(image, "ntfs", operation, cut, 77)
+            if trace is None:
+                if index == 1:
+                    raise RuntimeError("NTFS emitted no writes")
+                break
+            outcomes.append(inspect(image, "ntfs", operation, cut, "process"))
+        else:
+            raise RuntimeError("Unexpected NTFS write count")
+    return outcomes
+
+
+def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
     with seed.open("xb") as f:
@@ -117,13 +143,19 @@ def run(directory, fs):
     probe(seed, fs, "seed", "-")
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
+    if mode == "blocks":
+        return block_cuts(seed, image)
     outcomes = []
     for operation in ("append", "replace", "overwrite"):
+        if mode == "growth" and operation == "overwrite":
+            continue
         cuts = ["partial", "written", "sync-write", "synced"]
         if operation == "replace":
             cuts.insert(0, "truncated")
         elif operation == "overwrite":
             cuts = ["partial", "written", "finalized", "synced"]
+        if mode == "growth":
+            cuts = ["partial", "written", "synced"]
         for cut in cuts:
             subprocess.run(["cp", "--sparse=always", seed, image], check=True)
             trace = probe(image, fs, operation, cut, 77)
@@ -131,6 +163,8 @@ def run(directory, fs):
             if cut == "synced" and (pending or not barriers):
                 raise RuntimeError("No final device barrier")
             outcomes.append(inspect(image, fs, operation, cut, "process"))
+            if mode == "growth":
+                continue
             if len(pending) > 1:
                 # Also retain a prefix of unflushed requests. Losing everything
                 # can hide inconsistencies between metadata and file data.
@@ -145,15 +179,23 @@ def run(directory, fs):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("probe")
+    scopes = parser.add_mutually_exclusive_group()
+    scopes.add_argument("--ntfs-blocks", dest="mode", action="store_const", const="blocks")
+    scopes.add_argument("--ntfs-growth", dest="mode", action="store_const", const="growth")
+    args = parser.parse_args()
     results = []
     if not shutil.which("ntfscat"):
         sys.exit("Missing ntfscat")
     for name, commands in FORMATS.items():
+        if args.mode and name != "ntfs":
+            continue
         for cmd in commands:
             if not shutil.which(cmd[0]):
                 sys.exit(f"Missing {cmd[0]}")
         with tempfile.TemporaryDirectory(prefix="bld-crash-") as tmp:
-            results.extend(run(Path(tmp), name))
+            results.extend(run(Path(tmp), name, args.mode))
     print(f"{len(results)} snapshots, {results.count('ISSUE')} issues, "
           f"{results.count('EXPOSED')} interrupted contents")
     if "ISSUE" in results:

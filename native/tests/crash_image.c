@@ -13,7 +13,7 @@
 
 int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 
-static int image, is_ntfs, in_sync;
+static int image, is_ntfs, in_sync, write_index;
 static const char *cut;
 static void *mount_handle;
 static uint8_t data[131072];
@@ -41,6 +41,7 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
     assert(fwrite(old, 1, size, stdout) == size && fflush(stdout) == 0);
     free(old);
     assert(pwrite(image, buf, size, offset) == (ssize_t)size);
+    if (write_index > 0 && --write_index == 0) _exit(77);
     if (in_sync) checkpoint("sync-write");
     return (int)size;
 }
@@ -116,12 +117,15 @@ int main(int argc, char **argv)
         resize_probe(0);
         checkpoint("truncated");
     }
+    /* Number only the write phase, after any truncate and its own barrier. */
+    if (!strncmp(cut, "block-", 6)) write_index = atoi(cut + 6);
     int offset = !strcmp(argv[3], "append") ? 8192 : 0;
     write_bytes("/probe.bin", offset, 4096, 'B');
     checkpoint("partial");
     int overwrite = !strcmp(argv[3], "overwrite");
     write_bytes("/probe.bin", offset + 4096, overwrite ? 1025 : 61441, 'C');
     checkpoint("written");
+    if (write_index > 0) _exit(78); /* Reached the end of the numbered writes. */
     if (overwrite) {
         /* Same ordering as DocumentWritePipeline.copy(truncate = true). */
         resize_probe(5121);

@@ -11,4 +11,4 @@ mapfile -t sources < <(sed -n 's|^ *${NTFS3G_DIR}/\(src/[^ ]*\.c\)[[:space:]]*$|
     -Idislocker/include -Ithird_party/mbedtls/include -Ithird_party/fatfs \
     tests/crash_image{,_read}.c dislocker/src/{fatfs,ntfs3g}_device.c \
     third_party/fatfs/{ff,ffunicode}.c "${sources[@]/#/$nt/}" -o "$tmp/probe"
-python3 -B tests/crash_images.py "$tmp/probe"
+python3 -B tests/crash_images.py "$tmp/probe" "$@"
