@@ -1,5 +1,6 @@
 """Replay process exits and partial or complete loss of unsynced writes."""
 import argparse
+from contextlib import ExitStack
 import errno
 import io
 import os
@@ -20,13 +21,20 @@ NEW = b"B" * 4096 + b"C" * 61441
 
 
 def probe(image, fs, operation, arg, expected=0, allow_read_error=False, batch=None):
-    with image.open("rb" if operation in ("read", "space", "absent") else "r+b") as f:
+    with ExitStack() as stack:
+        f = stack.enter_context(image.open("rb" if operation in ("read", "space", "absent") else "r+b"))
         fd = f.fileno()
+        fds = (fd,)
+        env = None
+        if args.undo:
+            log = stack.enter_context(image.with_suffix(".undo").open("r+b"))
+            fds += (log.fileno(),)
+            env = dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno()))
         command = [args.probe, str(fd), fs, operation, arg]
         if batch is not None:
             command.append(str(batch))
         result = subprocess.run(command,
-                                pass_fds=(fd,), capture_output=True, timeout=30)
+                                pass_fds=fds, env=env, capture_output=True, timeout=30)
     if (arg.startswith("block-") or operation == "fault") and result.returncode == 78:
         return None
     if allow_read_error and operation == "read" and result.returncode == 1:
@@ -487,6 +495,9 @@ def capacity_cases(seed, image, original):
 def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
+    if args.undo:
+        for path in (seed, image):
+            path.with_suffix(".undo").touch(mode=0o600, exist_ok=False)
     with seed.open("xb") as f:
         if fs == "ntfs":
             # Quick format leaves free clusters untouched. Make stale reads visible.
@@ -552,6 +563,7 @@ def run(directory, fs, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("probe")
+    parser.add_argument("--undo", action="store_true", help="private NTFS undo probe only")
     scopes = parser.add_mutually_exclusive_group()
     scopes.add_argument("--ntfs-blocks", dest="mode", action="store_const", const="blocks")
     scopes.add_argument("--ntfs-growth", dest="mode", action="store_const", const="growth")
@@ -564,6 +576,8 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
     scopes.add_argument("--ntfs-persistent", dest="mode", action="store_const", const="persistent")
     args = parser.parse_args()
+    if args.undo and args.mode not in ("reclaim", "rollback"):
+        parser.error("--undo requires --ntfs-reclaim or --ntfs-rollback")
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
         if not shutil.which(tool):
