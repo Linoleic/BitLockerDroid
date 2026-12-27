@@ -114,8 +114,27 @@ class NtfsFixture:
             allocated = self.allocated(f)
             index = record(f, self.index, CLUSTER, b"INDX")
         name = "probe.bin".encode("utf-16le")
-        require(index.count(name) == 1, "directory entry")
-        key = index.index(name) - 66
+        # Deletion can leave stale copies of moved keys in the unused tail.
+        first, used = struct.unpack_from("<II", index, 24)
+        pos, end = 24 + first, 24 + used
+        require(40 <= pos < end <= len(index), "directory bounds")
+        matches = []
+        while True:
+            require(pos + 16 <= end, "missing directory terminator")
+            length, key_len, flags = struct.unpack_from("<HHH", index, pos + 8)
+            require(16 <= length <= end - pos and key_len <= length - 16, "entry bounds")
+            if flags & 2:
+                require(pos + length == end, "directory terminator")
+                break
+            key = pos + 16
+            require(key_len >= 66, "short directory key")
+            size_bytes = 2 * index[key + 64]
+            require(66 + size_bytes <= key_len, "directory name bounds")
+            if index[key + 66:key + 66 + size_bytes] == name:
+                matches.append(key)
+            pos += length
+        require(len(matches) == 1, "directory entry")
+        key = matches[0]
         ref = struct.unpack_from("<Q", index, key - 16)[0] & ((1 << 48) - 1)
         require(ref == self.inode, "directory reference")
         indexed = struct.unpack_from("<Q", index, key + 48)[0]
