@@ -7,10 +7,15 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py growth batches data-error
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py blocks batch-blocks
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py reclaim
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py capacity
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py faults
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 ```
 
 脚本在私有临时目录复制 libntfs-3g 并应用补丁。两份探针复用同一适配层、编译参数和测试逻辑，不改动仓库内的库或 Android 构建。任一版本存在 ISSUE 时，比较命令仍运行另一版本，最后返回非零。逐块诊断有已知问题，不能作为通过条件。
+
+`faults` 在首批追加并同步后，对第二批单独注入一次故障。分别让首个大块只写入一半、让显式同步失败一次，或按实际地址逐次拒绝卷位图、目录索引和目标主文件表记录的写入。同步失败后在同一挂载中再同步一次。写入未足额返回或检查异常时，重新打开并按原偏移重写第二批。每次都检查内容和元数据。该模式不模拟掉电或持续故障。
+
+在 01af7f2 上，原版 18 组中 3 组异常，原型 15 组中 3 组异常。原型每批少一次主文件表写入。两版的 512 KiB、2 MiB、4 MiB 目录索引写入失败均未传递到写入或同步返回值。数据完整，目录大小仍停留在首批结束时，重新挂载和原位置重写后仍未更新。该诊断因此返回 1。单独检查原版可运行 `LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-faults`。
 
 `capacity` 对照两版在满盘边界的追加、失败重试及释放空间后的恢复。每版各 12 组，具体条件见[镜像测试说明](../crash_images.md#测量边界)。这些测试从干净镜像开始，不能证明中断后丢失的空间可以回收。
 
