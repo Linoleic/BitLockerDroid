@@ -2,11 +2,12 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 nt=$2
+adapter=${3:-dislocker/src/ntfs3g_device.c}
 mapfile -t sources < <(sed -n 's|^ *${NTFS3G_DIR}/\(src/[^ ]*\.c\)[[:space:]]*$|\1|p' third_party/CMakeLists.txt)
 (( ${#sources[@]} > 0 ))
 for i in "${!sources[@]}"; do sources[i]="$nt/${sources[i]}"; done
 "${CC:-cc}" -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -DHAVE_CONFIG_H -pthread \
     -Wno-address-of-packed-member -I"$nt/include" -I"$nt/include/ntfs-3g" \
     -Idislocker/include -Ithird_party/mbedtls/include -Ithird_party/fatfs \
-    tests/crash_image{,_read}.c dislocker/src/{fatfs,ntfs3g}_device.c \
+    tests/crash_image{,_read}.c dislocker/src/fatfs_device.c "$adapter" \
     third_party/fatfs/{ff,ffunicode}.c "${sources[@]}" -o "$1"
