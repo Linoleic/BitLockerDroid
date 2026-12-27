@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import errno
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -212,6 +213,59 @@ def rollback_cases(seed, image, fixture):
                 print(f"rollback KiB={batch >> 10} {cut} result={result} {','.join(problems)}",
                       flush=True)
                 results.append(result)
+    return results
+
+
+def undo_restarts(seed, image, fixture):
+    """Only the private probe recognizes these journal-specific checkpoints."""
+    def digest():
+        with image.open("rb") as f:
+            h = hashlib.sha256()
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+            return h.digest()
+
+    log = image.with_suffix(".undo")
+    results = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        for phase in ("before-write", "before-commit", "after-commit",
+                      "during-undo", "truncated", "corrupt", "wrong-image"):
+            shutil.copyfile(seed, image)
+            cut = phase if phase in ("before-write", "after-commit") else "before-commit"
+            probe(image, "ntfs", "append", cut, 77, batch=batch)
+            saved = log.read_bytes()
+            if bool(saved) == (phase == "after-commit"):
+                raise RuntimeError(f"Unexpected journal at {phase}")
+            if phase == "during-undo":
+                for _ in range(2):
+                    probe(image, "ntfs", "remount", phase, 77)
+                    if log.read_bytes() != saved:
+                        raise RuntimeError("Interrupted recovery discarded undo records")
+            if phase in ("truncated", "corrupt", "wrong-image"):
+                original = image.with_suffix(".original")
+                if phase == "wrong-image":
+                    image.rename(original)
+                    shutil.copyfile(seed, image)
+                elif phase == "truncated":
+                    log.write_bytes(saved[:-1])
+                else:
+                    log.write_bytes(saved[:-1] + bytes([saved[-1] ^ 1]))
+                before = digest(), log.read_bytes()
+                probe(image, "ntfs", "remount", "-", 79)
+                if before != (digest(), log.read_bytes()):
+                    raise RuntimeError("Rejected recovery changed the image or journal")
+                if phase == "wrong-image":
+                    original.replace(image)
+                else:
+                    log.write_bytes(saved)
+            probe(image, "ntfs", "remount", "-")
+            expected = OLD + (batch_payload(batch)[:batch] if phase == "after-commit" else b"")
+            if (log.stat().st_size or fixture.check(image) or check(image, "ntfs")
+                    or probe(image, "ntfs", "read", "/probe.bin") != expected
+                    or probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096):
+                raise RuntimeError(f"Failed to restore {batch} {phase}")
+            print(f"restart KiB={batch >> 10} {phase} result=ok", flush=True)
+            results.append("ok")
     return results
 
 
@@ -521,6 +575,8 @@ def run(directory, fs, mode):
         return reclaim_cycles(seed, image, fixture)
     if mode == "rollback":
         return rollback_cases(seed, image, fixture)
+    if mode == "restarts":
+        return undo_restarts(seed, image, fixture)
     if mode == "blocks":
         return block_cuts(seed, image, fixture)
     if mode in ("batches", "data-error"):
@@ -572,12 +628,15 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
     scopes.add_argument("--ntfs-rollback", dest="mode", action="store_const", const="rollback")
+    scopes.add_argument("--ntfs-restarts", dest="mode", action="store_const", const="restarts")
     scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
     scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
     scopes.add_argument("--ntfs-persistent", dest="mode", action="store_const", const="persistent")
     args = parser.parse_args()
-    if args.undo and args.mode not in ("reclaim", "rollback"):
-        parser.error("--undo requires --ntfs-reclaim or --ntfs-rollback")
+    if args.mode == "restarts" and not args.undo:
+        parser.error("--ntfs-restarts requires --undo")
+    if args.undo and args.mode not in ("reclaim", "rollback", "restarts"):
+        parser.error("--undo requires --ntfs-reclaim, --ntfs-rollback or --ntfs-restarts")
     results = []
     for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
         if not shutil.which(tool):

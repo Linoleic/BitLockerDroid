@@ -54,6 +54,8 @@ def compare(probes, modes):
             benchmark(probes)
             continue
         for name, binary in probes.items():
+            if mode == "restarts" and name != "undo":
+                continue
             print(f"=== {name} {mode} ===", flush=True)
             command = [sys.executable, "-B", TESTS / "crash_images.py", binary, "--ntfs-" + mode]
             if name == "undo":
@@ -125,9 +127,11 @@ if __name__ == "__main__":
     variants.add_argument("--undo", action="store_true", help="compare the private append journal")
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
                                                     "data-error", "reclaim", "capacity", "faults",
-                                                    "persistent", "rollback", "benchmark"))
+                                                    "persistent", "rollback", "restarts", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
-        if args.undo and set(args.modes) - {"reclaim", "rollback", "benchmark"}:
-            parser.error("--undo supports reclaim, rollback and benchmark")
+        if "restarts" in args.modes and not args.undo:
+            parser.error("restarts requires --undo")
+        if args.undo and set(args.modes) - {"reclaim", "rollback", "restarts", "benchmark"}:
+            parser.error("--undo supports reclaim, rollback, restarts and benchmark")
         sys.exit(compare(build(Path(tmp), args.matrix, args.undo), args.modes))
