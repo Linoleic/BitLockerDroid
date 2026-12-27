@@ -52,8 +52,39 @@ int ntfs_umount(ntfs_volume *vol, const BOOL force)
 }
 
 int ntfs_volume_get_free_space(ntfs_volume *vol) { (void)vol; return -1; }
-void ntfs_attr_close(ntfs_attr *na) { (void)na; }
-int ntfs_inode_sync(ntfs_inode *ni) { (void)ni; return 0; }
+static ntfs_inode file;
+static ntfs_attr attr;
+static int opens, writes, inode_syncs, inode_failure, short_write;
+
+ntfs_inode *ntfs_pathname_to_inode(ntfs_volume *vol, ntfs_inode *parent, const char *path)
+{
+	assert(vol && !parent && !strcmp(path, "/file"));
+	++opens;
+	return &file;
+}
+
+ntfs_attr *ntfs_attr_open(ntfs_inode *ni, const ATTR_TYPES type, ntfschar *name, u32 length)
+{
+	assert(ni == &file && type == AT_DATA && name == AT_UNNAMED && length == 0);
+	return &attr;
+}
+
+s64 ntfs_attr_pwrite(ntfs_attr *na, const s64 offset, s64 count, const void *buf)
+{
+	assert(na == &attr && buf);
+	++writes;
+	if (short_write) count /= 2;
+	if (count && offset + count > na->data_size) na->data_size = offset + count;
+	return count;
+}
+
+void ntfs_attr_close(ntfs_attr *na) { assert(na == &attr); }
+int ntfs_inode_sync(ntfs_inode *ni)
+{
+	assert(ni == &file);
+	++inode_syncs;
+	return inode_failure ? -1 : 0;
+}
 int ntfs_inode_close(ntfs_inode *ni) { (void)ni; return 0; }
 dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro) { (void)ctx; (void)ro; return NULL; }
 int dis_fatfs_umount(dis_fatfs_handle_t h) { (void)h; return 0; }
@@ -67,10 +98,43 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
 int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t len)
 { (void)ctx; (void)buf; (void)offset; return (int)len; }
 
+static void test_growth_sync(dis_ctx_t *ctx)
+{
+	dis_ntfs_handle_t m = dis_ntfs_mount(ctx, 0);
+	assert(m);
+	uint8_t bytes[16] = {0};
+	assert(dis_ntfs_write(m, "/file", 0, bytes, 16) == 16);
+	assert(inode_syncs == 1 && opens == 1 && m->cache.na == &attr);
+	assert(dis_ntfs_write(m, "/file", 4, bytes, 12) == 12);
+	assert(dis_ntfs_write(m, "/file", 64, bytes, 0) == 0);
+	assert(inode_syncs == 1);
+	short_write = 1;
+	assert(dis_ntfs_write(m, "/file", 12, bytes, 16) == 8);
+	assert(inode_syncs == 2 && attr.data_size == 20);
+	short_write = 0;
+	inode_failure = 1;
+	assert(dis_ntfs_write(m, "/file", 20, bytes, 1) == -EIO);
+	assert(inode_syncs == 3 && writes == 5);
+	assert(dis_ntfs_write(m, "/file", 21, bytes, 1) == -EIO);
+	assert(inode_syncs == 4 && writes == 5);
+	inode_failure = 0;
+	assert(dis_ntfs_write(m, "/file", 21, bytes, 1) == 1);
+	assert(inode_syncs == 6 && writes == 6 && opens == 1 && !sync_calls);
+	inode_failure = 1;
+	assert(dis_ntfs_write(m, "/file", 22, bytes, 1) == -EIO);
+	assert(dis_ntfs_sync(m) == -EIO);
+	assert(!m->cache.na && !m->cache.ni && !m->cache.pending_inode_sync);
+	inode_failure = 0;
+	assert(!dis_ntfs_umount(m));
+	assert(sync_calls == 1);
+	sync_calls = 0;
+}
+
 int main(void)
 {
 	dis_ctx_t ctx = {0};
 	strcpy(ctx.device_path, "memory");
+	test_growth_sync(&ctx);
 	dis_fs_session_t fs = {0};
 	int64_t total, avail;
 	sync_failure = 1;

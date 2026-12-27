@@ -234,6 +234,7 @@ typedef struct {
 	char path[1024];
 	ntfs_inode *ni;
 	ntfs_attr *na;
+	int pending_inode_sync;
 } ntfs_write_cache_t;
 
 typedef struct dis_ntfs_mount {
@@ -254,6 +255,7 @@ static int dis_ntfs_flush_write_cache_locked(ntfs_write_cache_t *cache)
 		if (ntfs_inode_close(cache->ni) != 0) result = -EIO;
 		cache->ni = NULL;
 	}
+	cache->pending_inode_sync = 0;
 	cache->path[0] = '\0';
 	return result;
 }
@@ -575,7 +577,25 @@ int64_t dis_ntfs_write(dis_ntfs_handle_t vol_handle, const char *path, int64_t o
 		m->cache.na = na;
 	}
 
+	/* Do not extend a second time over a failed mapping update. */
+	if (m->cache.pending_inode_sync) {
+		if (ntfs_inode_sync(m->cache.ni) != 0) {
+			pthread_mutex_unlock(&m->write_lock);
+			return -EIO;
+		}
+		m->cache.pending_inode_sync = 0;
+	}
+
+	/* libntfs-3g can publish the new length before the updated runlist.
+	 * Write back the inode before acknowledging growth, including a short
+	 * write. Keep the handles open and leave the device barrier to sync. */
+	s64 old_size = m->cache.na->data_size;
 	s64 written = ntfs_attr_pwrite(m->cache.na, (s64)offset, (s64)count, buf);
+	if (written > 0 && m->cache.na->data_size > old_size &&
+			ntfs_inode_sync(m->cache.ni) != 0) {
+		m->cache.pending_inode_sync = 1;
+		written = -EIO;
+	}
 	pthread_mutex_unlock(&m->write_lock);
 
 	return (int64_t)written;
