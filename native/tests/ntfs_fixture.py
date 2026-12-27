@@ -101,6 +101,9 @@ class NtfsFixture:
             self.fixed = self.allocated(f) - clusters
         require(not self.check(seed), "unclean seed")
 
+    def journal_layout(self):
+        return f"{self.bitmap},{self.target},{self.index},{self.inode}"
+
     def allocated(self, f):
         f.seek(self.bitmap)
         bits = f.read(CLUSTER)

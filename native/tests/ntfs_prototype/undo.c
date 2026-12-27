@@ -38,6 +38,10 @@ static uint32_t checksum(struct record rec, const uint8_t *bytes)
     return crc32(crc32(0, (const Bytef *)&rec, sizeof(rec)), bytes, rec.length);
 }
 
+#ifdef BLD_METADATA_ONLY
+#include "metadata.h"
+#endif
+
 static void finish(void)
 {
     require_ok(!fsync(image));
@@ -71,6 +75,11 @@ static void recover(size_t length)
         starts[n++] = pos;
         pos += r->length;
     }
+#ifdef BLD_METADATA_ONLY
+    require_ok(n == REGIONS);
+    for (size_t i = 0; i < n; i++)
+        require_ok(records[i].offset == regions[i] && records[i].length == lengths[i]);
+#endif
     /* Overlaps require reverse order. Retain every record until all restores
      * are durable so another restart can repeat the entire sequence. */
     while (n) {
@@ -94,6 +103,9 @@ int __wrap_main(int argc, char **argv)
                identity.st_nlink == 1 && identity.st_size == (128 << 20));
     require_ok(!fstat(journal, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
                st.st_dev == identity.st_dev && st.st_ino != identity.st_ino);
+#ifdef BLD_METADATA_ONLY
+    if (strcmp(argv[3], "seed") && strcmp(argv[3], "read")) load_layout();
+#endif
     if (st.st_size) {
         require_ok(!strcmp(argv[3], "remount"));
         recover(st.st_size);
@@ -108,6 +120,9 @@ int __wrap_main(int argc, char **argv)
 int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, size_t size)
 {
     if (active && size) {
+#ifdef BLD_METADATA_ONLY
+        check_range(buf, off, size);
+#else
         struct record r = {identity.st_dev, identity.st_ino, off, size, 0, 0x554e444f};
         if (!used) used = sizeof(uint64_t);
         require_ok(off >= 0 && off < identity.st_size && size <= (size_t)(identity.st_size - off)
@@ -125,6 +140,7 @@ int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, si
         extra_syncs++;
         free(old);
         if (!strcmp(stop, "before-write")) _exit(77);
+#endif
     }
     return __real_dis_write_encrypted(ctx, buf, off, size);
 }
@@ -134,10 +150,17 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
 {
     if (!enabled) return __real_dis_ntfs_write(mount, path, offset, buf, length);
     require_ok(!active && !used && length > 0 && length <= (4 << 20));
+#ifdef BLD_METADATA_ONLY
+    require_ok(!strcmp(path, "/probe.bin") && offset >= 8192 && !(offset % CLUSTER));
+    prepare_metadata(buf, offset, length);
+#endif
     active = 1;
     int64_t result = __real_dis_ntfs_write(mount, path, offset, buf, length);
     active = 0;
     require_ok(result == length && used);
+#ifdef BLD_METADATA_ONLY
+    require_ok(checked_attr && !remaining);
+#endif
     if (!strcmp(stop, "before-commit")) _exit(77);
     finish();
     if (!strcmp(stop, "after-commit")) _exit(77);

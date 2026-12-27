@@ -3,8 +3,11 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 nt=$2
 extra=()
-if [[ ${3:-} == --undo ]]; then
+if [[ ${3:-} == --undo || ${3:-} == --metadata ]]; then
     extra=(tests/ntfs_prototype/undo.c -lz -Wl,--wrap=main,--wrap=dis_ntfs_write,--wrap=dis_write_encrypted)
+    if [[ $3 == --metadata ]]; then
+        extra+=(-DBLD_METADATA_ONLY -Wl,--wrap=ntfs_attr_pwrite)
+    fi
 fi
 mapfile -t sources < <(sed -n 's|^ *${NTFS3G_DIR}/\(src/[^ ]*\.c\)[[:space:]]*$|\1|p' third_party/CMakeLists.txt)
 (( ${#sources[@]} > 0 ))

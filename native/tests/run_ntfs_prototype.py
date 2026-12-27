@@ -15,19 +15,24 @@ TESTS = Path(__file__).resolve().parent
 EXPERIMENT = TESTS / "ntfs_prototype"
 
 
-def build(directory, matrix=False, undo=False):
+JOURNALED = {"undo", "metadata", "metadata_growth"}
+
+
+def build(directory, matrix=False, undo=False, metadata=False):
     original = TESTS.parent / "third_party" / "libntfs-3g"
     growth = "defer-growth.patch"
     index = original.parent / "patches/libntfs-3g/0001-report-index-error.patch"
     variants = {"baseline": (), "prototype": (growth,)}
     if undo:
         variants = {"baseline": (), "undo": ()}
+    if metadata:
+        variants.update(undo=(), metadata=(), metadata_growth=(growth,))
     if matrix:
         variants.update(upstream=(index,), upstream_growth=(index, growth))
     probes = {}
     for name, patches in variants.items():
         source = original
-        if patches or name == "undo":
+        if patches or name in JOURNALED:
             source = directory / (name + "-src")
             shutil.copytree(original, source)
             if index in patches:
@@ -43,6 +48,8 @@ def build(directory, matrix=False, undo=False):
         command = ["bash", TESTS / "compile_crash_probe.sh", probes[name], source]
         if name == "undo":
             command.append("--undo")
+        elif name in JOURNALED:
+            command.append("--metadata")
         subprocess.run(command, check=True)
     return probes
 
@@ -54,25 +61,25 @@ def compare(probes, modes):
             benchmark(probes)
             continue
         for name, binary in probes.items():
-            if mode == "restarts" and name != "undo":
+            if mode == "restarts" and name not in JOURNALED:
                 continue
             print(f"=== {name} {mode} ===", flush=True)
             command = [sys.executable, "-B", TESTS / "crash_images.py", binary, "--ntfs-" + mode]
-            if name == "undo":
+            if name in JOURNALED:
                 command.append("--undo")
             result = subprocess.run(command)
             failed |= result.returncode != 0
     return int(failed)
 
 
-def invoke(binary, image, operation, arg):
+def invoke(binary, image, operation, arg, layout=""):
     with image.open("rb" if operation == "read" else "r+b") as f:
-        if binary.name == "undo":
+        if binary.name in JOURNALED:
             with tempfile.NamedTemporaryFile(dir=image.parent) as log:
                 output = subprocess.check_output(
                     [binary, str(f.fileno()), "ntfs", operation, str(arg)],
                     pass_fds=(f.fileno(), log.fileno()), timeout=60,
-                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno())))
+                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno()), BLD_TEST_LAYOUT=layout))
                 if os.fstat(log.fileno()).st_size:
                     raise RuntimeError("Unexpected pending transaction after benchmark")
                 return output
@@ -101,8 +108,9 @@ def benchmark(probes):
                 start = trial % len(order)
                 for name in order[start:] + order[:start]:
                     shutil.copyfile(seed, image)
-                    ns, writes, barriers, *stats = map(int, invoke(probes[name], image, "measure", batch).split())
-                    if name == "undo" and (len(stats) != 3 or min(stats) <= 0):
+                    output = invoke(probes[name], image, "measure", batch, fixture.journal_layout())
+                    ns, writes, barriers, *stats = map(int, output.split())
+                    if name in JOURNALED and (len(stats) != 3 or min(stats) <= 0):
                         raise RuntimeError("Missing undo measurements")
                     data = subprocess.run(["ntfscat", image, "/probe.bin"], capture_output=True,
                                           timeout=30, check=True)
@@ -125,13 +133,14 @@ if __name__ == "__main__":
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--matrix", action="store_true", help="include controls without the index fix")
     variants.add_argument("--undo", action="store_true", help="compare the private append journal")
+    variants.add_argument("--metadata", action="store_true", help="compare metadata-only and full journals")
     parser.add_argument("modes", nargs="+", choices=("growth", "batches", "blocks", "batch-blocks",
                                                     "data-error", "reclaim", "capacity", "faults",
                                                     "persistent", "rollback", "restarts", "benchmark"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bld-ntfs-prototype-") as tmp:
-        if "restarts" in args.modes and not args.undo:
-            parser.error("restarts requires --undo")
-        if args.undo and set(args.modes) - {"reclaim", "rollback", "restarts", "benchmark"}:
-            parser.error("--undo supports reclaim, rollback, restarts and benchmark")
-        sys.exit(compare(build(Path(tmp), args.matrix, args.undo), args.modes))
+        if "restarts" in args.modes and not (args.undo or args.metadata):
+            parser.error("restarts requires --undo or --metadata")
+        if (args.undo or args.metadata) and set(args.modes) - {"reclaim", "rollback", "restarts", "benchmark"}:
+            parser.error("journal experiments support reclaim, rollback, restarts and benchmark")
+        sys.exit(compare(build(Path(tmp), args.matrix, args.undo, args.metadata), args.modes))
