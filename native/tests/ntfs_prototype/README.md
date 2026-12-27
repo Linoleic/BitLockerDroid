@@ -10,10 +10,21 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py capacity
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py faults
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix faults
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix --retry persistent
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix benchmark > matrix.csv
 ```
 
 脚本在私有临时目录复制 libntfs-3g 并应用补丁。各探针复用同一适配层、编译参数和测试逻辑，不改动仓库内的库或 Android 构建。默认比较原版（baseline）和延迟更新文件长度的原型（prototype）。加上 `--matrix` 后还会构建单独使用目录索引补丁的版本（index）和两个补丁组合的版本（combined）。任一版本存在 ISSUE 时，仍运行其他版本，最后返回非零。
+
+## 持续拒写和重试
+
+`--retry` 额外复制适配层，在副本上应用 `retry-index.patch`，配合索引补丁构建 index_retry，再叠加延迟更新补丁构建 combined_retry。正式适配层在同步失败后也关闭并清除缓存的 inode（文件记录），导致后续同步无从重试。实验版本关闭数据属性后，如果文件名索引仍待更新，就保留 inode，在打开下一位写入者前重试。最终卸载仍释放挂载对象并返回失败。
+
+`persistent` 对 512 KiB、2 MiB、4 MiB 各运行六组。第二批追加开始后持续拒绝目标目录索引块写入，连续三次调用同步、切换目标文件或写同一文件，每次都必须真实重试并返回 EIO。核查恢复写入后显式同步或卸载能否补写，再覆盖持续拒写到卸载（offline）及索引恢复后最终设备刷新失败（barrier）。后两组必须返回卸载失败。offline 的目录大小仍旧过时，barrier 的回读只说明镜像可见内容，不保证掉电后持久性。
+
+621e1cf 的六版对照中，baseline、prototype 各有 18/18 组异常，index、combined 各有 15/18 组异常，index_retry、combined_retry 各有 0/18 组异常。对照组仍有问题，整条命令返回 1。两种重试构建均通过原有 105 组常规回归和各自的 18、15 组单次故障测试。持续拒写场景使用 AddressSanitizer 并启用泄漏检测，未报告内存错误。
+
+`ntfs_sync_test.c` 另外模拟关闭已消耗句柄后返回错误，验证错误上报、关闭次数和设备刷新。它没有覆盖底层关闭失败时仍保留句柄所有权的情形。本实验只针对目录索引写入失败，不解决进程终止或其他元数据持续拒写。
 
 ## 目录索引写入错误
 
