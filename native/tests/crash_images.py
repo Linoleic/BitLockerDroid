@@ -184,6 +184,29 @@ def numbered_cuts(seed, image, operation, stage=None, batch=None):
     raise RuntimeError("Unexpected NTFS write count")
 
 
+def rollback_cases(seed, image, fixture):
+    """A stopped append must roll back exactly its unfinished request on remount."""
+    results = []
+    for batch in (512 << 10, 2 << 20, 4 << 20):
+        payload = batch_payload(batch)
+        for stage in range(3):
+            prior = OLD + payload[:stage * batch]
+            for cut in numbered_cuts(seed, image, "append", stage, batch):
+                probe(image, "ntfs", "remount", "-")
+                problems = fixture.check(image)
+                if probe(image, "ntfs", "read", "/probe.bin", allow_read_error=True) != prior:
+                    problems.append("prefix")
+                if probe(image, "ntfs", "read", "/guard.bin") != b"G" * 4096:
+                    problems.append("guard")
+                if check(image, "ntfs"):
+                    problems.append("ntfsfix")
+                result = "ISSUE" if problems else "ok"
+                print(f"rollback KiB={batch >> 10} {cut} result={result} {','.join(problems)}",
+                      flush=True)
+                results.append(result)
+    return results
+
+
 def batch_block_cuts(seed, image, fixture):
     # Unlike batch_cuts, these exits can land inside a metadata update. Keep
     # this diagnostic separate from the passing acknowledgement regression.
@@ -485,6 +508,8 @@ def run(directory, fs, mode):
         return capacity_cases(seed, image, fixture)
     if mode == "reclaim":
         return reclaim_cycles(seed, image, fixture)
+    if mode == "rollback":
+        return rollback_cases(seed, image, fixture)
     if mode == "blocks":
         return block_cuts(seed, image, fixture)
     if mode in ("batches", "data-error"):
@@ -534,6 +559,7 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-batch-blocks", dest="mode", action="store_const", const="batch-blocks")
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     scopes.add_argument("--ntfs-reclaim", dest="mode", action="store_const", const="reclaim")
+    scopes.add_argument("--ntfs-rollback", dest="mode", action="store_const", const="rollback")
     scopes.add_argument("--ntfs-capacity", dest="mode", action="store_const", const="capacity")
     scopes.add_argument("--ntfs-faults", dest="mode", action="store_const", const="faults")
     scopes.add_argument("--ntfs-persistent", dest="mode", action="store_const", const="persistent")
