@@ -9,9 +9,17 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py reclaim
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py capacity
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py faults
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix faults
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix benchmark > matrix.csv
 ```
 
-脚本在私有临时目录复制 libntfs-3g 并应用补丁。两份探针复用同一适配层、编译参数和测试逻辑，不改动仓库内的库或 Android 构建。任一版本存在 ISSUE 时，比较命令仍运行另一版本，最后返回非零。逐块诊断有已知问题，不能作为通过条件。
+脚本在私有临时目录复制 libntfs-3g 并应用补丁。各探针复用同一适配层、编译参数和测试逻辑，不改动仓库内的库或 Android 构建。默认比较原版（baseline）和延迟更新文件长度的原型（prototype）。加上 `--matrix` 后还会构建单独使用目录索引补丁的版本（index）和两个补丁组合的版本（combined）。任一版本存在 ISSUE 时，仍运行其他版本，最后返回非零。
+
+## 目录索引写入错误
+
+`report-index-error.patch` 只在同步 FILE_NAME 时使用带返回值的索引释放函数。非驻留目录索引块写入失败时，先释放上下文，再向上返回 EIO。原有 inode 同步逻辑会重新标记文件名待更新，下次同步重新查找并写入目录项。其他调用者仍使用原接口。这个实验没有覆盖目录创建、删除、重命名、常驻索引或持续拒写。
+
+在 461c8f8 上，`--matrix faults` 的 baseline、prototype、index、combined 分别报告 3/18、3/15、0/18、0/15 组异常，命令因两个对照组失败返回 1。带索引补丁的两版在三个档位都返回 `-EIO`，同一次挂载内第一次显式同步成功。重写之前已核实完整内容及目录大小。这里的写入失败可能发生在数据写完之后，调用方不能假定数据已回滚。
 
 `faults` 在首批追加并同步后，对第二批单独注入一次故障。分别让首个大块只写入一半、让显式同步失败一次，或按实际地址逐次拒绝卷位图、目录索引和目标主文件表记录的写入。同步失败后在同一挂载中再同步一次。写入未足额返回或检查异常时，重新打开并按原偏移重写第二批。每次都检查内容和元数据。该模式不模拟掉电或持续故障。
 
@@ -21,7 +29,9 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 
 `data-error` 在第二批第一个大块数据请求返回一次 EIO，要求适配层报告失败、后续显式同步成功、重新打开只读到第一批已确认的内容且元数据一致。该测试不覆盖持续的设备失效。
 
-实验仅覆盖连续扩展普通未压缩、未加密、无属性列表的未命名数据流。将提前写回文件记录替换为标记记录待写，依赖项目适配层在扩展写入成功返回前调用 ntfs_inode_sync。失败回滚时也不提前发布尚未恢复映射的文件记录。涉及常驻属性、稀疏文件、压缩文件、复杂分片及其他调用者的行为不能从本样本外推。
+## 延迟更新文件长度
+
+`defer-growth.patch` 仅覆盖连续扩展普通未压缩、未加密、无属性列表的未命名数据流。将提前写回文件记录替换为标记记录待写，依赖项目适配层在扩展写入成功返回前调用 ntfs_inode_sync。失败回滚时也不提前发布尚未恢复映射的文件记录。涉及常驻属性、稀疏文件、压缩文件、复杂分片及其他调用者的行为不能从本样本外推。
 
 此补丁没有事务日志，不能把卷分配位图、目录索引和文件记录变成原子更新。仅供实验，禁止将其加入正式依赖的补丁重放清单。
 
@@ -41,7 +51,19 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 
 ## 性能口径
 
-两版共用一个 128 MiB NTFS 基线，每轮复制新镜像，在原有 8 KiB 文件末尾追加 32 MiB。计时从第一次写入到显式同步返回，包含设备层 fsync，不记录块写入前的镜像内容。每轮结束后另用 ntfscat 核对完整内容，检查校验文件和分配、索引状态。每档每版预热一轮（CSV 第 0 轮），之后交替先后顺序各测 8 轮。主机文件有系统页缓存，不含加密、SAF 或 USB，不能用作平板吞吐量预测。
+各版共用一个 128 MiB NTFS 基线，每轮复制新镜像，在原有 8 KiB 文件末尾追加 32 MiB。计时从第一次写入到显式同步返回，包含设备层 fsync，不记录块写入前的镜像内容。每轮结束后另用 ntfscat 核对完整内容，检查校验文件和分配、索引状态。每档每版预热一轮（CSV 第 0 轮），之后轮换起始版本各测 8 轮。主机文件有系统页缓存，不含加密、SAF 或 USB，不能用作平板吞吐量预测。
+
+### 四版对照（461c8f8）
+
+三次运行，每档每版合并 24 个正式样本，取中位耗时（ms）。
+
+|批次|baseline|prototype|index|combined|
+|---|---:|---:|---:|---:|
+|512 KiB|21.744|22.227|22.878|22.548|
+|2 MiB|21.885|23.630|22.329|23.790|
+|4 MiB|21.926|23.234|21.947|22.174|
+
+单加索引补丁的耗时变化为 +5.2%、+2.0%、+0.1%，三次分组结果方向不一致。索引补丁没有增加正常路径的写请求或同步次数。各版均通过 growth、batches、data-error、capacity 共 105 组。加入索引补丁前后，blocks、batch-blocks 和 reclaim 的逐项诊断结果相同，异常退出时仍有未回收簇。
 
 ## 首轮对照结果
 
