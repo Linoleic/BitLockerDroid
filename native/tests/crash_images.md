@@ -6,7 +6,7 @@
 LC_ALL=C bash native/tests/run_crash_images.sh
 # 只验证 NTFS 写入返回后进程退出，构建和发布 CI 均执行
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-growth
-# NTFS 免 Root 写入批次与回退档位，分别验证进程退出和丢失全部未同步写入
+# 构建和发布 CI 也验证免 Root 写入批次与回退档位
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-batches
 # 逐次中断 NTFS 适配层内部的块写入
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-blocks
