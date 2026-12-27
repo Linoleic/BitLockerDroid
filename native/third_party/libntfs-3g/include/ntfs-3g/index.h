@@ -137,6 +137,7 @@ typedef struct {
 extern ntfs_index_context *ntfs_index_ctx_get(ntfs_inode *ni,
 						ntfschar *name, u32 name_len);
 extern void ntfs_index_ctx_put(ntfs_index_context *ictx);
+extern int ntfs_index_ctx_put_checked(ntfs_index_context *ictx);
 extern void ntfs_index_ctx_reinit(ntfs_index_context *ictx);
 
 extern int ntfs_index_block_inconsistent(const INDEX_BLOCK *ib, u32 block_size,

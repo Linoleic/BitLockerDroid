@@ -18,7 +18,7 @@ python3 -B native/third_party/verify_filesystems.py /path/to/archives
 脚本先检查四个文件的 SHA-256，再在临时目录应用补丁，禁止模糊匹配。校验只统一源码换行符，不改工作区。新增、缺失或内容不同的 C 源文件和头文件都会报错。
 
 - FatFs 从归档的 `source/` 取五个文件。对 `ff.c` 先应用官方补丁，再按编号应用[本地写入修复](patches/fatfs/README.md)。`ffconf.h` 保留脚本中列出的 Android 配置，并去掉行尾空格。
-- libntfs-3g 将 `libntfs-3g/*.c` 映射到 `src/`，保留 `include/ntfs-3g/*.h`。项目维护 `include/config.h`，脚本只检查其中的版本号。构建实际选用的文件见 [CMakeLists.txt](CMakeLists.txt)。
+- libntfs-3g 将 `libntfs-3g/*.c` 映射到 `src/`，保留 `include/ntfs-3g/*.h`，再按编号应用[本地补丁](patches/libntfs-3g/README.md)。项目维护 `include/config.h`，脚本只检查其中的版本号。构建实际选用的文件见 [CMakeLists.txt](CMakeLists.txt)。
 
 ## 升级流程
 

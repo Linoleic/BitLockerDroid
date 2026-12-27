@@ -1,4 +1,4 @@
-"""Compare the unmodified library with an isolated, host-only experiment."""
+"""Compare the shipped library with isolated host-only variants."""
 import argparse
 import csv
 from pathlib import Path
@@ -17,17 +17,17 @@ EXPERIMENT = TESTS / "ntfs_prototype"
 def build(directory, matrix=False, retry=False):
     original = TESTS.parent / "third_party" / "libntfs-3g"
     growth = "defer-growth.patch"
-    index = "report-index-error.patch"
+    index = original.parent / "patches/libntfs-3g/0001-report-index-error.patch"
     variants = {"baseline": (), "prototype": (growth,)}
     if matrix:
-        variants.update(index=(index,), combined=(growth, index))
+        variants.update(upstream=(index,), upstream_growth=(index, growth))
     if retry:
         adapter = directory / "ntfs3g_device.c"
         original_adapter = TESTS.parent / "dislocker/src" / adapter.name
         adapter.write_bytes(original_adapter.read_bytes().replace(b"\r\n", b"\n"))
         subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
                         "-i", EXPERIMENT / "retry-index.patch"], cwd=directory, check=True)
-        variants.update(index_retry=(index,), combined_retry=(growth, index))
+        variants.update(index_retry=(), combined_retry=(growth,))
     probes = {}
     for name, patches in variants.items():
         source = original
@@ -36,10 +36,12 @@ def build(directory, matrix=False, retry=False):
             shutil.copytree(original, source)
             if index in patches:
                 # Windows checkouts can have CRLF in the vendored header.
-                header = source / "include/ntfs-3g/index.h"
-                header.write_bytes(header.read_bytes().replace(b"\r\n", b"\n"))
+                for path in ("include/ntfs-3g/index.h", "src/index.c", "src/inode.c"):
+                    file = source / path
+                    file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
             for patch in patches:
-                subprocess.run(["patch", "--silent", "--batch", "--forward", "--fuzz=0", "-p1",
+                direction = "--reverse" if patch == index else "--forward"
+                subprocess.run(["patch", "--silent", "--batch", direction, "--fuzz=0", "-p1",
                                 "-i", EXPERIMENT / patch], cwd=source, check=True)
         probes[name] = directory / name
         command = ["bash", TESTS / "compile_crash_probe.sh", probes[name], source]

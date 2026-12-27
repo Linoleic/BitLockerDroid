@@ -140,25 +140,38 @@ ntfs_index_context *ntfs_index_ctx_get(ntfs_inode *ni,
 	return icx;
 }
 
-static void ntfs_index_ctx_free(ntfs_index_context *icx)
+static int ntfs_index_ctx_free(ntfs_index_context *icx)
 {
+	int err = 0;
 	ntfs_log_trace("Entering\n");
 	
 	if (!icx->bad_index && !icx->entry)
-		return;
+		return 0;
 
 	if (icx->actx)
 		ntfs_attr_put_search_ctx(icx->actx);
 
 	if (!icx->is_in_root) {
-		if (icx->ib_dirty) {
-			/* FIXME: Error handling!!! */
-			ntfs_ib_write(icx, icx->ib);
-		}
+		if (icx->ib_dirty && ntfs_ib_write(icx, icx->ib))
+			err = EIO;
 		ntfs_free(icx->ib);
 	}
 	
 	ntfs_attr_close(icx->ia_na);
+	return err;
+}
+
+/* Report index block failures after releasing the context. The inode
+ * retains the FILE_NAME dirty flag and rebuilds the entry on retry. */
+int ntfs_index_ctx_put_checked(ntfs_index_context *icx)
+{
+	int err = ntfs_index_ctx_free(icx);
+	ntfs_free(icx);
+	if (err) {
+		errno = err;
+		return -1;
+	}
+	return 0;
 }
 
 /**

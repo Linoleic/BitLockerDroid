@@ -20,6 +20,7 @@ This project incorporates or depends on the following third-party open-source so
 - **Purpose:** Cryptographic primitives (AES, SHA-256, and platform/error utilities).
 
 ### NTFS-3G / `libntfs-3g` (`2026.12.17`)
+- **Local changes:** [Directory index error reporting](native/third_party/patches/libntfs-3g/README.md)
 - **Location:** `native/third_party/libntfs-3g/`
 - **Upstream:** <https://github.com/tuxera/ntfs-3g>
 - **License:** GNU General Public License v2.0 or later (GPL-2.0-or-later)

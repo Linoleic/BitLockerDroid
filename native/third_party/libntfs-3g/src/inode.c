@@ -909,7 +909,8 @@ static int ntfs_inode_sync_file_name(ntfs_inode *ni, ntfs_inode *dir_ni)
 			fnx->last_access_time = fn->last_access_time;
 		}
 		ntfs_index_entry_mark_dirty(ictx);
-		ntfs_index_ctx_put(ictx);
+		if (ntfs_index_ctx_put_checked(ictx))
+			err = EIO;
 		if ((ni != index_ni) && !dir_ni
 		    && ntfs_inode_close(index_ni) && !err)
 			err = errno;

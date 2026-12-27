@@ -60,6 +60,17 @@ def ntfs(directory):
             name = item.name.partition("/")[2]
             if item.isfile() and re.fullmatch(r"libntfs-3g/[^/]+\.c|include/ntfs-3g/[^/]+\.h", name):
                 files[name.replace("libntfs-3g/", "src/")] = lf(archive.extractfile(item).read())
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, data in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        for patch in sorted((ROOT / "patches/libntfs-3g").glob("*.patch")):
+            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"],
+                           cwd=root, input=lf(patch.read_bytes()), check=True)
+        files = {p.relative_to(root).as_posix(): lf(p.read_bytes())
+                 for p in root.rglob("*") if p.suffix in (".c", ".h")}
     return files
 
 
