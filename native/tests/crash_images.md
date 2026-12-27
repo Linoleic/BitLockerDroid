@@ -8,6 +8,9 @@ LC_ALL=C bash native/tests/run_crash_images.sh
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-growth
 # 构建和发布 CI 也验证免 Root 写入批次与回退档位
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-batches
+# 两组均进入构建和发布 CI，分别检查单次故障和持续拒写
+LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-faults
+LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-persistent
 # 实际填充 NTFS 镜像，检查满盘失败和释放空间后的重试
 LC_ALL=C bash native/tests/run_crash_images.sh --ntfs-capacity
 # 逐次中断 NTFS 适配层内部的块写入

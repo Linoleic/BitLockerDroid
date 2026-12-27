@@ -61,6 +61,8 @@ jobs:
           bash native/tests/run_write_faults.sh
           bash native/tests/run_crash_images.sh --ntfs-growth
           bash native/tests/run_crash_images.sh --ntfs-batches
+          bash native/tests/run_crash_images.sh --ntfs-faults
+          bash native/tests/run_crash_images.sh --ntfs-persistent
 
       - name: Run native host tests
         run: |

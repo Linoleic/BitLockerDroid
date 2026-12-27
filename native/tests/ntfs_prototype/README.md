@@ -10,15 +10,17 @@ LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py capacity
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py faults
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py benchmark > timings.csv
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix faults
-LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix --retry persistent
+LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix persistent
 LC_ALL=C python3 -B native/tests/run_ntfs_prototype.py --matrix benchmark > matrix.csv
 ```
 
-脚本在私有临时目录复制 libntfs-3g 并应用补丁。各探针复用同一适配层、编译参数和测试逻辑，不改动仓库内的库或 Android 构建。默认比较原版（baseline）和延迟更新文件长度的原型（prototype）。加上 `--matrix` 后还会构建单独使用目录索引补丁的版本（index）和两个补丁组合的版本（combined）。任一版本存在 ISSUE 时，仍运行其他版本，最后返回非零。
+默认比较正式版（baseline，已包含索引修复和适配层重试）和额外应用延迟更新补丁的原型（prototype）。`--matrix` 只在临时副本上反向应用[目录索引补丁](../../third_party/patches/libntfs-3g/README.md)，生成 upstream 和 upstream_growth 两个对照组。四版均使用正式适配层。对照组在 faults 和 persistent 中有已知异常，比较命令会运行全部版本后返回非零。构建和发布 CI 直接使用正式版的[镜像测试](../crash_images.md)。
+
+下文带提交号的实验结果沿用当时的版本名称和命令参数。
 
 ## 持续拒写和重试
 
-`--retry` 额外复制适配层，在副本上应用 `retry-index.patch`，配合索引补丁构建 index_retry，再叠加延迟更新补丁构建 combined_retry。正式适配层在同步失败后也关闭并清除缓存的 inode（文件记录），导致后续同步无从重试。实验版本关闭数据属性后，如果文件名索引仍待更新，就保留 inode，在打开下一位写入者前重试。最终卸载仍释放挂载对象并返回失败。
+当前适配层关闭数据属性后，如果同步失败且文件名索引仍待更新，就保留 inode（文件记录），在下次同步或打开写入文件前重试。如果最终卸载仍失败，会释放挂载对象并报告错误。原实验参数 `--retry` 和临时补丁已移除。
 
 `persistent` 对 512 KiB、2 MiB、4 MiB 各运行六组。第二批追加开始后持续拒绝目标目录索引块写入，连续三次调用同步、切换目标文件或写同一文件，每次都必须真实重试并返回 EIO。核查恢复写入后显式同步或卸载能否补写，再覆盖持续拒写到卸载（offline）及索引恢复后最终设备刷新失败（barrier）。后两组必须返回卸载失败。offline 的目录大小仍旧过时，barrier 的回读只说明镜像可见内容，不保证掉电后持久性。
 
