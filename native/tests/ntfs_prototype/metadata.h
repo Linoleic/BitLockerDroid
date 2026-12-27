@@ -31,7 +31,7 @@ static void load_layout(void)
     }
 }
 
-static void prepare_metadata(const uint8_t *buf, int64_t offset, size_t size)
+static void prepare_metadata(void)
 {
     uint8_t log[sizeof(uint64_t) + REGIONS * sizeof(struct record) + 2 * CLUSTER + RECORD];
     uint64_t declared = sizeof(log);
@@ -51,6 +51,10 @@ static void prepare_metadata(const uint8_t *buf, int64_t offset, size_t size)
                !fsync(journal));
     extra_syncs++;
     if (!strcmp(stop, "before-write")) _exit(77);
+}
+
+static void begin_chunk(const uint8_t *buf, int64_t offset, size_t size)
+{
     payload = buf;
     remaining = size;
     append_at = offset;

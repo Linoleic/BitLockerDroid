@@ -18,7 +18,7 @@ EXPERIMENT = TESTS / "ntfs_prototype"
 JOURNALED = {"undo", "metadata", "metadata_growth"}
 
 
-def build(directory, matrix=False, undo=False, metadata=False):
+def build(directory, matrix=False, undo=False, metadata=False, groups=False):
     original = TESTS.parent / "third_party" / "libntfs-3g"
     growth = "defer-growth.patch"
     index = original.parent / "patches/libntfs-3g/0001-report-index-error.patch"
@@ -27,6 +27,8 @@ def build(directory, matrix=False, undo=False, metadata=False):
         variants = {"baseline": (), "undo": ()}
     if metadata:
         variants.update(undo=(), metadata=(), metadata_growth=(growth,))
+    if groups:
+        variants = {"metadata": (), "metadata_growth": (growth,)}
     if matrix:
         variants.update(upstream=(index,), upstream_growth=(index, growth))
     probes = {}

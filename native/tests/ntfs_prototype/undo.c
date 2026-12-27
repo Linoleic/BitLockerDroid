@@ -22,6 +22,13 @@ static struct stat identity;
 static size_t used, count;
 static size_t total_bytes, peak_bytes, extra_syncs;
 static const char *stop;
+#ifdef BLD_METADATA_ONLY
+static size_t group_limit, groups_done;
+static int group_cut(const char *phase)
+{
+    return group_limit && groups_done == 1 && !strcmp(stop, phase);
+}
+#endif
 
 int __real_main(int, char **);
 int __real_dis_write_encrypted(dis_ctx_t *, const uint8_t *, off_t, size_t);
@@ -46,6 +53,9 @@ static uint32_t checksum(struct record rec, const uint8_t *bytes)
 static void finish(void)
 {
     require_ok(!fsync(image));
+#ifdef BLD_METADATA_ONLY
+    if (group_cut("image-synced")) _exit(77);
+#endif
     require_ok(!ftruncate(journal, 0) && !fsync(journal));
     extra_syncs += 2;
     total_bytes += used;
@@ -106,6 +116,12 @@ int __wrap_main(int argc, char **argv)
                st.st_dev == identity.st_dev && st.st_ino != identity.st_ino);
 #ifdef BLD_METADATA_ONLY
     if (strcmp(argv[3], "seed") && strcmp(argv[3], "read")) load_layout();
+    if (!strcmp(argv[3], "group")) {
+        require_ok(argc == 6);
+        int mib = atoi(argv[5]);
+        require_ok(mib == 4 || mib == 8 || mib == 16 || mib == 32);
+        group_limit = (size_t)mib << 20;
+    }
 #endif
     if (st.st_size) {
         require_ok(!strcmp(argv[3], "remount"));
@@ -113,8 +129,9 @@ int __wrap_main(int argc, char **argv)
     }
     enabled = !strcmp(argv[3], "append") || !strcmp(argv[3], "measure") ||
               !strcmp(argv[3], "boundary");
+    if (!strcmp(argv[3], "group")) enabled = 1;
     int result = __real_main(argc, argv);
-    if (!strcmp(argv[3], "measure"))
+    if (!strcmp(argv[3], "measure") || !strcmp(argv[3], "group"))
         printf("%zu %zu %zu\n", total_bytes, peak_bytes, extra_syncs);
     return result;
 }
@@ -151,22 +168,43 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
                               const uint8_t *buf, int64_t length)
 {
     if (!enabled) return __real_dis_ntfs_write(mount, path, offset, buf, length);
-    require_ok(!active && !used && length > 0 && length <= (4 << 20));
+    require_ok(!active && !used && length > 0);
 #ifdef BLD_METADATA_ONLY
+    require_ok((uint64_t)length <= (group_limit ? group_limit : (4 << 20)));
     require_ok(!strcmp(path, "/probe.bin") && offset >= 8192);
     if (offset % CLUSTER) _exit(81);
-    prepare_metadata(buf, offset, length);
+    prepare_metadata();
+    if (group_cut("log-synced")) _exit(77);
+#else
+    require_ok(length <= (4 << 20));
 #endif
-    active = 1;
-    int64_t result = __real_dis_ntfs_write(mount, path, offset, buf, length);
-    active = 0;
-    if (result < 0 && errno == ENOSPC) _exit(80);
-    require_ok(result == length && used);
+    /* Only split a request already supplied in full. Never defer the commit
+     * of a completed synchronous call to wait for another request. */
+    for (int64_t done = 0; done < length;) {
+        int64_t chunk = length - done;
+        if (chunk > (4 << 20)) chunk = 4 << 20;
 #ifdef BLD_METADATA_ONLY
-    require_ok(checked_attr && !remaining);
+        begin_chunk(buf + done, offset + done, chunk);
 #endif
+        active = 1;
+        int64_t result = __real_dis_ntfs_write(mount, path, offset + done, buf + done, chunk);
+        active = 0;
+        if (result < 0 && errno == ENOSPC) _exit(80);
+        require_ok(result == chunk && used);
+#ifdef BLD_METADATA_ONLY
+        require_ok(checked_attr && !remaining);
+#endif
+        done += chunk;
+    }
     if (!strcmp(stop, "before-commit")) _exit(77);
+#ifdef BLD_METADATA_ONLY
+    if (group_cut("tail-cut")) _exit(77);
+#endif
     finish();
+#ifdef BLD_METADATA_ONLY
+    if (group_cut("committed")) _exit(77);
+    groups_done++;
+#endif
     if (!strcmp(stop, "after-commit")) _exit(77);
-    return result;
+    return length;
 }

@@ -67,6 +67,7 @@ int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t
         assert(offset >= 0 && (uint64_t)offset + size <= ctx->volume_size);
         assert(pwrite(image, buf, size, offset) == (ssize_t)size);
         write_count++;
+        if (write_index > 0 && --write_index == 0) _exit(77);
         return (int)size;
     }
     /* Save preimages so the parent can discard exactly the writes since the
@@ -186,6 +187,53 @@ static int64_t now_ns(void)
     assert(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
+
+#ifdef BLD_METADATA_ONLY
+/* Pre-submitted contiguous requests. Only the outer caller emits ACK. */
+static void group_trial(const char *phase, int mib)
+{
+    const int total = 32 << 20, limit = mib << 20;
+    int serial = !strcmp(phase, "serial") || !strcmp(phase, "serial-cut");
+    int measure = serial ? !strcmp(phase, "serial") : !strcmp(phase, "bench");
+    int request = serial ? MAX_BATCH : limit;
+    uint8_t *buf = malloc(measure ? total : request);
+    assert(buf);
+    skip_trace = 1;
+    for (int j = 0; j < (measure ? total : request); j += MAX_BATCH)
+        memset(buf + j, 'B' + j / MAX_BATCH, MAX_BATCH);
+    int before = barriers;
+    int64_t start = now_ns();
+    if (measure) {
+        int64_t first = 0;
+        for (int j = 0; j < total; j += request) {
+            assert(dis_ntfs_write(mount_handle, "/probe.bin", 8192 + j,
+                                  buf + j, request) == request);
+            if (!j) first = now_ns() - start;
+        }
+        sync_volume();
+        printf("%lld %lld %d %d\n", (long long)(now_ns() - start), (long long)first,
+               write_count, barriers - before);
+        free(buf);
+        return;
+    }
+    assert(dis_ntfs_write(mount_handle, "/probe.bin", 8192, buf, request) == request);
+    printf("ACK %d\n", request);
+    assert(fflush(stdout) == 0);
+    int n = !strncmp(phase, "tail", 4) ? request - MAX_BATCH + TAIL : request;
+    for (int j = 0; j < request; j += MAX_BATCH)
+        memset(buf + j, 'K' + j / MAX_BATCH, MAX_BATCH);
+    if (!strncmp(phase, "block-", 6)) {
+        write_index = atoi(phase + 6);
+        assert(write_index > 0);
+    }
+    if (serial) write_index = 1;
+    assert(dis_ntfs_write(mount_handle, "/probe.bin", 8192 + request, buf, n) == n);
+    printf("ACK %d\n", request + n);
+    assert(fflush(stdout) == 0);
+    if (write_index) _exit(78);
+    _exit(77);
+}
+#endif
 
 static void measure_append(int batch)
 {
@@ -348,6 +396,12 @@ int main(int argc, char **argv)
     }
     mount_handle = is_ntfs ? (void *)dis_ntfs_mount(&ctx, 0) : (void *)dis_fatfs_mount(&ctx, 0);
     assert(mount_handle);
+#ifdef BLD_METADATA_ONLY
+    if (is_ntfs && !strcmp(argv[3], "group")) {
+        group_trial(argv[4], atoi(argv[5]));
+        return 0;
+    }
+#endif
     if (is_ntfs && !strcmp(argv[3], "gap")) {
         skip_trace = 1;
         if (!strcmp(argv[4], "remove")) {
