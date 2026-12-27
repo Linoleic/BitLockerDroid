@@ -1439,6 +1439,9 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                 val startOffset = if (append) (core.getEntry(record)?.fileSize ?: 0L) else 0L
                 totalWritten = DocumentWritePipeline.copy(
                     input, writer, path, startOffset, truncate, useDoubleBuffer,
+                    usbNtfsCapacity = if (core.usbSession != null && writer is com.bitlockerdroid.ntfs.NtfsWriter) {
+                        { UsbNtfsWriteBatch.capacity(appContext) }
+                    } else null,
                     abortInput = { error -> readFd.closeWithError(error.message ?: "File write failed") },
                     beforeSync = { core.pendingWrites.syncing(ticket) }
                 )

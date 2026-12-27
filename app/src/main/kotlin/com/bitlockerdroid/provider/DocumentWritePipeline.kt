@@ -17,23 +17,49 @@ object DocumentWritePipeline {
         truncate: Boolean,
         doubleBuffered: Boolean,
         abortInput: (Throwable) -> Unit = {},
-        bufferSize: Int = 512 * 1024,
+        bufferSize: Int = UsbNtfsWriteBatch.DEFAULT,
+        usbNtfsCapacity: (() -> Int)? = null,
         beforeSync: () -> Unit = {}
     ): Long {
         require(bufferSize > 0)
-        val endOffset = if (doubleBuffered) {
-            copyBuffered(input, writer, path, startOffset, abortInput, bufferSize)
-        } else {
-            val buffer = ByteArray(bufferSize)
+        val first = ByteArray(bufferSize)
+        // SAF does not supply the final length. Probe only eligible streams and
+        // keep the prefix in the first batch so large writes stay aligned.
+        val prefix = if (usbNtfsCapacity == null) 0 else readChunk(input, first)
+        fun transfer(capacity: Int): Long {
+            val buffers = if (capacity > bufferSize) {
+                try {
+                    Array(if (doubleBuffered) 2 else 1) { ByteArray(capacity) }
+                        .also { first.copyInto(it[0]) }
+                } catch (_: OutOfMemoryError) {
+                    // No I/O has been submitted yet. Never retry a writer failure.
+                    null
+                }
+            } else null
+            val buffer = buffers?.get(0) ?: first
+            if (doubleBuffered) {
+                return copyBuffered(input, writer, path, startOffset, abortInput,
+                    buffer, buffers?.get(1) ?: ByteArray(bufferSize), prefix)
+            }
             var offset = startOffset
+            var filled = prefix
             while (true) {
-                val count = readChunk(input, buffer)
+                val count = readChunk(input, buffer, filled)
+                filled = 0
                 if (count < 0) break
                 if (count == 0) continue
                 writeFully(writer, path, offset, buffer, count)
                 offset += count
             }
-            offset
+            return offset
+        }
+        val endOffset = when {
+            usbNtfsCapacity == null -> transfer(bufferSize)
+            prefix < bufferSize -> {
+                if (prefix > 0) writeFully(writer, path, startOffset, first, prefix)
+                startOffset + prefix.coerceAtLeast(0)
+            }
+            else -> UsbNtfsWriteBatch.withCapacity(usbNtfsCapacity, ::transfer)
         }
         if (truncate && !writer.truncate(path, endOffset)) throw IOException("Could not finalize file size")
         beforeSync()
@@ -54,8 +80,8 @@ object DocumentWritePipeline {
 
     private class Slot(val data: ByteArray, var count: Int = 0)
 
-    private fun readChunk(input: InputStream, data: ByteArray): Int {
-        var count = 0
+    private fun readChunk(input: InputStream, data: ByteArray, filled: Int = 0): Int {
+        var count = filled
         while (count < data.size) {
             val n = input.read(data, count, data.size - count)
             if (n < 0) break
@@ -66,11 +92,12 @@ object DocumentWritePipeline {
 
     private fun copyBuffered(
         input: InputStream, writer: VolumeWriter, path: String, start: Long,
-        abortInput: (Throwable) -> Unit, capacity: Int
+        abortInput: (Throwable) -> Unit, first: ByteArray, second: ByteArray, prefix: Int
     ): Long {
         val empty = ArrayBlockingQueue<Slot>(2)
         val ready = ArrayBlockingQueue<Slot>(2)
-        repeat(2) { empty.add(Slot(ByteArray(capacity))) }
+        empty.add(Slot(first))
+        empty.add(Slot(second))
         val end = Slot(ByteArray(0), -1)
         val failure = AtomicReference<Throwable?>()
         var committedOffset = start
@@ -92,11 +119,13 @@ object DocumentWritePipeline {
                 fail(t)
             }
         }, "saf-disk-writer").apply { isDaemon = true }
+        var filled = prefix
         consumer.start()
         try {
             while (failure.get() == null) {
                 val slot = empty.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                val count = readChunk(input, slot.data)
+                val count = readChunk(input, slot.data, filled)
+                filled = 0
                 if (count < 0) break
                 if (count == 0) {
                     empty.put(slot)
