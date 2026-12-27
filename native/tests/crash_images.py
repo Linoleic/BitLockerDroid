@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from ntfs_fixture import NtfsFixture, unexpected_tail
 
 FORMATS = {
     "fat32": (["mkfs.fat", "-F", "32"], ["fsck.fat", "-n"]),
@@ -61,7 +62,8 @@ def check(image, fs):
     return ""
 
 
-def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None, prior=None):
+def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None, prior=None,
+            fixture=None):
     guard = probe(image, fs, "read", "/guard.bin")
     data = probe(image, fs, "read", "/probe.bin", allow_read_error=True)
     if guard != b"G" * 4096:
@@ -70,6 +72,10 @@ def inspect(image, fs, operation, cut, model, payload=NEW, acknowledged=None, pr
     if operation == "overwrite":
         final = NEW[:5121]
     problem = check(image, fs)
+    if fixture:
+        findings = fixture.check(image) + unexpected_tail(data, final)
+        if findings:
+            problem += "NTFS consistency: " + " ".join(findings) + "\n"
     if data is None:
         state = "unreadable"
         problem += "Adapter could not read probe.bin\n"
@@ -132,6 +138,7 @@ def batch_payload(batch):
 
 def batch_cuts(seed, image):
     outcomes = []
+    fixture = NtfsFixture(seed)
     for batch in (512 << 10, 2 << 20, 4 << 20):
         payload = batch_payload(batch)
         print(f"NTFS batch={batch} bytes", flush=True)
@@ -153,9 +160,10 @@ def batch_cuts(seed, image):
                 if operation == "append":
                     length += len(OLD)
                 outcomes.append(inspect(image, "ntfs", operation, cut, "process",
-                                        payload, final[:length]))
+                                        payload, final[:length], fixture=fixture))
                 rollback(image, pending)
-                outcomes.append(inspect(image, "ntfs", operation, cut, "power", payload))
+                outcomes.append(inspect(image, "ntfs", operation, cut, "power", payload,
+                                        fixture=fixture))
     return outcomes
 
 
@@ -176,6 +184,7 @@ def batch_block_cuts(seed, image):
     # Unlike batch_cuts, these exits can land inside a metadata update. Keep
     # this diagnostic separate from the passing acknowledgement regression.
     batch = 4 << 20
+    fixture = NtfsFixture(seed)
     payload = batch_payload(batch)
     outcomes = []
     for operation in ("append", "replace", "saf"):
@@ -183,7 +192,7 @@ def batch_block_cuts(seed, image):
             prior = (OLD if operation == "append" else b"") + payload[:stage * batch]
             for cut in numbered_cuts(seed, image, operation, stage, batch):
                 outcomes.append(inspect(image, "ntfs", operation, cut, "process",
-                                        payload, prior=prior))
+                                        payload, prior=prior, fixture=fixture))
     return outcomes
 
 
@@ -201,7 +210,13 @@ def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
     with seed.open("xb") as f:
-        f.truncate(128 << 20)
+        if mode in ("batches", "batch-blocks"):
+            # Quick format leaves free clusters untouched. Make stale reads visible.
+            chunk = b"\xa5" * (1 << 20)
+            for _ in range(128):
+                f.write(chunk)
+        else:
+            f.truncate(128 << 20)
     subprocess.run([*FORMATS[fs][0], seed], check=True, stdout=subprocess.DEVNULL, timeout=30)
     probe(seed, fs, "seed", "-")
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
@@ -257,6 +272,10 @@ if __name__ == "__main__":
     results = []
     if not shutil.which("ntfscat"):
         sys.exit("Missing ntfscat")
+    if args.mode in ("batches", "batch-blocks"):
+        for tool in ("ntfscluster", "ntfsinfo"):
+            if not shutil.which(tool):
+                sys.exit(f"Missing {tool}")
     for name, commands in FORMATS.items():
         if args.mode and name != "ntfs":
             continue
