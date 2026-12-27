@@ -322,6 +322,8 @@ def fault_cases(seed, image, fixture):
                 elif kind == "short":
                     if n != batch or sync:
                         problems.append("short-not-completed")
+                elif kind == "index" and (n != -errno.EIO or sync or state != "full"):
+                    problems.append("index-error-not-reported-or-recovered")
                 elif n == batch and not sync:
                     problems.append("metadata-error-not-reported")
                 if problems:
