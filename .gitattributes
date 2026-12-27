@@ -1,4 +1,5 @@
 native/tests/*.sh text eol=lf
+native/tests/ntfs_prototype/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 app/src/main/assets/bld text eol=lf
 native/third_party/fatfs/* -text whitespace=cr-at-eol
 # Preserve upstream indentation in NTFS-3G 2026.12.17.

@@ -1,0 +1,46 @@
+--- a/src/attrib.c
++++ b/src/attrib.c
+@@ -1902,6 +1902,16 @@
+ 	fullcount = count;
+ 	/* If the write reaches beyond the end, extend the attribute. */
+ 	old_data_size = na->data_size;
++	/* Host experiment only: the caller syncs the inode on every successful
++	 * growth. Never publish a transient hole or an outdated runlist here.
++	 * Limit this to contiguous growth of plain unnamed user data. */
++	const BOOL defer_growth = na->type == AT_DATA && na->name == AT_UNNAMED
++			&& na->ni->mft_no >= FILE_first_user
++			&& !(na->ni->mrec->flags & MFT_RECORD_IS_DIRECTORY)
++			&& !NInoAttrList(na->ni) && !na->data_flags
++			&& !NAttrBeingNonResident(na)
++			&& na->initialized_size == old_data_size
++			&& pos <= old_data_size && pos + count > old_data_size;
+ 	/* identify whether this is appending to a non resident data attribute */
+ 	if ((na->type == AT_DATA) && (pos >= old_data_size)
+ 	    && NAttrNonResident(na))
+@@ -2060,7 +2070,9 @@
+ 			na->data_size = pos + count;
+ 			ctx->attr->data_size = ctx->attr->initialized_size;
+ 		}
+-		if (ntfs_mft_record_write(vol, ctx->ntfs_ino->mft_no,
++		if (defer_growth)
++			ntfs_inode_mark_dirty(ctx->ntfs_ino);
++		else if (ntfs_mft_record_write(vol, ctx->ntfs_ino->mft_no,
+ 				ctx->mrec)) {
+ 			/*
+ 			 * Undo the change in the in-memory copy and send it
+@@ -2359,9 +2371,12 @@
+ 				na->initialized_size = old_initialized_size;
+ 				ctx->attr->initialized_size = cpu_to_sle64(
+ 						old_initialized_size);
+-				err = ntfs_mft_record_write(vol,
+-						ctx->ntfs_ino->mft_no,
+-						ctx->mrec);
++				if (defer_growth)
++					ntfs_inode_mark_dirty(ctx->ntfs_ino);
++				else
++					err = ntfs_mft_record_write(vol,
++							ctx->ntfs_ino->mft_no,
++							ctx->mrec);
+ 			}
+ 		}
+ 		if (err) {
