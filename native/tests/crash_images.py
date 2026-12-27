@@ -283,7 +283,7 @@ def persistent_cases(seed, image, fixture):
     outcomes = []
     for batch in (512 << 10, 2 << 20, 4 << 20):
         expected = OLD + b"B" * batch + b"C" * batch
-        for mode in ("sync", "switch", "unmount", "offline"):
+        for mode in ("sync", "switch", "same", "unmount", "offline", "barrier"):
             shutil.copyfile(seed, image)
             raw = probe(image, "ntfs", "persistent", f"{mode}:{fixture.index}", batch=batch)
             write, *steps, unmount, denied, repaired = map(int, raw.split())
@@ -294,7 +294,7 @@ def persistent_cases(seed, image, fixture):
                 rc, hits = steps[2*i:2*i+2]
                 if rc != -errno.EIO or not hits:
                     problems.append(f"retry-{i+1}")
-            if mode in ("sync", "switch"):
+            if mode in ("sync", "switch", "same"):
                 rc, restored, barriers = steps[6:]
                 if rc or not restored or not barriers:
                     problems.append("sync-recovery")
@@ -306,7 +306,7 @@ def persistent_cases(seed, image, fixture):
                 if metadata != [f"index-size={len(OLD)+batch}/{len(expected)}"]:
                     problems.append("unexpected-offline-state")
             else:
-                if unmount or not repaired:
+                if (unmount >= 0 if mode == "barrier" else unmount != 0) or not repaired:
                     problems.append("unmount-recovery")
                 problems.extend(metadata)
             if check(image, "ntfs"):

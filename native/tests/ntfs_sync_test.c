@@ -55,6 +55,7 @@ int ntfs_volume_get_free_space(ntfs_volume *vol) { (void)vol; return -1; }
 static ntfs_inode file;
 static ntfs_attr attr;
 static int opens, writes, inode_syncs, inode_failure, short_write;
+static int closes, close_failure;
 
 ntfs_inode *ntfs_pathname_to_inode(ntfs_volume *vol, ntfs_inode *parent, const char *path)
 {
@@ -85,7 +86,13 @@ int ntfs_inode_sync(ntfs_inode *ni)
 	++inode_syncs;
 	return inode_failure ? -1 : 0;
 }
-int ntfs_inode_close(ntfs_inode *ni) { (void)ni; return 0; }
+int ntfs_inode_close(ntfs_inode *ni)
+{
+	assert(ni == &file);
+	++closes;
+	if (close_failure) { errno = EIO; return -1; }
+	return 0;
+}
 dis_fatfs_handle_t dis_fatfs_mount(dis_ctx_t *ctx, int ro) { (void)ctx; (void)ro; return NULL; }
 int dis_fatfs_umount(dis_fatfs_handle_t h) { (void)h; return 0; }
 int dis_fatfs_get_space(dis_fatfs_handle_t h, int64_t *t, int64_t *a)
@@ -130,11 +137,37 @@ static void test_growth_sync(dis_ctx_t *ctx)
 	sync_calls = 0;
 }
 
+/* Simulate an error reported after close consumed the writer. Never close it
+ * again, and still issue the final device barrier even if close failed. */
+static void test_close_error(dis_ctx_t *ctx)
+{
+	uint8_t byte = 1;
+	for (int terminal = 0; terminal <= 1; ++terminal) {
+		dis_ntfs_handle_t m = dis_ntfs_mount(ctx, 0);
+		assert(m && dis_ntfs_write(m, "/file", 0, &byte, 1) == 1);
+		NDevSetDirty(m->vol->dev); /* The stub pwrite bypasses ntfs_pwrite. */
+		int before = closes;
+		close_failure = 1;
+		if (terminal) {
+			assert(dis_ntfs_umount(m) == -EIO);
+			assert(sync_calls == 1);
+		} else {
+			assert(dis_ntfs_sync(m) == -EIO);
+			assert(!m->cache.na && !m->cache.ni && !m->cache.pending_inode_sync);
+			assert(sync_calls == 1);
+			assert(!dis_ntfs_umount(m) && sync_calls == 2);
+		}
+		assert(closes == before + 1);
+		close_failure = sync_calls = 0;
+	}
+}
+
 int main(void)
 {
 	dis_ctx_t ctx = {0};
 	strcpy(ctx.device_path, "memory");
 	test_growth_sync(&ctx);
+	test_close_error(&ctx);
 	dis_fs_session_t fs = {0};
 	int64_t total, avail;
 	sync_failure = 1;

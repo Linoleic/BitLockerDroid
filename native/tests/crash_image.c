@@ -259,19 +259,25 @@ static void persistent_trial(const char *arg, int batch)
     for (int i = 0; i < 3; i++) {
         int before = rejected;
         /* Changing paths forces the adapter to close its cached writer. */
-        int rc = !strcmp(mode, "switch")
-            ? (int)dis_ntfs_write(mount_handle, "/guard.bin", 0, (const uint8_t *)"X", 1)
-            : dis_ntfs_sync(mount_handle);
+        int rc;
+        if (!strcmp(mode, "switch") || !strcmp(mode, "same")) {
+            const char *path = !strcmp(mode, "same") ? "/probe.bin" : "/guard.bin";
+            rc = (int)dis_ntfs_write(mount_handle, path, 0, (const uint8_t *)"X", 1);
+        } else {
+            rc = dis_ntfs_sync(mount_handle);
+        }
         printf(" %d %d", rc, rejected - before);
     }
     reject_index = !strcmp(mode, "offline");
-    if (!strcmp(mode, "sync") || !strcmp(mode, "switch")) {
+    if (!strcmp(mode, "sync") || !strcmp(mode, "switch") || !strcmp(mode, "same")) {
         int before = barriers;
         int rc = dis_ntfs_sync(mount_handle);
         printf(" %d %d %d", rc, repaired, barriers - before);
     }
     int before = rejected;
+    sync_once = !strcmp(mode, "barrier");
     int rc = dis_ntfs_umount(mount_handle);
+    assert(!sync_once);
     mount_handle = NULL;
     printf(" %d %d %d\n", rc, rejected - before, repaired);
 }
