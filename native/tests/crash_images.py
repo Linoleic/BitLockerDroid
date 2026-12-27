@@ -136,9 +136,8 @@ def batch_payload(batch):
                     for i in range(2 * sectors + 1))[:2 * batch + 37]
 
 
-def batch_cuts(seed, image, errors=False):
+def batch_cuts(seed, image, fixture, errors=False):
     outcomes = []
-    fixture = NtfsFixture(seed)
     for batch in (512 << 10, 2 << 20, 4 << 20):
         payload = batch_payload(batch)
         print(f"NTFS batch={batch} bytes", flush=True)
@@ -184,11 +183,10 @@ def numbered_cuts(seed, image, operation, stage=None, batch=None):
     raise RuntimeError("Unexpected NTFS write count")
 
 
-def batch_block_cuts(seed, image):
+def batch_block_cuts(seed, image, fixture):
     # Unlike batch_cuts, these exits can land inside a metadata update. Keep
     # this diagnostic separate from the passing acknowledgement regression.
     batch = 4 << 20
-    fixture = NtfsFixture(seed)
     payload = batch_payload(batch)
     outcomes = []
     for operation in ("append", "replace", "saf"):
@@ -200,13 +198,13 @@ def batch_block_cuts(seed, image):
     return outcomes
 
 
-def block_cuts(seed, image):
+def block_cuts(seed, image, fixture):
     # Stop after each successful low-level write in the two adapter calls.
     # Each trial gets a fresh copy; never count the preceding truncate.
     outcomes = []
     for operation in ("append", "replace"):
         for cut in numbered_cuts(seed, image, operation):
-            outcomes.append(inspect(image, "ntfs", operation, cut, "process"))
+            outcomes.append(inspect(image, "ntfs", operation, cut, "process", fixture=fixture))
     return outcomes
 
 
@@ -214,7 +212,7 @@ def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
     with seed.open("xb") as f:
-        if mode in ("batches", "batch-blocks", "data-error"):
+        if fs == "ntfs":
             # Quick format leaves free clusters untouched. Make stale reads visible.
             chunk = b"\xa5" * (1 << 20)
             for _ in range(128):
@@ -225,14 +223,13 @@ def run(directory, fs, mode):
     probe(seed, fs, "seed", "-")
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
+    fixture = NtfsFixture(seed) if fs == "ntfs" else None
     if mode == "blocks":
-        return block_cuts(seed, image)
-    if mode == "batches":
-        return batch_cuts(seed, image)
-    if mode == "data-error":
-        return batch_cuts(seed, image, errors=True)
+        return block_cuts(seed, image, fixture)
+    if mode in ("batches", "data-error"):
+        return batch_cuts(seed, image, fixture, errors=mode == "data-error")
     if mode == "batch-blocks":
-        return batch_block_cuts(seed, image)
+        return batch_block_cuts(seed, image, fixture)
     outcomes = []
     for operation in ("append", "replace", "overwrite"):
         if mode == "growth" and operation == "overwrite":
@@ -250,16 +247,16 @@ def run(directory, fs, mode):
             pending, barriers = uncommitted(trace)
             if cut == "synced" and (pending or not barriers):
                 raise RuntimeError("No final device barrier")
-            outcomes.append(inspect(image, fs, operation, cut, "process"))
+            outcomes.append(inspect(image, fs, operation, cut, "process", fixture=fixture))
             if mode == "growth":
                 continue
             if len(pending) > 1:
                 # Also retain a prefix of unflushed requests. Losing everything
                 # can hide inconsistencies between metadata and file data.
                 rollback(image, [pending.pop()])
-                outcomes.append(inspect(image, fs, operation, cut, "last"))
+                outcomes.append(inspect(image, fs, operation, cut, "last", fixture=fixture))
             rollback(image, pending)
-            outcomes.append(inspect(image, fs, operation, cut, "power"))
+            outcomes.append(inspect(image, fs, operation, cut, "power", fixture=fixture))
             image.unlink()
     print(f"{fs}: {len(outcomes)} snapshots, {outcomes.count('ISSUE')} issues, "
           f"{outcomes.count('EXPOSED')} interrupted contents")
@@ -277,12 +274,9 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     args = parser.parse_args()
     results = []
-    if not shutil.which("ntfscat"):
-        sys.exit("Missing ntfscat")
-    if args.mode in ("batches", "batch-blocks", "data-error"):
-        for tool in ("ntfscluster", "ntfsinfo"):
-            if not shutil.which(tool):
-                sys.exit(f"Missing {tool}")
+    for tool in ("ntfscat", "ntfscluster", "ntfsinfo"):
+        if not shutil.which(tool):
+            sys.exit(f"Missing {tool}")
     for name, commands in FORMATS.items():
         if args.mode and name != "ntfs":
             continue
