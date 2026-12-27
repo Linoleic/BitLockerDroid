@@ -2,6 +2,7 @@
  * Replace only the decrypted block boundary, not the filesystem adapters. */
 #define _GNU_SOURCE 1
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,7 @@
 int crash_read_file(dis_ctx_t *, int, const char *, uint8_t *, size_t);
 
 static int image, is_ntfs, in_sync, write_index;
-static int barriers;
+static int barriers, fail_data;
 static const char *cut;
 static void *mount_handle;
 enum { MAX_BATCH = 4 * 1024 * 1024, TAIL = 37 };
@@ -34,6 +35,11 @@ int dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t offset, size_t size)
 
 int dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t offset, size_t size)
 {
+    if (fail_data && size >= 512 * 1024) {
+        fail_data = 0;
+        errno = EIO;
+        return -1;
+    }
     /* Save preimages so the parent can discard exactly the writes since the
      * last successful device sync, including overlapping write ranges. */
     uint8_t *old = malloc(size);
@@ -111,6 +117,15 @@ static void batch_write(const char *operation, int batch)
             data[j + 1] = sector >> 8;
         }
         if (stage == i) write_index = index;
+        if (i == 1 && !strcmp(cut, "data-error")) {
+            fail_data = 1;
+            assert(dis_ntfs_write(mount_handle, "/probe.bin", offset, data, length) < 0);
+            assert(!fail_data);
+            int before = barriers;
+            sync_volume();
+            assert(barriers > before);
+            checkpoint("data-error");
+        }
         assert(dis_ntfs_write(mount_handle, "/probe.bin", offset, data, length) == length);
         if (stage == i) _exit(78); /* No such block in this request. */
         offset += length;

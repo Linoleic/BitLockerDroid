@@ -136,7 +136,7 @@ def batch_payload(batch):
                     for i in range(2 * sectors + 1))[:2 * batch + 37]
 
 
-def batch_cuts(seed, image):
+def batch_cuts(seed, image, errors=False):
     outcomes = []
     fixture = NtfsFixture(seed)
     for batch in (512 << 10, 2 << 20, 4 << 20):
@@ -147,20 +147,24 @@ def batch_cuts(seed, image):
             cuts = ["first", "second", "tail", "synced"]
             if operation == "saf":
                 cuts.insert(-1, "finalized")
+            if errors:
+                cuts = ["data-error"]
             for cut in cuts:
                 subprocess.run(["cp", "--sparse=always", seed, image], check=True)
                 trace = probe(image, "ntfs", operation, cut, 77, batch=batch)
                 pending, barriers = uncommitted(trace)
-                durable = cut in ("finalized", "synced")
+                durable = cut in ("finalized", "synced", "data-error")
                 if durable and (pending or not barriers):
                     raise RuntimeError("Missing device barrier after finalization")
                 if not durable and not pending:
                     raise RuntimeError("Expected unflushed NTFS growth")
-                length = {"first": batch, "second": 2 * batch}.get(cut, len(payload))
+                length = {"first": batch, "data-error": batch, "second": 2 * batch}.get(cut, len(payload))
                 if operation == "append":
                     length += len(OLD)
                 outcomes.append(inspect(image, "ntfs", operation, cut, "process",
                                         payload, final[:length], fixture=fixture))
+                if errors:
+                    continue
                 rollback(image, pending)
                 outcomes.append(inspect(image, "ntfs", operation, cut, "power", payload,
                                         fixture=fixture))
@@ -210,7 +214,7 @@ def run(directory, fs, mode):
     seed = directory / "seed"
     image = directory / "trial"
     with seed.open("xb") as f:
-        if mode in ("batches", "batch-blocks"):
+        if mode in ("batches", "batch-blocks", "data-error"):
             # Quick format leaves free clusters untouched. Make stale reads visible.
             chunk = b"\xa5" * (1 << 20)
             for _ in range(128):
@@ -225,6 +229,8 @@ def run(directory, fs, mode):
         return block_cuts(seed, image)
     if mode == "batches":
         return batch_cuts(seed, image)
+    if mode == "data-error":
+        return batch_cuts(seed, image, errors=True)
     if mode == "batch-blocks":
         return batch_block_cuts(seed, image)
     outcomes = []
@@ -268,11 +274,12 @@ if __name__ == "__main__":
     scopes.add_argument("--ntfs-growth", dest="mode", action="store_const", const="growth")
     scopes.add_argument("--ntfs-batches", dest="mode", action="store_const", const="batches")
     scopes.add_argument("--ntfs-batch-blocks", dest="mode", action="store_const", const="batch-blocks")
+    scopes.add_argument("--ntfs-data-error", dest="mode", action="store_const", const="data-error")
     args = parser.parse_args()
     results = []
     if not shutil.which("ntfscat"):
         sys.exit("Missing ntfscat")
-    if args.mode in ("batches", "batch-blocks"):
+    if args.mode in ("batches", "batch-blocks", "data-error"):
         for tool in ("ntfscluster", "ntfsinfo"):
             if not shutil.which(tool):
                 sys.exit(f"Missing {tool}")
