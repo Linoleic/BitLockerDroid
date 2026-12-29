@@ -273,7 +273,7 @@ def undo_restarts(seed, image, fixture):
 def metadata_limits(seed, image, fixture):
     def journal_regions():
         # Independent check against the original on-image bytes. No user
-        # payload or padding beyond the three records may appear in the log.
+        # payload or padding beyond recorded metadata may appear in the log.
         with image.open("rb") as f:
             return [(offset, os.pread(f.fileno(), length, offset))
                     for offset, length in ((fixture.bitmap, CLUSTER), (fixture.target, RECORD),
@@ -283,6 +283,26 @@ def metadata_limits(seed, image, fixture):
         data = image.with_suffix(".undo").read_bytes()
         header = struct.Struct("=QQQQII")
         pos = 8
+        mode = os.environ.get("BLD_TEST_BITMAP_RANGES")
+        if mode in ("1", "2"):
+            if mode == "2" and not fragmented:
+                if data:
+                    raise RuntimeError("ENOSPC during collection published a journal")
+                return
+            (base, bitmap), *regions = regions
+            seen = set()
+            start = pos + sum(header.size + len(old) for _, old in regions)
+            while start < len(data):
+                _, _, off, size, _, _ = header.unpack_from(data, start)
+                index = off - base
+                if (index in seen or index % 512 or size != 512 or
+                        not 0 <= index <= len(bitmap) - size):
+                    raise RuntimeError("Invalid bitmap sector")
+                seen.add(index)
+                regions.append((off, bitmap[index:index+size]))
+                start += header.size + size
+            if fragmented and not seen:
+                raise RuntimeError("Missing allocation preimages")
         for offset, original in regions:
             _, _, start, size, _, _ = header.unpack_from(data, pos)
             pos += header.size

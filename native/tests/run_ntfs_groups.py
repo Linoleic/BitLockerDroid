@@ -77,8 +77,9 @@ class Trial:
 def consistency(trial, limit):
     label = f"{trial.binary.name} {limit} MiB"
     size = limit * MIB
+    staged = trial.ranges == 2
     if trial.ranges:
-        label += " ranges"
+        label += " staged" if staged else " ranges"
     def check(phase):
         trial.fresh()
         rc, lines = trial.run("group", phase, limit)
@@ -94,12 +95,13 @@ def consistency(trial, limit):
             return False
         length = trial.log.stat().st_size
         if trial.ranges:
-            require(not length if committed else
+            unpublished = staged and phase in ("collected", "data-error")
+            require(not length if committed or unpublished else
                     5208 <= length <= 5208 + 8 * 552 and (length - 5208) % 552 == 0,
                     (label, phase, length))
         else:
             require(length == (0 if committed else LOG_SIZE), (label, phase, length))
-        require(rc == (83 if phase == "data-error" else 77),
+        require(rc == (83 if phase in ("data-error", "replay-short") else 77),
                 (label, phase, rc, trial.log.stat().st_size))
         if phase == "image-synced":
             require(trial.run("remount", "during-undo")[0] == 77, "Recovery did not stop")
@@ -111,7 +113,7 @@ def consistency(trial, limit):
     phases = ("log-synced", "image-synced", "committed", "returned",
               "tail-cut", "tail", "serial-cut", "data-error")
     if trial.ranges:
-        phases += ("bitmap-synced",)
+        phases += ("collected", "replay-short") if staged else ("bitmap-synced",)
     for phase in phases:
         check(phase)
     for index in range(1, 129):

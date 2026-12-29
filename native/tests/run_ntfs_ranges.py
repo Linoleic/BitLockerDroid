@@ -99,7 +99,8 @@ def publication(t):
     # Stop inside the second group. The first group must survive every cut.
     reference = None
     cases = 0
-    for generation in ("initial", "first", "later"):
+    generations = ("batch",) if t.ranges == 2 else ("initial", "first", "later")
+    for generation in generations:
         for step in ("partial", "complete", "synced", "renamed", "durable"):
             phase = f"publish-{generation}-{step}"
             t.fresh()
@@ -108,20 +109,21 @@ def publication(t):
             if reference is None:
                 reference = t.bitmap()
             visible = t.log.read_bytes()
-            old = {"initial": 0, "first": 5208, "later": 5760}[generation]
-            new = 5208 if not old else old + 552
+            old = {"initial": 0, "first": 5208, "later": 5760, "batch": 0}[generation]
+            new = 6864 if generation == "batch" else (5208 if not old else old + 552)
             require(len(visible) == (new if step in ("renamed", "durable") else old),
                     (phase, len(visible)))
             require(t.run("remount", "-")[0] == 0 and t.bitmap() == reference, phase)
             t.verify_size(32 * MIB)
             cases += 1
-    print(t.binary.name, cases, "publication cuts passed", flush=True)
+    print(t.binary.name, t.ranges, cases, "publication cuts passed", flush=True)
 
 
 def recovery(t):
     # The first acknowledged group is the independent rollback reference.
     reference = None
-    for phase in ("log-synced", "bitmap-synced", "next-sector", "image-synced", "data-error"):
+    middle = ("collected",) if t.ranges == 2 else ("bitmap-synced", "next-sector")
+    for phase in ("log-synced", *middle, "image-synced", "data-error"):
         t.fresh()
         rc, lines = t.run("group", phase, 32)
         require(rc == (83 if phase == "data-error" else 77) and lines == [f"ACK {32*MIB}"],
@@ -137,12 +139,12 @@ def recovery(t):
                         "Interrupted recovery lost log")
         require(t.run("remount", "-")[0] == 0 and t.bitmap() == reference, phase)
         t.verify_size(32 * MIB)
-    print(t.binary.name, "1 TiB recovery passed, changed sectors", count, flush=True)
+    print(t.binary.name, t.ranges, "1 TiB recovery passed, changed sectors", count, flush=True)
 
 
 def benchmark(t):
     # Same 32 MiB request and seed. Alternate the order after one warmup.
-    modes = [True, False] if t.length == 32768 else [True]
+    modes = [0, 1, 2] if t.length == 32768 else [1, 2]
     samples = {mode: [] for mode in modes}
     for round_no in range(7):
         for mode in modes:
@@ -153,16 +155,18 @@ def benchmark(t):
             ns, first, writes, barriers = map(int, lines[0].split())
             logged, peak, syncs = map(int, lines[1].split())
             require(peak == logged and barriers == 1, lines)
-            if mode:
+            if mode == 2:
+                require(peak == 6864 and syncs == 4, lines)
+            elif mode:
                 require(5208 < peak < 8192 and 6 <= syncs <= 20 and syncs % 2 == 0, lines)
             else:
                 require(peak == 5208 + HEADER.size + t.length and syncs == 3, lines)
             t.verify_size(32 * MIB)
             if round_no:
                 samples[mode].append((ns / 1e6, first / 1e6, writes, peak, syncs))
-        modes.reverse()
+        modes.append(modes.pop(0))
     for mode, rows in samples.items():
-        print(t.binary.name, t.seed.stat().st_size // GIB, "GiB", "ranges" if mode else "whole",
+        print(t.binary.name, t.seed.stat().st_size // GIB, "GiB", ("whole", "atomic", "staged")[mode],
               "median ms, first ms, writes, log bytes, extra syncs:",
               *(round(median(col), 3) for col in zip(*rows)), flush=True)
 
@@ -172,13 +176,15 @@ def run(binary, modes):
         if "check" in modes:
             with tempfile.TemporaryDirectory() as tmp:
                 trial = Trial(Path(tmp), binary, True)
-                for limit in LIMITS:
-                    consistency(trial, limit)
+                for trial.ranges in (1, 2):
+                    for limit in LIMITS:
+                        consistency(trial, limit)
         for size in (GIB, 1024 * GIB):
             with tempfile.TemporaryDirectory(prefix="bld-sparse-") as tmp:
                 trial = SparseTrial(Path(tmp), binary, size)
                 if "check" in modes:
-                    (publication if size == GIB else recovery)(trial)
+                    for trial.ranges in (1, 2):
+                        (publication if size == GIB else recovery)(trial)
                 if "benchmark" in modes:
                     benchmark(trial)
 
