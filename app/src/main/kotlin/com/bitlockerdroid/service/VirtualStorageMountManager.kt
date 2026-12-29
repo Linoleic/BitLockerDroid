@@ -24,8 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  * BitLocker partitions to /storage/BitLocker_<Label>.
  *
  * Runs the bitlocker_fuse daemon in the PID 1 mount namespace via Root (`su -M`),
- * making the decrypted storage globally accessible to all Android apps (e.g. MT Manager,
- * MX Player, Termux) through real POSIX filesystem paths.
+ * sharing POSIX paths globally by default. An explicit selection restricts
+ * new path access for this mount only. Changes require unmounting first.
  */
 object VirtualStorageMountManager {
 
@@ -43,6 +43,7 @@ object VirtualStorageMountManager {
         val pid: Int,
         val statusFile: File? = null,
         val readOnly: Boolean = false,
+        val accessOption: String? = null,
         val mountedAt: Long = System.currentTimeMillis()
     )
 
@@ -177,6 +178,7 @@ object VirtualStorageMountManager {
                             volumeLabel = label,
                             pid = pid,
                             readOnly = tokens.getOrNull(6) == "ro",
+                            accessOption = tokens.firstOrNull { it.startsWith("--access=") },
                             statusFile = FuseExitStatus.recover(ContextProvider.app.noBackupFilesDir, tokens)
                         )
                         changed = true
@@ -308,7 +310,8 @@ object VirtualStorageMountManager {
         volumeLabel: String,
         volumeGuid: String,
         originalPath: String? = null,
-        requestedReadOnly: Boolean? = null
+        requestedReadOnly: Boolean? = null,
+        appAccess: Map<String, VirtualMountPermission>? = null
     ): Result<VirtualMountInfo> {
         if (!isSupported()) {
             return Result.failure(IllegalStateException("Root access is required for /storage virtual mount"))
@@ -326,6 +329,17 @@ object VirtualStorageMountManager {
         // DislockerCore.open, so validate here, at the choke point.
         DevicePathSecurity.requireValid(effectivePath)
 
+        val accessOption = try {
+            VirtualMountAccess.option(appAccess) { name ->
+                val pkg = context.packageManager.getPackageInfo(name, 0)
+                @Suppress("DEPRECATION")
+                require(pkg.sharedUserId == null) { "Shared application UIDs are unsupported" }
+                requireNotNull(pkg.applicationInfo).uid
+            }
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
         // Check if already mounted and healthy
         val existingMatch = activeMounts[effectivePath] ?: activeMounts[devicePath] ?: (if (originalPath != null) activeMounts[originalPath] else null)
         existingMatch?.let { existing ->
@@ -333,6 +347,9 @@ object VirtualStorageMountManager {
                 RootAccess.execTimeout("${daemonMatches(existing)} && echo alive", 500)?.contains("alive") == true
             } catch (_: Exception) { true }
             if (alive) {
+                if (existing.accessOption != accessOption) {
+                    return Result.failure(IOException("Unmount before changing virtual mount access"))
+                }
                 Log.i(TAG, "Already mounted for $effectivePath at ${existing.mountPoint}")
                 return Result.success(existing)
             } else {
@@ -389,7 +406,8 @@ object VirtualStorageMountManager {
         try {
             val isRo = requestedReadOnly ?: PreferenceHelper.isVolumeReadOnly(context, volumeGuid, originalPath ?: effectivePath)
             val roFlag = if (isRo) "ro" else "rw"
-            val cmd = "'$daemonPath' '$effectivePath' $offset $keyType - '$mountPoint' $roFlag '--status=${status.absolutePath}'"
+            val accessArg = accessOption?.let { " '$it'" }.orEmpty()
+            val cmd = "'$daemonPath' '$effectivePath' $offset $keyType - '$mountPoint' $roFlag '--status=${status.absolutePath}'$accessArg"
             val pb = ProcessBuilder("su", "-M", "-c", cmd)
             pb.redirectErrorStream(true)
             val proc = pb.start()
@@ -443,6 +461,7 @@ object VirtualStorageMountManager {
                     volumeLabel = volumeLabel,
                     pid = mountedPid,
                     readOnly = isRo,
+                    accessOption = accessOption,
                     statusFile = status
                 )
                 activeMounts[effectivePath] = info
