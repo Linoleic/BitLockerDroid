@@ -24,7 +24,8 @@ def require(condition, detail):
 
 
 class Trial:
-    def __init__(self, directory, binary):
+    def __init__(self, directory, binary, ranges=False):
+        self.ranges = ranges
         self.binary = binary
         self.seed = directory / "seed"
         self.image = directory / "trial"
@@ -43,7 +44,8 @@ class Trial:
             if limit is not None:
                 cmd.append(str(limit))
             result = subprocess.run(cmd, pass_fds=(f.fileno(), journal.fileno()),
-                                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(journal.fileno())),
+                                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(journal.fileno()),
+                                             BLD_TEST_BITMAP_RANGES=str(int(self.ranges))),
                                     capture_output=True, timeout=60)
         require(result.returncode in (0, 77, 78, 83), (operation, phase, result.returncode,
                                                   result.stderr[-500:]))
@@ -57,6 +59,9 @@ class Trial:
         require(not self.log.stat().st_size, "Journal not cleared")
         problems = self.fixture.check(self.image)
         require(not problems, problems)
+        self.verify_content(first, second)
+
+    def verify_content(self, first, second=0):
         require(invoke(self.binary, self.image, "read", "/guard.bin") == b"G" * 4096, "Guard")
         # Compare the full stream, including all previously acknowledged chunks.
         with subprocess.Popen(["ntfscat", self.image, "/probe.bin"], stdout=subprocess.PIPE) as p:
@@ -72,6 +77,8 @@ class Trial:
 def consistency(trial, limit):
     label = f"{trial.binary.name} {limit} MiB"
     size = limit * MIB
+    if trial.ranges:
+        label += " ranges"
     def check(phase):
         trial.fresh()
         rc, lines = trial.run("group", phase, limit)
@@ -85,18 +92,26 @@ def consistency(trial, limit):
         if rc == 78:
             require(phase.startswith("block-") and not trial.log.stat().st_size, "Invalid end")
             return False
-        require(rc == (83 if phase == "data-error" else 77)
-                and trial.log.stat().st_size == (0 if committed else LOG_SIZE),
+        length = trial.log.stat().st_size
+        if trial.ranges:
+            require(not length if committed else
+                    5208 <= length <= 5208 + 8 * 552 and (length - 5208) % 552 == 0,
+                    (label, phase, length))
+        else:
+            require(length == (0 if committed else LOG_SIZE), (label, phase, length))
+        require(rc == (83 if phase == "data-error" else 77),
                 (label, phase, rc, trial.log.stat().st_size))
         if phase == "image-synced":
             require(trial.run("remount", "during-undo")[0] == 77, "Recovery did not stop")
-            require(trial.log.stat().st_size == LOG_SIZE, "Lost journal during recovery")
+            require(trial.log.stat().st_size == length, "Lost journal during recovery")
         require(trial.run("remount", "-")[0] == 0, "Recovery failed")
         trial.verify(prefix, tail if committed else 0)
         return True
 
     phases = ("log-synced", "image-synced", "committed", "returned",
               "tail-cut", "tail", "serial-cut", "data-error")
+    if trial.ranges:
+        phases += ("bitmap-synced",)
     for phase in phases:
         check(phase)
     for index in range(1, 129):
