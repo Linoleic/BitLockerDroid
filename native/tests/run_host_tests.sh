@@ -53,6 +53,8 @@ run_test session_test "${core_headers[@]}" -I. -Itests/host_include \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/session_test.c "$dislocker/src/dislocker.c" "$dislocker/src/fs_session.c" -pthread
 
+run_test fuse_access_test -Wall -Wextra -Werror tests/fuse_access_test.c
+
 # Compile every daemon call with strict handle types, then exercise NTFS lookup.
 ntfs_headers=third_party/libntfs-3g/include
 run_test fuse_ntfs_test "${core_headers[@]}" -Itests/host_include -Ithird_party/fatfs \

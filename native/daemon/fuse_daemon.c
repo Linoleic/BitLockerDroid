@@ -46,6 +46,7 @@
 
 // fatfs headers
 #include "ff.h"
+#include "fuse_access.h"
 
 #define TAG "BitLockerFUSE"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -429,7 +430,12 @@ static void fill_fuse_attr(uint64_t ino, const file_meta_t *meta, struct fuse_at
     attr->blksize = 4096;
 }
 
-static void handle_fuse_getattr(int fd, struct fuse_in_header *in) {
+static void handle_fuse_getattr(int fd, struct fuse_in_header *in, const struct fuse_getattr_in *attr) {
+    if ((attr->getattr_flags & FUSE_GETATTR_FH) &&
+        !find_handle(attr->fh, in->nodeid, 0) && !find_handle(attr->fh, in->nodeid, 1)) {
+        send_fuse_reply(fd, in->unique, -EBADF, NULL, 0);
+        return;
+    }
     const char *path = get_path_by_ino(in->nodeid);
     if (!path) {
         send_fuse_reply(fd, in->unique, -ENOENT, NULL, 0);
@@ -1392,17 +1398,24 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 
     if (argc < 6) {
-        fprintf(stderr, "Usage: %s <dev_path> <offset> <key_type: 1=pass,2=rec> <key> <mountpoint> [rw|ro] [-f] [--status=/absolute/path]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <dev_path> <offset> <key_type: 1=pass,2=rec> <key> <mountpoint> [rw|ro] [-f] [--status=/absolute/path] [--access=UID:ro,UID:rw]\n", argv[0]);
         return 1;
     }
 
+    fuse_policy_t policy = {0};
     for (int i = 6; i < argc; i++) {
+        if (!strncmp(argv[i], "--access=", 9) && !parse_fuse_policy(&policy, argv[i] + 9)) continue;
         if (!strncmp(argv[i], "--status=", 9)) {
             if (g_status_fd >= 0 || (g_status_fd = open_status_file(argv[i] + 9)) < 0) {
                 LOGE("Invalid or inaccessible status file");
                 if (g_status_fd >= 0) close(g_status_fd);
                 return 1;
             }
+        } else if (strcmp(argv[i], "-f") && strcmp(argv[i], "ro") && strcmp(argv[i], "-ro") &&
+                   strcmp(argv[i], "rw") && strcmp(argv[i], "-rw")) {
+            LOGE("Invalid FUSE mount option");
+            if (g_status_fd >= 0) close(g_status_fd);
+            return 1;
         }
     }
 
@@ -1564,6 +1577,12 @@ int main(int argc, char **argv) {
         struct fuse_in_header *in = (struct fuse_in_header *)in_buf;
         void *data = in_buf + sizeof(struct fuse_in_header);
 
+        int denied = fuse_path_access(&policy, in, data);
+        if (denied) {
+            send_fuse_reply(g_fuse_fd, in->unique, denied, NULL, 0);
+            continue;
+        }
+
         switch (in->opcode) {
             case FUSE_DESTROY:
                 /* The kernel is tearing down the connection. */
@@ -1575,7 +1594,7 @@ int main(int argc, char **argv) {
                 handle_fuse_init(g_fuse_fd, in, data);
                 break;
             case FUSE_GETATTR:
-                handle_fuse_getattr(g_fuse_fd, in);
+                handle_fuse_getattr(g_fuse_fd, in, data);
                 break;
             case FUSE_SETATTR:
                 handle_fuse_setattr(g_fuse_fd, in, data);
