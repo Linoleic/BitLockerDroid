@@ -84,7 +84,7 @@ def invoke(binary, image, operation, arg):
                     [binary, str(f.fileno()), "ntfs", operation, str(arg)],
                     pass_fds=(f.fileno(), log.fileno()), timeout=60,
                     env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno())))
-                if os.fstat(log.fileno()).st_size:
+                if os.stat(log.name).st_size:
                     raise RuntimeError("Unexpected pending transaction after benchmark")
                 return output
         return subprocess.check_output([binary, str(f.fileno()), "ntfs", operation, str(arg)],

@@ -231,6 +231,8 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
 #endif
     finish();
 #ifdef BLD_METADATA_ONLY
+    free(candidate);
+    candidate = NULL;
     if (group_cut("committed")) _exit(77);
     groups_done++;
 #endif

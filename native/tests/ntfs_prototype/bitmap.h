@@ -8,6 +8,8 @@ struct bitmap_page {
 static struct bitmap_page pages[MAX_PAGES];
 static size_t page_count;
 
+#include "publish.h"
+
 static struct bitmap_page *find_page(uint64_t offset)
 {
     for (size_t i = 0; i < page_count; i++)
@@ -30,7 +32,7 @@ static void check_bitmap_log(const struct record *records, size_t n)
 
 /* libntfs may submit unaligned bitmap windows. Save complete sectors but
  * compare only bytes covered by this request. Publish all new records and
- * sync once before allowing any part of the corresponding image write. */
+ * sync before allowing any part of the corresponding image write. */
 static void save_bitmap(const uint8_t *buf, uint64_t off, size_t size)
 {
     size_t before = used;
@@ -43,13 +45,13 @@ static void save_bitmap(const uint8_t *buf, uint64_t off, size_t size)
             require_ok(pread(image, old, SECTOR, base) == SECTOR);
             if (memcmp(old + skip, buf, n)) {
                 struct record r = {identity.st_dev, identity.st_ino, base, SECTOR, 0, 0x554e444f};
-                require_ok(page_count < MAX_PAGES && used + sizeof(r) + SECTOR <= LIMIT);
+                require_ok(page_count < MAX_PAGES && used + sizeof(r) + SECTOR <= capacity);
                 r.checksum = checksum(r, old);
                 pages[page_count].offset = base;
                 memcpy(pages[page_count++].occupied, old, SECTOR);
-                require_ok(pwrite(journal, &r, sizeof(r), used) == sizeof(r));
+                memcpy(candidate + used, &r, sizeof(r));
                 used += sizeof(r);
-                require_ok(pwrite(journal, old, SECTOR, used) == SECTOR);
+                memcpy(candidate + used, old, SECTOR);
                 used += SECTOR;
             }
         }
@@ -58,10 +60,7 @@ static void save_bitmap(const uint8_t *buf, uint64_t off, size_t size)
         size -= n;
     }
     if (used == before) return;
-    uint64_t declared = used;
-    require_ok(pwrite(journal, &declared, sizeof(declared), 0) == sizeof(declared) &&
-               !fsync(journal));
-    extra_syncs++;
+    publish();
     if (group_cut("bitmap-synced") || (page_count > 1 && group_cut("next-sector"))) _exit(77);
 }
 

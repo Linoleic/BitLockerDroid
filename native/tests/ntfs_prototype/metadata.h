@@ -17,8 +17,9 @@ static void prepare_metadata(void)
     page_count = 0;
     uint64_t declared = sizeof(uint64_t) + (REGIONS - first) * sizeof(struct record);
     for (int i = first; i < REGIONS; i++) declared += lengths[i];
-    require_ok(declared <= LIMIT);
-    uint8_t *log = malloc(declared);
+    capacity = declared + (ranges ? MAX_PAGES * (sizeof(struct record) + SECTOR) : 0);
+    require_ok(capacity <= LIMIT);
+    uint8_t *log = malloc(capacity);
     require_ok(log != NULL);
     memcpy(log, &declared, sizeof(declared));
     used = sizeof(declared);
@@ -35,10 +36,15 @@ static void prepare_metadata(void)
         memcpy(log + used, &r, sizeof(r));
         used += sizeof(r) + r.length;
     }
-    require_ok(used == declared && pwrite(journal, log, used, 0) == (ssize_t)used &&
-               !fsync(journal));
-    free(log);
-    extra_syncs++;
+    require_ok(used == declared);
+    if (ranges) {
+        candidate = log;
+        publish();
+    } else {
+        require_ok(pwrite(journal, log, used, 0) == (ssize_t)used && !fsync(journal));
+        free(log);
+        extra_syncs++;
+    }
     if (!strcmp(stop, "before-write")) _exit(77);
 }
 
