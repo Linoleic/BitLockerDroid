@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 新增
 
+- 通过 Android 存储访问框架（SAF）以 `rw`、`rwt` 打开的文件支持随机读写。部分设备仍不支持相机直接录像到加密卷。
 - 免 Root 模式可通过 Shizuku（Shell）重新挂载系统卷，或临时接管一块混合分区磁盘。交还后恢复系统卷访问。
 - 免 Root 模式可查看系统占用磁盘的分区布局。切换模式后，同一次连接中由 Root 识别的 BitLocker 分区会保留标记。
 
@@ -37,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
+- Files opened through Android's Storage Access Framework (SAF) in `rw` or `rwt` mode support random reads and writes. Some devices still cannot record video directly to encrypted volumes.
 - In non-root mode, Shizuku (Shell) can remount system volumes or temporarily take over one mixed-partition USB drive. Returning the drive restores access to its system volumes.
 - Non-root mode shows available partition details for disks managed by Android. BitLocker labels from a Root scan remain visible for the same connection.
 
