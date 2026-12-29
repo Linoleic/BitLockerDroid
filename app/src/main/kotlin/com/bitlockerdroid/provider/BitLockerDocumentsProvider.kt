@@ -283,6 +283,10 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     private val syncThread = android.os.HandlerThread("SafSyncThread").apply { start() }
     private val syncHandler = android.os.Handler(syncThread.looper)
 
+    private val randomHandler by lazy {
+        android.os.Handler(android.os.HandlerThread("SafRandomIO").apply { start() }.looper)
+    }
+
     private val adbScope = ThreadLocal<LegacyAdbScope>()
 
     private inner class LegacyAdbScope(val grant: AdbCommandAccess.Authorization) {
@@ -1377,11 +1381,10 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         return DocumentsContract.Path(rootId, pathList)
     }
 
-    private fun openWritePipe(
-        core: DislockerCore, record: Long, effRecord: Long, documentId: String, mode: String
-    ): ParcelFileDescriptor {
-        val writer = core.writer ?: throw SecurityException("Volume is read-only")
-        val path: String = (if (record != -1L) core.resolvePath(record) else null)
+    private fun resolveWritePath(
+        core: DislockerCore, record: Long, documentId: String, writer: com.bitlockerdroid.ntfs.VolumeWriter
+    ): String {
+        return (if (record != -1L) core.resolvePath(record) else null)
             ?: run {
                 val parts = documentId.split(SEP)
                 if (parts.size >= 3 && parts[2].contains('/')) {
@@ -1407,7 +1410,108 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                     }
                 } else null
             }
-            ?: throw SecurityException("Cannot resolve path for document write (record=$record, effRecord=$effRecord)")
+            ?: throw SecurityException("Cannot resolve path for document write (record=$record)")
+    }
+
+    private fun refreshWrittenDocument(
+        core: DislockerCore, record: Long, effRecord: Long, documentId: String, path: String,
+        writtenSize: Long?
+    ) {
+        core.invalidateCache()
+        core.removeCreatedEntry(record)
+        core.removeCreatedEntry(effRecord)
+        val parentRecord = core.parentOf(record)
+        val fileName = path.substringAfterLast('/')
+        val found = core.reader.listDirectory(parentRecord).find {
+            it.name.equals(fileName, ignoreCase = true) && !it.isDirectory
+        }
+        if (found != null) {
+            val finalSize = writtenSize ?: found.size
+            if (found.ref != record) core.setRecordAlias(record, found.ref)
+            core.registerPath(found.ref, path, parentRecord)
+            core.registerPath(record, path, parentRecord)
+            for (ref in setOf(record, found.ref)) {
+                core.registerCreatedEntry(com.bitlockerdroid.ntfs.VolumeEntry(
+                    ref, false, fileName, finalSize, found.lastModified
+                ))
+            }
+        }
+        notifyChange(documentId)
+        notifyChange(docIdFor(core.devicePath, core.reader.volumeSerial(), parentRecord))
+    }
+
+    private fun openRandomDocument(
+        core: DislockerCore, record: Long, documentId: String, truncate: Boolean
+    ): ParcelFileDescriptor {
+        val sm = appContext.getSystemService(android.os.storage.StorageManager::class.java)
+            ?: throw FileNotFoundException("Storage manager unavailable")
+        val writer = core.writer ?: throw SecurityException("Volume is read-only")
+        val path = resolveWritePath(core, record, documentId, writer)
+        val ticket = core.pendingWrites.begin(path)
+        var session: RandomDocumentSession? = null
+        val released = java.util.concurrent.atomic.AtomicBoolean()
+        fun release() {
+            if (!released.compareAndSet(false, true)) return
+            var failure: Throwable? = null
+            try {
+                core.pendingWrites.syncing(ticket)
+                session?.close()
+            } catch (e: Exception) {
+                failure = e
+                core.invalidateLocalCacheOnly()
+                LogFile.write("provider", "Random write close failed: ${e.message}")
+            } finally {
+                core.pendingWrites.finish(ticket, failure)
+            }
+        }
+        try {
+            val parent = core.parentOf(record)
+            val entry = core.reader.listDirectory(parent).firstOrNull {
+                !it.isDirectory && it.name.equals(path.substringAfterLast('/'), ignoreCase = true)
+            } ?: throw FileNotFoundException("Missing document")
+            if (entry.ref != record) core.setRecordAlias(record, entry.ref)
+            val file = RandomDocumentSession(writer, path, if (truncate) 0 else entry.size,
+                readAt = { offset, data, count -> core.readFile(record, offset, data, 0, count) },
+                afterSync = {
+                    refreshWrittenDocument(core, record, entry.ref, documentId, path, null)
+                })
+            session = file
+            val callback = object : android.os.ProxyFileDescriptorCallback() {
+                private fun <T> io(op: String, block: () -> T): T = try {
+                    block()
+                } catch (e: Exception) {
+                    LogFile.write("provider", "Random document $op failed: ${e.message}")
+                    throw android.system.ErrnoException(op, android.system.OsConstants.EIO, e)
+                }
+
+                override fun onGetSize() = file.size
+                override fun onRead(offset: Long, size: Int, data: ByteArray) =
+                    io("read") { file.read(offset, size, data) }
+                override fun onWrite(offset: Long, size: Int, data: ByteArray) =
+                    io("write") { file.write(offset, size, data) }
+                override fun onFsync() = io("fsync") { file.sync() }
+                override fun onRelease() = release()
+            }
+            // Acquire a usable descriptor before discarding the previous contents.
+            val fd = sm.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_WRITE, callback, randomHandler)
+            try {
+                if (truncate) file.truncateOnOpen()
+                return fd
+            } catch (t: Throwable) {
+                fd.close()
+                throw t
+            }
+        } catch (t: Throwable) {
+            release()
+            throw t
+        }
+    }
+
+    private fun openWritePipe(
+        core: DislockerCore, record: Long, effRecord: Long, documentId: String, mode: String
+    ): ParcelFileDescriptor {
+        val writer = core.writer ?: throw SecurityException("Volume is read-only")
+        val path = resolveWritePath(core, record, documentId, writer)
 
         // Wait for any previous write on this path
         val ticket = core.pendingWrites.begin(path)
@@ -1454,27 +1558,8 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
                     if (failure == null) failure = e
                 }
                 try {
-                    core.invalidateCache()
-                    core.removeCreatedEntry(record)
-                    core.removeCreatedEntry(effRecord)
-                    val parentRecord = core.parentOf(record)
-                    val fileName = path.substringAfterLast('/')
-                    val found = core.reader.listDirectory(parentRecord).find {
-                        it.name.equals(fileName, ignoreCase = true) && !it.isDirectory
-                    }
-                    if (found != null) {
-                        val finalSize = if (failure != null || !truncate) found.size else totalWritten
-                        if (found.ref != record) core.setRecordAlias(record, found.ref)
-                        core.registerPath(found.ref, path, parentRecord)
-                        core.registerPath(record, path, parentRecord)
-                        for (ref in setOf(record, found.ref)) {
-                            core.registerCreatedEntry(com.bitlockerdroid.ntfs.VolumeEntry(
-                                ref, false, fileName, finalSize, found.lastModified
-                            ))
-                        }
-                    }
-                    notifyChange(documentId)
-                    notifyChange(docIdFor(core.devicePath, core.reader.volumeSerial(), parentRecord))
+                    refreshWrittenDocument(core, record, effRecord, documentId, path,
+                        totalWritten.takeIf { failure == null && truncate })
                 } catch (e: Exception) {
                     LogFile.write("provider", "Could not refresh file metadata after write: ${e.message}")
                 } finally {
@@ -1505,7 +1590,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             val record = recordFrom(documentId)
             val effRecord = core.resolveRecord(record)
 
-            if (mode.contains("w") || mode.contains("rw")) {
+            if (mode == "rw" || mode == "rwt") {
+                return core.pendingWrites.withMutation {
+                    requireWritable(core, useSecurityException = true)
+                    openRandomDocument(core, record, documentId, truncate = mode == "rwt")
+                }
+            }
+            if (mode.contains("w")) {
                 return core.pendingWrites.withMutation {
                     requireWritable(core, useSecurityException = true)
                     openWritePipe(core, record, effRecord, documentId, mode)
