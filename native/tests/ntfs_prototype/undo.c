@@ -89,6 +89,7 @@ static void recover(size_t length)
     }
 #ifdef BLD_METADATA_ONLY
     require_ok(n == REGIONS);
+    discover_layout(records, starts, log);
     for (size_t i = 0; i < n; i++)
         require_ok(records[i].offset == regions[i] && records[i].length == lengths[i]);
 #endif
@@ -112,11 +113,11 @@ int __wrap_main(int argc, char **argv)
     journal = atoi(fd);
     stop = argv[4];
     require_ok(!fstat(image, &identity) && S_ISREG(identity.st_mode) &&
-               identity.st_nlink == 1 && identity.st_size == (128 << 20));
+               identity.st_nlink == 1 && identity.st_size >= (32 << 20) &&
+               identity.st_size <= (1LL << 30));
     require_ok(!fstat(journal, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
                st.st_dev == identity.st_dev && st.st_ino != identity.st_ino);
 #ifdef BLD_METADATA_ONLY
-    if (strcmp(argv[3], "seed") && strcmp(argv[3], "read")) load_layout();
     if (!strcmp(argv[3], "group")) {
         require_ok(argc == 6);
         int mib = atoi(argv[5]);
@@ -131,6 +132,9 @@ int __wrap_main(int argc, char **argv)
     enabled = !strcmp(argv[3], "append") || !strcmp(argv[3], "measure") ||
               !strcmp(argv[3], "boundary");
     if (!strcmp(argv[3], "group")) enabled = 1;
+#ifdef BLD_METADATA_ONLY
+    if (enabled) discover_layout(NULL, NULL, NULL);
+#endif
     int result = __real_main(argc, argv);
     if (!strcmp(argv[3], "measure") || !strcmp(argv[3], "group"))
         printf("%zu %zu %zu\n", total_bytes, peak_bytes, extra_syncs);
@@ -139,6 +143,9 @@ int __wrap_main(int argc, char **argv)
 
 int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, size_t size)
 {
+#ifdef BLD_METADATA_ONLY
+    require_ok(!discovering);
+#endif
     if (active && size) {
 #ifdef BLD_METADATA_ONLY
         size_t before = remaining;
@@ -179,7 +186,7 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
 #ifdef BLD_METADATA_ONLY
     require_ok((uint64_t)length <= (group_limit ? group_limit : (4 << 20)));
     require_ok(!strcmp(path, "/probe.bin") && offset >= 8192);
-    if (offset % CLUSTER) _exit(81);
+    if (offset % cluster_bytes) _exit(81);
     prepare_metadata();
     if (group_cut("log-synced")) _exit(77);
 #else

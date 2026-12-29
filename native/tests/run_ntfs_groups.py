@@ -43,8 +43,7 @@ class Trial:
             if limit is not None:
                 cmd.append(str(limit))
             result = subprocess.run(cmd, pass_fds=(f.fileno(), journal.fileno()),
-                                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(journal.fileno()),
-                                             BLD_TEST_LAYOUT=self.fixture.journal_layout()),
+                                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(journal.fileno())),
                                     capture_output=True, timeout=60)
         require(result.returncode in (0, 77, 78, 83), (operation, phase, result.returncode,
                                                   result.stderr[-500:]))

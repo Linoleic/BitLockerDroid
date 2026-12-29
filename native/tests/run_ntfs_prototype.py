@@ -76,14 +76,14 @@ def compare(probes, modes):
     return int(failed)
 
 
-def invoke(binary, image, operation, arg, layout=""):
+def invoke(binary, image, operation, arg):
     with image.open("rb" if operation == "read" else "r+b") as f:
         if binary.name in JOURNALED:
             with tempfile.NamedTemporaryFile(dir=image.parent) as log:
                 output = subprocess.check_output(
                     [binary, str(f.fileno()), "ntfs", operation, str(arg)],
                     pass_fds=(f.fileno(), log.fileno()), timeout=60,
-                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno()), BLD_TEST_LAYOUT=layout))
+                    env=dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno())))
                 if os.fstat(log.fileno()).st_size:
                     raise RuntimeError("Unexpected pending transaction after benchmark")
                 return output
@@ -112,7 +112,7 @@ def benchmark(probes):
                 start = trial % len(order)
                 for name in order[start:] + order[:start]:
                     shutil.copyfile(seed, image)
-                    output = invoke(probes[name], image, "measure", batch, fixture.journal_layout())
+                    output = invoke(probes[name], image, "measure", batch)
                     ns, writes, barriers, *stats = map(int, output.split())
                     if name in JOURNALED and (len(stats) != 3 or min(stats) <= 0):
                         raise RuntimeError("Missing undo measurements")

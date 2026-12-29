@@ -31,8 +31,7 @@ def probe(image, fs, operation, arg, expected=0, allow_read_error=False, batch=N
         if args.undo:
             log = stack.enter_context(image.with_suffix(".undo").open("r+b"))
             fds += (log.fileno(),)
-            env = dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno()),
-                       BLD_TEST_LAYOUT=getattr(args, "layout", ""))
+            env = dict(os.environ, BLD_TEST_JOURNAL_FD=str(log.fileno()))
         command = [args.probe, str(fd), fs, operation, arg]
         if batch is not None:
             command.append(str(batch))
@@ -647,8 +646,6 @@ def run(directory, fs, mode):
     if check(seed, fs) or probe(seed, fs, "read", "/probe.bin") != OLD:
         raise RuntimeError(f"{fs} invalid baseline")
     fixture = NtfsFixture(seed) if fs == "ntfs" else None
-    if args.undo:
-        args.layout = fixture.journal_layout()
     if mode == "persistent":
         return persistent_cases(seed, image, fixture)
     if mode == "faults":
