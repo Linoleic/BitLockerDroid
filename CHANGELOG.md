@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复 Root 虚拟挂载下重命名文件夹后，已打开的子文件可能无法继续读写的问题。
 - 修复 NTFS 目录索引写入失败后仍可能提示成功、文件大小显示过时的问题。设备恢复后可再次同步。
 - NTFS 文件扩展后及时同步文件长度和空间映射，降低写入返回后应用意外退出导致文件无法完整读取的风险。
 - 修复首次保存凭据时，自动解锁可能因之前临时解锁而默认关闭的问题。
@@ -51,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Fixed reads and writes to open files after renaming their parent directory on a Root virtual mount.
 - Fixed NTFS directory index errors being reported as success and leaving file sizes out of date. Sync can retry after the device recovers.
 - Sync NTFS file size and allocation metadata after extending a file to reduce the risk of unreadable data if the app exits after a write returns.
 - Fixed a previous one-time unlock disabling auto-unlock by default when saving a credential for the first time.
