@@ -24,6 +24,7 @@ static size_t total_bytes, peak_bytes, extra_syncs;
 static const char *stop;
 #ifdef BLD_METADATA_ONLY
 static size_t group_limit, groups_done;
+static int ranges;
 static int fail_last_chunk, data_failed;
 static int group_cut(const char *phase)
 {
@@ -88,10 +89,14 @@ static void recover(size_t length)
         pos += r->length;
     }
 #ifdef BLD_METADATA_ONLY
-    require_ok(n == REGIONS);
-    discover_layout(records, starts, log);
-    for (size_t i = 0; i < n; i++)
-        require_ok(records[i].offset == regions[i] && records[i].length == lengths[i]);
+    require_ok(ranges ? n >= 2 : n == REGIONS);
+    discover_layout(records, starts, log, n);
+    if (ranges) {
+        check_bitmap_log(records, n);
+    } else {
+        for (size_t i = 0; i < n; i++)
+            require_ok(records[i].offset == regions[i] && records[i].length == lengths[i]);
+    }
 #endif
     /* Overlaps require reverse order. Retain every record until all restores
      * are durable so another restart can repeat the entire sequence. */
@@ -112,9 +117,15 @@ int __wrap_main(int argc, char **argv)
     image = atoi(argv[1]);
     journal = atoi(fd);
     stop = argv[4];
+    off_t maximum = 1LL << 30;
+#ifdef BLD_METADATA_ONLY
+    const char *mode = getenv("BLD_TEST_BITMAP_RANGES");
+    ranges = mode && !strcmp(mode, "1");
+    if (ranges) maximum = 1LL << 40;
+#endif
     require_ok(!fstat(image, &identity) && S_ISREG(identity.st_mode) &&
                identity.st_nlink == 1 && identity.st_size >= (32 << 20) &&
-               identity.st_size <= (1LL << 30));
+               identity.st_size <= maximum);
     require_ok(!fstat(journal, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
                st.st_dev == identity.st_dev && st.st_ino != identity.st_ino);
 #ifdef BLD_METADATA_ONLY
@@ -133,7 +144,7 @@ int __wrap_main(int argc, char **argv)
               !strcmp(argv[3], "boundary");
     if (!strcmp(argv[3], "group")) enabled = 1;
 #ifdef BLD_METADATA_ONLY
-    if (enabled) discover_layout(NULL, NULL, NULL);
+    if (enabled) discover_layout(NULL, NULL, NULL, 0);
 #endif
     int result = __real_main(argc, argv);
     if (!strcmp(argv[3], "measure") || !strcmp(argv[3], "group"))

@@ -3,7 +3,9 @@
 
 #include "layout.h"
 
-static unsigned char occupied[MAX_BITMAP];
+#include "bitmap.h"
+
+static unsigned char *occupied;
 static const uint8_t *payload;
 static size_t remaining;
 static int64_t append_at;
@@ -11,19 +13,24 @@ static int checked_attr;
 
 static void prepare_metadata(void)
 {
-    uint64_t declared = sizeof(uint64_t) + REGIONS * sizeof(struct record);
-    for (int i = 0; i < REGIONS; i++) declared += lengths[i];
+    int first = ranges ? 1 : 0;
+    page_count = 0;
+    uint64_t declared = sizeof(uint64_t) + (REGIONS - first) * sizeof(struct record);
+    for (int i = first; i < REGIONS; i++) declared += lengths[i];
     require_ok(declared <= LIMIT);
     uint8_t *log = malloc(declared);
     require_ok(log != NULL);
     memcpy(log, &declared, sizeof(declared));
     used = sizeof(declared);
-    for (int i = 0; i < REGIONS; i++) {
+    for (int i = first; i < REGIONS; i++) {
         struct record r = {identity.st_dev, identity.st_ino, regions[i], lengths[i], 0, 0x554e444f};
         uint8_t *old = log + used + sizeof(r);
         require_ok(pread(image, old, r.length, r.offset) == (ssize_t)r.length);
-        if (!i) memcpy(occupied, old, lengths[0]);
-        else require_ok(!memcmp(old, i == 1 ? "FILE" : "INDX", 4));
+        if (!i) {
+            if (!occupied) occupied = malloc(lengths[0]);
+            require_ok(occupied != NULL);
+            memcpy(occupied, old, lengths[0]);
+        } else require_ok(!memcmp(old, i == 1 ? "FILE" : "INDX", 4));
         r.checksum = checksum(r, old);
         memcpy(log + used, &r, sizeof(r));
         used += sizeof(r) + r.length;
@@ -62,7 +69,10 @@ static void check_range(const uint8_t *buf, off_t off, size_t size)
 {
     require_ok(off >= 0 && off < identity.st_size && size <= (size_t)(identity.st_size - off));
     for (int i = 0; i < REGIONS; i++)
-        if ((uint64_t)off >= regions[i] && off + size <= regions[i] + lengths[i]) return;
+        if ((uint64_t)off >= regions[i] && off + size <= regions[i] + lengths[i]) {
+            if (ranges && !i) save_bitmap(buf, off, size);
+            return;
+        }
     /* The last MFT record or index block can include cluster padding.
      * Only allow bytes outside the log if they are unchanged. */
     for (int i = 1; i < REGIONS; i++) {
@@ -84,8 +94,10 @@ static void check_range(const uint8_t *buf, off_t off, size_t size)
     for (size_t i = 0; i < size; i += cluster_bytes) {
         size_t cluster = (off + i) / cluster_bytes;
         unsigned mask = 1u << (cluster % 8);
-        require_ok(cluster / 8 < lengths[0] && !(occupied[cluster / 8] & mask));
-        occupied[cluster / 8] |= mask;
+        require_ok(cluster / 8 < lengths[0]);
+        unsigned char *byte = ranges ? page_byte(cluster / 8) : &occupied[cluster / 8];
+        require_ok(!(*byte & mask));
+        *byte |= mask;
     }
     payload += real;
     remaining -= real;

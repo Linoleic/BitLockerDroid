@@ -8,6 +8,7 @@ enum { REGIONS = 3, MAX_CLUSTER = 8192, MAX_BITMAP = 1 << 20 };
 static size_t lengths[REGIONS], cluster_bytes;
 static uint64_t regions[REGIONS], target_inode;
 static int discovering;
+static size_t overlay_count;
 static const struct record *overlay;
 static const size_t *overlay_starts;
 static const uint8_t *overlay_log;
@@ -19,7 +20,7 @@ int __wrap_dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t off, size_t si
     require_ok(off >= 0 && off <= identity.st_size && size <= (size_t)(identity.st_size - off));
     require_ok(pread(image, buf, size, off) == (ssize_t)size);
     if (overlay) {
-        for (int i = 0; i < REGIONS; i++) {
+        for (size_t i = 0; i < overlay_count; i++) {
             uint64_t start = overlay[i].offset, end = start + overlay[i].length;
             uint64_t lo = start > (uint64_t)off ? start : (uint64_t)off;
             uint64_t hi = end < off + size ? end : off + size;
@@ -46,8 +47,9 @@ static uint64_t physical(ntfs_attr *na, uint64_t offset, size_t length)
     return base * cluster_bytes + offset % cluster_bytes;
 }
 
-static void discover_layout(const struct record *records, const size_t *starts, const uint8_t *log)
+static void discover_layout(const struct record *records, const size_t *starts, const uint8_t *log, size_t n)
 {
+    overlay_count = n;
     overlay = records;
     overlay_starts = starts;
     overlay_log = log;
@@ -82,7 +84,8 @@ static void discover_layout(const struct record *records, const size_t *starts, 
     lengths[0] = vol->lcnbmp_na->allocated_size;
     lengths[1] = vol->mft_record_size;
     lengths[2] = idx->block_size;
-    require_ok(lengths[0] >= (size_t)(vol->nr_clusters + 7) / 8 && lengths[0] <= MAX_BITMAP &&
+    require_ok(lengths[0] >= (size_t)(vol->nr_clusters + 7) / 8 &&
+               lengths[0] <= (ranges ? (128u << 20) : MAX_BITMAP) &&
                lengths[1] && lengths[1] <= MAX_CLUSTER && lengths[2] && lengths[2] <= MAX_CLUSTER);
     uint64_t vcn = sle64_to_cpu(idx->ib->index_block_vcn);
     require_ok(idx->vcn_size_bits < 32 && vcn <= ((uint64_t)identity.st_size >> idx->vcn_size_bits)
