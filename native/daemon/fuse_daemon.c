@@ -84,11 +84,12 @@ static volatile sig_atomic_t g_cache_dirty = 0;
 typedef struct inode_entry {
     uint64_t ino;
     char *path;
-    struct inode_entry *next;
+    struct inode_entry *next, *by_ino;
 } inode_entry_t;
 
 #define INODE_HASH_SIZE 4096
 static inode_entry_t *g_inode_table[INODE_HASH_SIZE];
+static inode_entry_t *g_by_ino[INODE_HASH_SIZE];
 static uint64_t g_next_ino = 2; // Inode 1 is FUSE_ROOT_ID
 
 static uint32_t hash_str(const char *s) {
@@ -109,68 +110,102 @@ static uint64_t get_or_create_ino(const char *path) {
         curr = curr->next;
     }
 
-    // Create new mapping
-    uint64_t new_ino = g_next_ino++;
-    inode_entry_t *entry = (inode_entry_t *)malloc(sizeof(inode_entry_t));
-    if (!entry) return FUSE_ROOT_ID;
-    entry->ino = new_ino;
+    inode_entry_t *entry = malloc(sizeof(*entry));
+    if (!entry) return 0;
     entry->path = strdup(path);
+    if (!entry->path) {
+        free(entry);
+        return 0;
+    }
+    entry->ino = g_next_ino++;
     entry->next = g_inode_table[bucket];
     g_inode_table[bucket] = entry;
-    return new_ino;
+    bucket = entry->ino % INODE_HASH_SIZE;
+    entry->by_ino = g_by_ino[bucket];
+    g_by_ino[bucket] = entry;
+    return entry->ino;
 }
 
 static const char *get_path_by_ino(uint64_t ino) {
     if (ino == FUSE_ROOT_ID) return "/";
-    for (int i = 0; i < INODE_HASH_SIZE; i++) {
-        inode_entry_t *curr = g_inode_table[i];
-        while (curr) {
-            if (curr->ino == ino) return curr->path;
-            curr = curr->next;
-        }
-    }
+    for (inode_entry_t *e = g_by_ino[ino % INODE_HASH_SIZE]; e; e = e->by_ino)
+        if (e->ino == ino) return e->path;
     return NULL;
 }
 
+/* Detach from the path index before dropping the reverse mapping. */
+static void free_inode_entry(inode_entry_t *e) {
+    inode_entry_t **link = &g_by_ino[e->ino % INODE_HASH_SIZE];
+    while (*link != e) link = &(*link)->by_ino;
+    *link = e->by_ino;
+    free(e->path);
+    free(e);
+}
+
 static void remove_ino(const char *path) {
-    if (!path) return;
-    uint32_t bucket = hash_str(path);
-    inode_entry_t *curr = g_inode_table[bucket];
-    inode_entry_t *prev = NULL;
-    while (curr) {
-        if (strcmp(curr->path, path) == 0) {
-            if (prev) prev->next = curr->next;
-            else g_inode_table[bucket] = curr->next;
-            free(curr->path);
-            free(curr);
+    inode_entry_t **link = &g_inode_table[hash_str(path)];
+    while (*link) {
+        inode_entry_t *e = *link;
+        if (!strcmp(e->path, path)) {
+            *link = e->next;
+            free_inode_entry(e);
             return;
         }
-        prev = curr;
-        curr = curr->next;
+        link = &e->next;
     }
 }
 
-static void rename_ino(const char *old_path, const char *new_path) {
-    if (!old_path || !new_path) return;
-    remove_ino(new_path);
-    uint32_t old_b = hash_str(old_path);
-    inode_entry_t *curr = g_inode_table[old_b];
-    inode_entry_t *prev = NULL;
-    while (curr) {
-        if (strcmp(curr->path, old_path) == 0) {
-            if (prev) prev->next = curr->next;
-            else g_inode_table[old_b] = curr->next;
-            free(curr->path);
-            curr->path = strdup(new_path);
-            uint32_t new_b = hash_str(new_path);
-            curr->next = g_inode_table[new_b];
-            g_inode_table[new_b] = curr;
-            return;
+static void clear_inodes(void) {
+    for (size_t i = 0; i < INODE_HASH_SIZE; ++i) {
+        while (g_inode_table[i]) {
+            inode_entry_t *e = g_inode_table[i];
+            g_inode_table[i] = e->next;
+            free_inode_entry(e);
         }
-        prev = curr;
-        curr = curr->next;
     }
-    get_or_create_ino(new_path);
+}
+
+static void rename_ino(const char *old_path, const char *new_path, int directory) {
+    if (!strcmp(old_path, new_path)) return;
+    remove_ino(new_path);
+    size_t len = strlen(old_path);
+    /* Detach first so rehashing cannot revisit a moved child. */
+    inode_entry_t *moving = NULL;
+    size_t first = directory ? 0 : hash_str(old_path);
+    size_t end = directory ? INODE_HASH_SIZE : first + 1;
+    for (size_t i = first; i < end; ++i) {
+        inode_entry_t **link = &g_inode_table[i];
+        while (*link) {
+            inode_entry_t *e = *link;
+            if (!strncmp(e->path, old_path, len) &&
+                (!e->path[len] || (directory && e->path[len] == '/'))) {
+                *link = e->next;
+                e->next = moving;
+                moving = e;
+            } else {
+                link = &e->next;
+            }
+        }
+    }
+    while (moving) {
+        inode_entry_t *e = moving;
+        moving = e->next;
+        const char *suffix = e->path + len;
+        char *path = malloc(strlen(new_path) + strlen(suffix) + 1);
+        if (!path) {
+            /* The disk rename succeeded. Never keep pointing at the old name. */
+            free_inode_entry(e);
+            continue;
+        }
+        strcpy(path, new_path);
+        strcat(path, suffix);
+        remove_ino(path);
+        free(e->path);
+        e->path = path;
+        uint32_t bucket = hash_str(path);
+        e->next = g_inode_table[bucket];
+        g_inode_table[bucket] = e;
+    }
 }
 
 /* ---------------- Filesystem Helpers ---------------- */
@@ -389,6 +424,10 @@ static void handle_fuse_lookup(int fd, struct fuse_in_header *in, void *data) {
     }
 
     uint64_t child_ino = get_or_create_ino(full_path);
+    if (!child_ino) {
+        send_fuse_reply(fd, in->unique, -ENOMEM, NULL, 0);
+        return;
+    }
 
     struct fuse_entry_out entry;
     memset(&entry, 0, sizeof(entry));
@@ -410,9 +449,14 @@ struct readdir_ctx {
     uint64_t offset;
     uint64_t current_idx;
     const char *parent_path;
+    int error;
 };
 
 static int readdir_add_entry(struct readdir_ctx *ctx, uint64_t ino, const char *name, int is_dir) {
+    if (!ino) {
+        ctx->error = -ENOMEM;
+        return 1;
+    }
     ctx->current_idx++;
     if (ctx->current_idx <= ctx->offset) {
         return 0; // Skip already emitted entries
@@ -487,7 +531,7 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
         return;
     }
 
-    struct readdir_ctx ctx;
+    struct readdir_ctx ctx = {0};
     ctx.buf = buf;
     ctx.size = rin->size;
     ctx.filled = 0;
@@ -529,7 +573,7 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
         }
     }
 
-    send_fuse_reply(fd, in->unique, 0, ctx.buf, ctx.filled);
+    send_fuse_reply(fd, in->unique, ctx.error, ctx.buf, ctx.error ? 0 : ctx.filled);
     free(buf);
 }
 
@@ -651,6 +695,10 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
 
     g_write_dirty = 1;
     uint64_t child_ino = get_or_create_ino(full_path);
+    if (!child_ino) {
+        send_fuse_reply(fd, in->unique, -ENOMEM, NULL, 0);
+        return;
+    }
     file_meta_t meta;
     if (query_file_meta(full_path, &meta) != 0) {
         meta.is_dir = 0;
@@ -796,6 +844,10 @@ static void handle_fuse_mkdir(int fd, struct fuse_in_header *in, void *data) {
 
     g_write_dirty = 1;
     uint64_t child_ino = get_or_create_ino(full_path);
+    if (!child_ino) {
+        send_fuse_reply(fd, in->unique, -ENOMEM, NULL, 0);
+        return;
+    }
     file_meta_t meta;
     if (query_file_meta(full_path, &meta) != 0) {
         meta.is_dir = 1;
@@ -898,7 +950,7 @@ static int remove_rename_backup(const char *path) {
 }
 
 static int replace_rename_target(const char *old_path, const char *new_path,
-                                 const char *new_parent, uint64_t request_id) {
+                                 const char *new_parent, uint64_t request_id, int directory) {
     char backup[1024];
     for (unsigned i = 0; i < 32; i++) {
         int length = snprintf(backup, sizeof(backup), "%s%s.bitlocker-rename-%llx-%u.bak",
@@ -916,13 +968,14 @@ static int replace_rename_target(const char *old_path, const char *new_path,
             /* The lower layer can fail after creating the new name. Never unlink
              * that entry to make room for rollback: keep the backup if occupied. */
             if (rename_path(backup, new_path) != 0) {
+                remove_ino(new_path);
                 LOGE("Rename rollback failed; original target retained at %s", backup);
             }
             g_write_dirty = 1;
             return result;
         }
 
-        rename_ino(old_path, new_path);
+        rename_ino(old_path, new_path, directory);
         g_write_dirty = 1;
         if (flush_fuse_writes(1) != 0) {
             LOGE("Rename sync failed; original target retained at %s", backup);
@@ -1002,7 +1055,7 @@ static void handle_fuse_rename(int fd, struct fuse_in_header *in, void *data, in
             } else {
                 if (dst_meta.is_dir) ret = check_empty_rename_target(new_path);
                 if (ret == 0) {
-                    ret = replace_rename_target(old_path, new_path, new_parent, in->unique);
+                    ret = replace_rename_target(old_path, new_path, new_parent, in->unique, src_meta.is_dir);
                     send_fuse_reply(fd, in->unique, ret, NULL, 0);
                     return;
                 }
@@ -1017,7 +1070,7 @@ static void handle_fuse_rename(int fd, struct fuse_in_header *in, void *data, in
     }
 
     g_write_dirty = 1;
-    rename_ino(old_path, new_path);
+    rename_ino(old_path, new_path, src_meta.is_dir);
     send_fuse_reply(fd, in->unique, 0, NULL, 0);
 }
 
@@ -1190,6 +1243,7 @@ static int cleanup_mount(void) {
         close(g_fuse_fd);
         g_fuse_fd = -1;
     }
+    clear_inodes();
     int rc = dis_fs_unmount_all(&g_fs);
     if (rc) {
         LOGE("Filesystem teardown failed during cleanup: %d", rc);

@@ -47,8 +47,36 @@ int ntfs_volume_get_free_space(ntfs_volume *vol)
     return -1;
 }
 
+static void test_inode_index(void)
+{
+    uint64_t dir = get_or_create_ino("/dir");
+    uint64_t file = get_or_create_ino("/dir/sub/file");
+    uint64_t other = get_or_create_ino("/dir2/file");
+    uint64_t replaced = get_or_create_ino("/target");
+    char path[64];
+    for (int i = 0; i < INODE_HASH_SIZE + 2; i++) {
+        snprintf(path, sizeof(path), "/extra/%d", i);
+        uint64_t ino = get_or_create_ino(path);
+        assert(!strcmp(path, get_path_by_ino(ino)));
+    }
+    rename_ino("/dir", "/moved", 1);
+    assert(get_or_create_ino("/moved") == dir);
+    assert(get_or_create_ino("/moved/sub/file") == file);
+    assert(!strcmp(get_path_by_ino(other), "/dir2/file"));
+    rename_ino("/moved/sub/file", "/target", 0);
+    assert(!get_path_by_ino(replaced));
+    assert(get_or_create_ino("/target") == file);
+    remove_ino("/target");
+    assert(!get_path_by_ino(file));
+    assert(get_or_create_ino("/target") != file);
+    clear_inodes();
+    for (int i = 0; i < INODE_HASH_SIZE; i++)
+        assert(!g_inode_table[i] && !g_by_ino[i]);
+}
+
 int main(void)
 {
+    test_inode_index();
     dis_ntfs_mount_t mount = { .vol = &volume };
     int64_t total, available;
     volume.nr_clusters = 100;
