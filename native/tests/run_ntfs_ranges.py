@@ -95,6 +95,29 @@ def reject_invalid(t, saved):
     t.log.write_bytes(saved)
 
 
+def publication(t):
+    # Stop inside the second group. The first group must survive every cut.
+    reference = None
+    cases = 0
+    for generation in ("initial", "first", "later"):
+        for step in ("partial", "complete", "synced", "renamed", "durable"):
+            phase = f"publish-{generation}-{step}"
+            t.fresh()
+            rc, lines = t.run("group", phase, 32)
+            require(rc == 77 and lines == [f"ACK {32*MIB}"], (phase, rc, lines))
+            if reference is None:
+                reference = t.bitmap()
+            visible = t.log.read_bytes()
+            old = {"initial": 0, "first": 5208, "later": 5760}[generation]
+            new = 5208 if not old else old + 552
+            require(len(visible) == (new if step in ("renamed", "durable") else old),
+                    (phase, len(visible)))
+            require(t.run("remount", "-")[0] == 0 and t.bitmap() == reference, phase)
+            t.verify_size(32 * MIB)
+            cases += 1
+    print(t.binary.name, cases, "publication cuts passed", flush=True)
+
+
 def recovery(t):
     # The first acknowledged group is the independent rollback reference.
     reference = None
@@ -131,7 +154,7 @@ def benchmark(t):
             logged, peak, syncs = map(int, lines[1].split())
             require(peak == logged and barriers == 1, lines)
             if mode:
-                require(5208 < peak < 8192 and 4 <= syncs <= 11, lines)
+                require(5208 < peak < 8192 and 6 <= syncs <= 20 and syncs % 2 == 0, lines)
             else:
                 require(peak == 5208 + HEADER.size + t.length and syncs == 3, lines)
             t.verify_size(32 * MIB)
@@ -152,12 +175,10 @@ def run(binary, modes):
                 for limit in LIMITS:
                     consistency(trial, limit)
         for size in (GIB, 1024 * GIB):
-            if size == GIB and "benchmark" not in modes:
-                continue
             with tempfile.TemporaryDirectory(prefix="bld-sparse-") as tmp:
                 trial = SparseTrial(Path(tmp), binary, size)
-                if "check" in modes and size > GIB:
-                    recovery(trial)
+                if "check" in modes:
+                    (publication if size == GIB else recovery)(trial)
                 if "benchmark" in modes:
                     benchmark(trial)
 
