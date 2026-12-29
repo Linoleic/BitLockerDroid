@@ -36,7 +36,13 @@ int ntfs_inode_close(ntfs_inode *ni)
     return 0;
 }
 
-int unused_ntfs_sync(dis_ntfs_handle_t handle) { abort(); }
+static int sync_calls, sync_error;
+int unused_ntfs_sync(dis_ntfs_handle_t handle)
+{
+    assert(handle == g_fs.ntfs);
+    sync_calls++;
+    return sync_error;
+}
 int dis_fatfs_sync(dis_fatfs_handle_t handle) { abort(); }
 void dis_fatfs_make_path(dis_fatfs_handle_t h, const char *p, char *out, size_t len) { abort(); }
 FRESULT f_stat(const TCHAR *path, FILINFO *info) { abort(); }
@@ -45,6 +51,59 @@ int ntfs_volume_get_free_space(ntfs_volume *vol)
 {
     assert(vol == &volume);
     return -1;
+}
+
+static uint64_t open_test_handle(uint64_t ino, int flags, int directory)
+{
+    fuse_handle_t *h = malloc(sizeof(*h));
+    assert(h);
+    return register_handle(h, ino, flags, directory);
+}
+
+static void test_handle_lifetime(void)
+{
+    uint64_t ino = get_or_create_ino("/dir/file");
+    uint64_t reader = open_test_handle(ino, O_RDONLY, 0);
+    uint64_t writer = open_test_handle(ino, O_WRONLY, 0);
+    uint64_t dir = open_test_handle(FUSE_ROOT_ID, O_RDONLY, 1);
+    const char *path;
+    assert(reader != writer);
+    assert(handle_path(reader, ino, 0, 1, &path) == -EBADF);
+    assert(handle_path(writer, ino, 0, 0, &path) == -EBADF);
+    assert(handle_path(writer, ino, 0, 1, &path) == 0);
+    assert(handle_path(dir, FUSE_ROOT_ID, 0, 0, &path) == -EBADF);
+    assert(handle_path(dir, FUSE_ROOT_ID, 1, 0, &path) == 0);
+    assert(finish_handle(FUSE_RELEASE, reader, ino + 1) == -EBADF);
+    rename_ino("/dir", "/new", 1);
+    assert(!handle_path(reader, ino, 0, 0, &path) && !strcmp(path, "/new/file"));
+
+    g_write_dirty = 1;
+    sync_error = -1;
+    assert(finish_handle(FUSE_FLUSH, writer, ino) == -EIO && g_write_dirty);
+    sync_error = 0;
+    assert(!finish_handle(FUSE_FLUSH, writer, ino) && !g_write_dirty);
+    assert(!finish_handle(FUSE_FLUSH, writer, ino) && sync_calls == 2);
+    assert(!finish_handle(FUSE_FSYNC, writer, ino) && sync_calls == 3);
+    g_write_dirty = 1;
+    sync_error = -1;
+    assert(finish_handle(FUSE_RELEASE, writer, ino) == -EIO && g_write_dirty);
+    assert(finish_handle(FUSE_RELEASE, writer, ino) == -EBADF);
+    assert(handle_path(writer, ino, 0, 1, &path) == -EBADF);
+    sync_error = 0;
+    assert(!finish_handle(FUSE_FSYNCDIR, dir, FUSE_ROOT_ID) && !g_write_dirty);
+    assert(!finish_handle(FUSE_RELEASEDIR, dir, FUSE_ROOT_ID));
+    remove_ino("/new/file");
+    uint64_t replacement = get_or_create_ino("/new/file");
+    assert(handle_path(reader, ino, 0, 0, &path) == -ESTALE);
+    assert(handle_path(reader, replacement, 0, 0, &path) == -EBADF);
+    assert(!finish_handle(FUSE_RELEASE, reader, ino));
+    for (int i = 0; i < HANDLE_BUCKETS * 2; i++) {
+        uint64_t id = open_test_handle(replacement, O_RDWR, 0);
+        assert(!handle_path(id, replacement, 0, i % 2, &path));
+    }
+    clear_handles();
+    for (int i = 0; i < HANDLE_BUCKETS; i++) assert(!g_handles[i]);
+    clear_inodes();
 }
 
 static void test_inode_index(void)
@@ -91,6 +150,7 @@ int main(void)
     assert(dis_ntfs_get_space(&mount, &total, &available) != 0);
     g_fs_type = FS_TYPE_NTFS;
     g_fs.ntfs = &mount;
+    test_handle_lifetime();
     inode.data_size = 67108877;
     inode.mft_no = 43;
     file_meta_t meta;

@@ -208,6 +208,61 @@ static void rename_ino(const char *old_path, const char *new_path, int directory
     }
 }
 
+/* One entry per successful OPEN/CREATE. The single dispatch thread owns
+ * the table. Keep IDs, not pointers into a mutable path registry. */
+typedef struct fuse_handle {
+    uint64_t id, ino;
+    uint32_t flags;
+    int directory;
+    struct fuse_handle *next;
+} fuse_handle_t;
+
+#define HANDLE_BUCKETS 256
+static fuse_handle_t *g_handles[HANDLE_BUCKETS];
+static uint64_t g_next_handle = 1;
+
+static uint64_t register_handle(fuse_handle_t *h, uint64_t ino, uint32_t flags, int directory) {
+    uint64_t id = g_next_handle++;
+    fuse_handle_t **head = &g_handles[id % HANDLE_BUCKETS];
+    *h = (fuse_handle_t){id, ino, flags, directory, *head};
+    *head = h;
+    return id;
+}
+
+static fuse_handle_t *find_handle(uint64_t id, uint64_t ino, int directory) {
+    for (fuse_handle_t *h = g_handles[id % HANDLE_BUCKETS]; h; h = h->next)
+        if (h->id == id && h->ino == ino && h->directory == directory) return h;
+    return NULL;
+}
+
+static void drop_handle(uint64_t id) {
+    fuse_handle_t **link = &g_handles[id % HANDLE_BUCKETS];
+    while (*link) {
+        fuse_handle_t *h = *link;
+        if (h->id == id) {
+            *link = h->next;
+            free(h);
+            return;
+        }
+        link = &h->next;
+    }
+}
+
+static void clear_handles(void) {
+    for (size_t i = 0; i < HANDLE_BUCKETS; ++i)
+        while (g_handles[i]) drop_handle(g_handles[i]->id);
+}
+
+static int handle_path(uint64_t id, uint64_t ino, int directory, int write_access,
+                       const char **path) {
+    fuse_handle_t *h = find_handle(id, ino, directory);
+    if (!h) return -EBADF;
+    int mode = h->flags & O_ACCMODE;
+    if (write_access ? mode == O_RDONLY : mode == O_WRONLY) return -EBADF;
+    *path = get_path_by_ino(h->ino);
+    return *path ? 0 : -ESTALE;
+}
+
 /* ---------------- Filesystem Helpers ---------------- */
 
 typedef struct {
@@ -234,6 +289,17 @@ static int flush_fuse_writes(int force_blk_sync) {
         return 0;
     }
     return -EIO;
+}
+
+static int finish_handle(uint32_t opcode, uint64_t fh, uint64_t ino) {
+    int directory = opcode == FUSE_RELEASEDIR || opcode == FUSE_FSYNCDIR;
+    if (!find_handle(fh, ino, directory)) return -EBADF;
+    int force = opcode == FUSE_FSYNC || opcode == FUSE_FSYNCDIR;
+    int err = opcode == FUSE_RELEASEDIR ? 0 : flush_fuse_writes(force);
+    /* FLUSH may be repeated for duplicated descriptors. Only RELEASE is final,
+     * even if syncing failed. The dirty flag then remains set for retry. */
+    if (opcode == FUSE_RELEASE || opcode == FUSE_RELEASEDIR) drop_handle(fh);
+    return err;
 }
 
 static int query_file_meta(const char *path, file_meta_t *meta) {
@@ -297,7 +363,7 @@ static int query_file_meta(const char *path, file_meta_t *meta) {
 
 /* ---------------- FUSE Protocol Responses ---------------- */
 
-static void send_fuse_reply(int fd, uint64_t unique, int error, const void *payload, size_t payload_len) {
+static int send_fuse_reply(int fd, uint64_t unique, int error, const void *payload, size_t payload_len) {
     struct fuse_out_header out;
     out.len = (uint32_t)(sizeof(struct fuse_out_header) + payload_len);
     out.error = error;
@@ -321,6 +387,7 @@ static void send_fuse_reply(int fd, uint64_t unique, int error, const void *payl
         LOGI("send_fuse_reply unique=%llu error=%d wrote %zd bytes",
              (unsigned long long)unique, error, res);
     }
+    return res == (ssize_t)out.len;
 }
 
 #define FUSE_BUFFER_SIZE (256 * 1024)
@@ -519,9 +586,10 @@ static int ntfs_filldir_cb(void *dirent_ctx, const ntfschar *name, const int nam
 
 static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
     struct fuse_read_in *rin = (struct fuse_read_in *)data;
-    const char *path = get_path_by_ino(in->nodeid);
-    if (!path) {
-        send_fuse_reply(fd, in->unique, -ENOENT, NULL, 0);
+    const char *path;
+    int access_err = handle_path(rin->fh, in->nodeid, 1, 0, &path);
+    if (access_err) {
+        send_fuse_reply(fd, in->unique, access_err, NULL, 0);
         return;
     }
 
@@ -581,9 +649,10 @@ static void handle_fuse_readdir(int fd, struct fuse_in_header *in, void *data) {
 
 static void handle_fuse_read(int fd, struct fuse_in_header *in, void *data) {
     struct fuse_read_in *rin = (struct fuse_read_in *)data;
-    const char *path = get_path_by_ino(in->nodeid);
-    if (!path) {
-        send_fuse_reply(fd, in->unique, -ENOENT, NULL, 0);
+    const char *path;
+    int access_err = handle_path(rin->fh, in->nodeid, 0, 0, &path);
+    if (access_err) {
+        send_fuse_reply(fd, in->unique, access_err, NULL, 0);
         return;
     }
 
@@ -671,6 +740,11 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
         snprintf(full_path, sizeof(full_path), "%s/%s", parent_path, name);
     }
 
+    fuse_handle_t *h = malloc(sizeof(*h));
+    if (!h) {
+        send_fuse_reply(fd, in->unique, -ENOMEM, NULL, 0);
+        return;
+    }
     int64_t ret = 0;
     if (g_fs_type == FS_TYPE_NTFS) {
         ret = dis_ntfs_create(g_fs.ntfs, parent_path, name, 0);
@@ -680,22 +754,22 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
         ret = -ENOSYS;
     }
 
+    if (ret == -EEXIST && !(cin->flags & O_EXCL)) {
+        ret = 0;
+        if (cin->flags & O_TRUNC)
+            ret = g_fs_type == FS_TYPE_NTFS ? dis_ntfs_truncate(g_fs.ntfs, full_path, 0)
+                                            : dis_fatfs_truncate(g_fs.fatfs, full_path, 0);
+    }
     if (ret < 0) {
-        if (ret == -EEXIST && !(cin->flags & O_EXCL)) {
-            if (cin->flags & O_TRUNC) {
-                if (g_fs_type == FS_TYPE_NTFS) dis_ntfs_truncate(g_fs.ntfs, full_path, 0);
-                else if (g_fs_type == FS_TYPE_FATFS) dis_fatfs_truncate(g_fs.fatfs, full_path, 0);
-            }
-        } else {
-            LOGE("handle_fuse_create failed for %s: %lld", full_path, (long long)ret);
-            send_fuse_reply(fd, in->unique, (int)ret, NULL, 0);
-            return;
-        }
+        free(h);
+        send_fuse_reply(fd, in->unique, (int)ret, NULL, 0);
+        return;
     }
 
     g_write_dirty = 1;
     uint64_t child_ino = get_or_create_ino(full_path);
     if (!child_ino) {
+        free(h);
         send_fuse_reply(fd, in->unique, -ENOMEM, NULL, 0);
         return;
     }
@@ -719,10 +793,10 @@ static void handle_fuse_create(int fd, struct fuse_in_header *in, void *data) {
     reply.entry.attr_valid = 0;
     fill_fuse_attr(child_ino, &meta, &reply.entry.attr);
 
-    reply.open.fh = child_ino;
+    reply.open.fh = register_handle(h, child_ino, cin->flags, 0);
     reply.open.open_flags = 0;
 
-    send_fuse_reply(fd, in->unique, 0, &reply, sizeof(reply));
+    if (!send_fuse_reply(fd, in->unique, 0, &reply, sizeof(reply))) drop_handle(reply.open.fh);
 }
 
 static void handle_fuse_write(int fd, struct fuse_in_header *in, void *data) {
@@ -732,10 +806,10 @@ static void handle_fuse_write(int fd, struct fuse_in_header *in, void *data) {
     }
 
     struct fuse_write_in *win = (struct fuse_write_in *)data;
-    const char *path = get_path_by_ino(in->nodeid);
-    if (!path && win->fh) path = get_path_by_ino(win->fh);
-    if (!path) {
-        send_fuse_reply(fd, in->unique, -ENOENT, NULL, 0);
+    const char *path;
+    int access_err = handle_path(win->fh, in->nodeid, 0, 1, &path);
+    if (access_err) {
+        send_fuse_reply(fd, in->unique, access_err, NULL, 0);
         return;
     }
 
@@ -767,7 +841,13 @@ static void handle_fuse_write(int fd, struct fuse_in_header *in, void *data) {
 static void handle_fuse_setattr(int fd, struct fuse_in_header *in, void *data) {
     struct fuse_setattr_in *sin = (struct fuse_setattr_in *)data;
     const char *path = get_path_by_ino(in->nodeid);
-    if (!path && sin->fh) path = get_path_by_ino(sin->fh);
+    if (sin->valid & FATTR_FH) {
+        fuse_handle_t *h = find_handle(sin->fh, in->nodeid, 0);
+        if (!h || ((sin->valid & FATTR_SIZE) && (h->flags & O_ACCMODE) == O_RDONLY)) {
+            send_fuse_reply(fd, in->unique, -EBADF, NULL, 0);
+            return;
+        }
+    }
     if (!path) {
         send_fuse_reply(fd, in->unique, -ENOENT, NULL, 0);
         return;
@@ -1243,6 +1323,7 @@ static int cleanup_mount(void) {
         close(g_fuse_fd);
         g_fuse_fd = -1;
     }
+    clear_handles();
     clear_inodes();
     int rc = dis_fs_unmount_all(&g_fs);
     if (rc) {
@@ -1505,41 +1586,38 @@ int main(int argc, char **argv) {
             case FUSE_CREATE:
                 handle_fuse_create(g_fuse_fd, in, data);
                 break;
-            case FUSE_OPEN: {
-                struct fuse_open_in *oin = (struct fuse_open_in *)data;
-                if (oin->flags & O_TRUNC) {
-                    if (g_read_only) {
-                        send_fuse_reply(g_fuse_fd, in->unique, -EROFS, NULL, 0);
-                        break;
-                    }
-                    const char *path = get_path_by_ino(in->nodeid);
-                    if (!path) {
-                        send_fuse_reply(g_fuse_fd, in->unique, -ENOENT, NULL, 0);
-                        break;
-                    }
-                    int64_t tret = 0;
-                    if (g_fs_type == FS_TYPE_NTFS) {
-                        tret = dis_ntfs_truncate(g_fs.ntfs, path, 0);
-                    } else if (g_fs_type == FS_TYPE_FATFS) {
-                        tret = dis_fatfs_truncate(g_fs.fatfs, path, 0);
-                    }
-                    if (tret < 0) {
-                        send_fuse_reply(g_fuse_fd, in->unique, (int)tret, NULL, 0);
+            case FUSE_OPEN:
+            case FUSE_OPENDIR: {
+                struct fuse_open_in *oin = data;
+                int directory = in->opcode == FUSE_OPENDIR;
+                const char *path = get_path_by_ino(in->nodeid);
+                if (!path) {
+                    send_fuse_reply(g_fuse_fd, in->unique, -ENOENT, NULL, 0);
+                    break;
+                }
+                if (!directory && g_read_only && (oin->flags & (O_TRUNC | O_ACCMODE))) {
+                    send_fuse_reply(g_fuse_fd, in->unique, -EROFS, NULL, 0);
+                    break;
+                }
+                fuse_handle_t *h = malloc(sizeof(*h));
+                if (!h) {
+                    send_fuse_reply(g_fuse_fd, in->unique, -ENOMEM, NULL, 0);
+                    break;
+                }
+                if (!directory && (oin->flags & O_TRUNC)) {
+                    int64_t ret = g_fs_type == FS_TYPE_NTFS
+                        ? dis_ntfs_truncate(g_fs.ntfs, path, 0)
+                        : dis_fatfs_truncate(g_fs.fatfs, path, 0);
+                    if (ret < 0) {
+                        free(h);
+                        send_fuse_reply(g_fuse_fd, in->unique, (int)ret, NULL, 0);
                         break;
                     }
                     g_write_dirty = 1;
                 }
-                struct fuse_open_out o;
-                memset(&o, 0, sizeof(o));
-                o.fh = in->nodeid;
-                send_fuse_reply(g_fuse_fd, in->unique, 0, &o, sizeof(o));
-                break;
-            }
-            case FUSE_OPENDIR: {
-                struct fuse_open_out o;
-                memset(&o, 0, sizeof(o));
-                o.fh = in->nodeid;
-                send_fuse_reply(g_fuse_fd, in->unique, 0, &o, sizeof(o));
+                struct fuse_open_out o = {0};
+                o.fh = register_handle(h, in->nodeid, oin->flags, directory);
+                if (!send_fuse_reply(g_fuse_fd, in->unique, 0, &o, sizeof(o))) drop_handle(o.fh);
                 break;
             }
             case FUSE_READ:
@@ -1570,17 +1648,14 @@ int main(int argc, char **argv) {
                 send_fuse_reply(g_fuse_fd, in->unique, -ENOSYS, NULL, 0);
                 break;
             case FUSE_RELEASEDIR:
-                send_fuse_reply(g_fuse_fd, in->unique, 0, NULL, 0);
-                break;
             case FUSE_RELEASE:
-            case FUSE_FLUSH: {
-                int err = flush_fuse_writes(0);
-                send_fuse_reply(g_fuse_fd, in->unique, err, NULL, 0);
-                break;
-            }
+            case FUSE_FLUSH:
             case FUSE_FSYNC:
             case FUSE_FSYNCDIR: {
-                int err = flush_fuse_writes(1);
+                /* All five requests start with the 64-bit file handle. */
+                uint64_t fh;
+                memcpy(&fh, data, sizeof(fh));
+                int err = finish_handle(in->opcode, fh, in->nodeid);
                 send_fuse_reply(g_fuse_fd, in->unique, err, NULL, 0);
                 break;
             }
