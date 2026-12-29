@@ -11,7 +11,7 @@ static void publication_cut(const char *step)
 {
     char phase[64];
     snprintf(phase, sizeof(phase), "publish-%s-%s",
-             !page_count ? "initial" : page_count == 1 ? "first" : "later", step);
+             staged ? "batch" : !page_count ? "initial" : page_count == 1 ? "first" : "later", step);
     if (group_cut(phase)) _exit(77);
 }
 

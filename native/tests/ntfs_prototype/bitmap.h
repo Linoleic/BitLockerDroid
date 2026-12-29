@@ -59,7 +59,7 @@ static void save_bitmap(const uint8_t *buf, uint64_t off, size_t size)
         buf += n;
         size -= n;
     }
-    if (used == before) return;
+    if (used == before || staged) return;
     publish();
     if (group_cut("bitmap-synced") || (page_count > 1 && group_cut("next-sector"))) _exit(77);
 }

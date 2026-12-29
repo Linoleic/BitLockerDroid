@@ -1,8 +1,8 @@
 #include "ntfs-3g/attrib.h"
 #include "ntfs-3g/inode.h"
 
+#include "stage.h"
 #include "layout.h"
-
 #include "bitmap.h"
 
 static unsigned char *occupied;
@@ -39,13 +39,13 @@ static void prepare_metadata(void)
     require_ok(used == declared);
     if (ranges) {
         candidate = log;
-        publish();
+        if (!staged) publish();
     } else {
         require_ok(pwrite(journal, log, used, 0) == (ssize_t)used && !fsync(journal));
         free(log);
         extra_syncs++;
     }
-    if (!strcmp(stop, "before-write")) _exit(77);
+    if (!staged && !strcmp(stop, "before-write")) _exit(77);
 }
 
 static void begin_chunk(const uint8_t *buf, int64_t offset, size_t size)

@@ -16,7 +16,11 @@ static const uint8_t *overlay_log;
 int __real_dis_read_decrypted(dis_ctx_t *, uint8_t *, off_t, size_t);
 int __wrap_dis_read_decrypted(dis_ctx_t *ctx, uint8_t *buf, off_t off, size_t size)
 {
-    if (!discovering) return __real_dis_read_decrypted(ctx, buf, off, size);
+    if (!discovering) {
+        int n = __real_dis_read_decrypted(ctx, buf, off, size);
+        if (active && queued && n > 0) read_pending(buf, off, n);
+        return n;
+    }
     require_ok(off >= 0 && off <= identity.st_size && size <= (size_t)(identity.st_size - off));
     require_ok(pread(image, buf, size, off) == (ssize_t)size);
     if (overlay) {

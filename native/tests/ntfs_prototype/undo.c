@@ -120,7 +120,8 @@ int __wrap_main(int argc, char **argv)
     off_t maximum = 1LL << 30;
 #ifdef BLD_METADATA_ONLY
     const char *mode = getenv("BLD_TEST_BITMAP_RANGES");
-    ranges = mode && !strcmp(mode, "1");
+    staged = mode && !strcmp(mode, "2");
+    ranges = staged || (mode && !strcmp(mode, "1"));
     if (ranges) maximum = 1LL << 40;
 #endif
     require_ok(!fstat(image, &identity) && S_ISREG(identity.st_mode) &&
@@ -159,6 +160,7 @@ int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, si
 #endif
     if (active && size) {
 #ifdef BLD_METADATA_ONLY
+        const uint8_t *caller = payload;
         size_t before = remaining;
         check_range(buf, off, size);
         if (fail_last_chunk && remaining < before) {
@@ -166,6 +168,7 @@ int __wrap_dis_write_encrypted(dis_ctx_t *ctx, const uint8_t *buf, off_t off, si
             errno = EIO;
             return -EIO;
         }
+        if (staged) return stage_write(ctx, buf, off, size, caller, before - remaining);
 #else
         struct record r = {identity.st_dev, identity.st_ino, off, size, 0, 0x554e444f};
         if (!used) used = sizeof(uint64_t);
@@ -199,7 +202,7 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
     require_ok(!strcmp(path, "/probe.bin") && offset >= 8192);
     if (offset % cluster_bytes) _exit(81);
     prepare_metadata();
-    if (group_cut("log-synced")) _exit(77);
+    if (!staged && group_cut("log-synced")) _exit(77);
 #else
     require_ok(length <= (4 << 20));
 #endif
@@ -225,6 +228,14 @@ int64_t __wrap_dis_ntfs_write(dis_ntfs_handle_t mount, const char *path, int64_t
 #endif
         done += chunk;
     }
+#ifdef BLD_METADATA_ONLY
+    if (staged) {
+        if (group_cut("collected")) _exit(77);
+        publish();
+        if (!strcmp(stop, "before-write") || group_cut("log-synced")) _exit(77);
+        replay_pending();
+    }
+#endif
     if (!strcmp(stop, "before-commit")) _exit(77);
 #ifdef BLD_METADATA_ONLY
     if (group_cut("tail-cut")) _exit(77);
