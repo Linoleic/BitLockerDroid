@@ -236,6 +236,21 @@ static fuse_handle_t *find_handle(uint64_t id, uint64_t ino, int directory) {
     return NULL;
 }
 
+/* Android's recorder and decoder use fpathconf/fstat on a delegated fd.
+ * Some kernels send only the inode, with no FUSE_GETATTR_FH. In that case
+ * we can verify a live regular file, not possession of a particular fd.
+ * Never extend the exception to lookup, open, directory access or mutation. */
+static int media_metadata_request(const struct fuse_in_header *in) {
+    enum { ANDROID_MEDIA = 1013, ANDROID_DRM = 1019 };
+    if (in->uid != ANDROID_MEDIA && in->uid != ANDROID_DRM) return 0;
+    if (in->opcode != FUSE_GETATTR && in->opcode != FUSE_STATFS) return 0;
+    if (in->nodeid == FUSE_ROOT_ID) return 0;
+    for (size_t i = 0; i < HANDLE_BUCKETS; ++i)
+        for (fuse_handle_t *h = g_handles[i]; h; h = h->next)
+            if (!h->directory && h->ino == in->nodeid) return 1;
+    return 0;
+}
+
 static void drop_handle(uint64_t id) {
     fuse_handle_t **link = &g_handles[id % HANDLE_BUCKETS];
     while (*link) {
@@ -1578,7 +1593,7 @@ int main(int argc, char **argv) {
         void *data = in_buf + sizeof(struct fuse_in_header);
 
         int denied = fuse_path_access(&policy, in, data);
-        if (denied) {
+        if (denied && !media_metadata_request(in)) {
             send_fuse_reply(g_fuse_fd, in->unique, denied, NULL, 0);
             continue;
         }

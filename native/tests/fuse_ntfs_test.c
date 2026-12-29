@@ -66,6 +66,24 @@ static void test_handle_lifetime(void)
     uint64_t reader = open_test_handle(ino, O_RDONLY, 0);
     uint64_t writer = open_test_handle(ino, O_WRONLY, 0);
     uint64_t dir = open_test_handle(FUSE_ROOT_ID, O_RDONLY, 1);
+    struct fuse_in_header request = {.uid = 1013, .nodeid = ino, .opcode = FUSE_GETATTR};
+    assert(media_metadata_request(&request));
+    request.opcode = FUSE_STATFS;
+    assert(media_metadata_request(&request));
+    request.opcode = FUSE_OPEN;
+    assert(!media_metadata_request(&request));
+    request.opcode = FUSE_SETATTR;
+    assert(!media_metadata_request(&request));
+    request.opcode = FUSE_GETATTR;
+    request.uid = 10003;
+    assert(!media_metadata_request(&request));
+    request.uid = 1019;
+    request.nodeid = FUSE_ROOT_ID;
+    assert(!media_metadata_request(&request));
+    request.nodeid = ino + 1;
+    assert(!media_metadata_request(&request));
+    request.nodeid = ino;
+    assert(media_metadata_request(&request));
     const char *path;
     assert(reader != writer);
     assert(handle_path(reader, ino, 0, 1, &path) == -EBADF);
@@ -97,6 +115,7 @@ static void test_handle_lifetime(void)
     assert(handle_path(reader, ino, 0, 0, &path) == -ESTALE);
     assert(handle_path(reader, replacement, 0, 0, &path) == -EBADF);
     assert(!finish_handle(FUSE_RELEASE, reader, ino));
+    assert(!media_metadata_request(&request));
     for (int i = 0; i < HANDLE_BUCKETS * 2; i++) {
         uint64_t id = open_test_handle(replacement, O_RDWR, 0);
         assert(!handle_path(id, replacement, 0, i % 2, &path));
