@@ -12,15 +12,23 @@ def require(condition, message):
         raise ValueError("Unexpected NTFS fixture: " + message)
 
 
-def extent(seed, inode, attr):
+def extents(seed, inode, attr, cluster):
     listing = subprocess.check_output(["ntfscluster", "-I", str(inode), seed],
                                       text=True, timeout=30)
     section = listing.split(f"0x{attr:x} - non-resident", 1)
     require(len(section) == 2, f"missing attribute {inode}:{attr:x}")
     runs = re.findall(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s*$", section[1].split("0x")[0], re.M)
-    require(len(runs) == 1 and runs[0][0] == "0", f"unsupported layout for inode {inode}")
-    start, count = map(int, runs[0][1:])
-    return start * CLUSTER, count * CLUSTER
+    next_vcn = 0
+    for vcn, start, count in runs:
+        require(int(vcn) == next_vcn and int(count) > 0, "missing run")
+        next_vcn += int(count)
+        yield int(start) * cluster, int(count) * cluster
+
+
+def extent(seed, inode, attr, cluster=CLUSTER):
+    runs = list(extents(seed, inode, attr, cluster))
+    require(len(runs) == 1, f"unsupported layout for inode {inode}")
+    return runs[0]
 
 
 def record(f, offset, length, signature):
@@ -83,6 +91,30 @@ def data_runs(rec):
     return size, clusters, problems
 
 
+def probe_keys(index):
+    name = "probe.bin".encode("utf-16le")
+    # Deletion can leave stale copies of moved keys in the unused tail.
+    first, used = struct.unpack_from("<II", index, 24)
+    pos, end = 24 + first, 24 + used
+    require(40 <= pos < end <= len(index), "directory bounds")
+    matches = []
+    while True:
+        require(pos + 16 <= end, "missing directory terminator")
+        length, key_len, flags = struct.unpack_from("<HHH", index, pos + 8)
+        require(16 <= length <= end - pos and key_len <= length - 16, "entry bounds")
+        if flags & 2:
+            require(pos + length == end, "directory terminator")
+            break
+        key = pos + 16
+        require(key_len >= 66, "short directory key")
+        size_bytes = 2 * index[key + 64]
+        require(66 + size_bytes <= key_len, "directory name bounds")
+        if index[key + 66:key + 66 + size_bytes] == name:
+            matches.append(key)
+        pos += length
+    return matches
+
+
 class NtfsFixture:
     def __init__(self, seed):
         info = subprocess.check_output(["ntfsinfo", "-F", "/probe.bin", seed],
@@ -116,26 +148,7 @@ class NtfsFixture:
             size, clusters, problems = data_runs(record(f, self.target, RECORD, b"FILE"))
             allocated = self.allocated(f)
             index = record(f, self.index, CLUSTER, b"INDX")
-        name = "probe.bin".encode("utf-16le")
-        # Deletion can leave stale copies of moved keys in the unused tail.
-        first, used = struct.unpack_from("<II", index, 24)
-        pos, end = 24 + first, 24 + used
-        require(40 <= pos < end <= len(index), "directory bounds")
-        matches = []
-        while True:
-            require(pos + 16 <= end, "missing directory terminator")
-            length, key_len, flags = struct.unpack_from("<HHH", index, pos + 8)
-            require(16 <= length <= end - pos and key_len <= length - 16, "entry bounds")
-            if flags & 2:
-                require(pos + length == end, "directory terminator")
-                break
-            key = pos + 16
-            require(key_len >= 66, "short directory key")
-            size_bytes = 2 * index[key + 64]
-            require(66 + size_bytes <= key_len, "directory name bounds")
-            if index[key + 66:key + 66 + size_bytes] == name:
-                matches.append(key)
-            pos += length
+        matches = probe_keys(index)
         require(len(matches) == 1, "directory entry")
         key = matches[0]
         ref = struct.unpack_from("<Q", index, key - 16)[0] & ((1 << 48) - 1)
