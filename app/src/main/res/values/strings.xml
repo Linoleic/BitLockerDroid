@@ -684,4 +684,7 @@
     <string name="mount_apps_bad">Saved permissions unreadable. Confirm reset to restore global sharing.</string>
     <string name="mount_apps_reset">Restore global sharing? Other apps with storage access may read or change files on this volume.</string>
     <string name="mount_apps_empty">No matching eligible launcher apps</string>
+    <string name="mount_apps_count">Only %1$d apps</string>
+    <string name="mount_apps_invalid">Access invalid · Review apps</string>
+    <string name="mount_apps_pending">Virtual mount · %1$s</string>
 </resources>

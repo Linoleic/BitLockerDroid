@@ -684,4 +684,7 @@
     <string name="mount_apps_bad">无法读取原权限。可确认重置为全局共享。</string>
     <string name="mount_apps_reset">恢复全局共享？其他具备存储访问权限的应用将可能读取或修改此卷文件。</string>
     <string name="mount_apps_empty">没有匹配且可授权的桌面应用</string>
+    <string name="mount_apps_count">仅限 %1$d 个应用</string>
+    <string name="mount_apps_invalid">授权失效，点击检查</string>
+    <string name="mount_apps_pending">虚拟挂载 · %1$s</string>
 </resources>

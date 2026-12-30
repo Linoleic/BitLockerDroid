@@ -44,6 +44,7 @@ import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.service.VolumeOperationKind
 import com.bitlockerdroid.service.VolumeOperationProgress
 import com.bitlockerdroid.service.VolumeWriteState
+import com.bitlockerdroid.service.MountAccessStatus
 import com.bitlockerdroid.service.VirtualStorageMountManager
 import com.bitlockerdroid.service.VirtualStorageMountManager.VirtualMountInfo
 import com.bitlockerdroid.share.LanShareManager
@@ -123,6 +124,16 @@ fun UnlockedVolumeCard(
     var showAccess by remember(volume.devicePath, volume.guid) { mutableStateOf(false) }
     val accessKey = volume.guid?.let { guid ->
         remember(guid) { runCatching { com.bitlockerdroid.service.VirtualMountIdentity.volumeKey(guid) }.getOrNull() }
+    }
+    val accessStatus = if (accessKey != null && isVirtualMountSupported) {
+        rememberMountAccessStatus(accessKey, vMount, showAccess)
+    } else null
+    val invalidAccess = accessStatus == MountAccessStatus.Invalid
+    val accessLabel = when (accessStatus) {
+        MountAccessStatus.Global -> stringResource(R.string.mount_apps_global)
+        is MountAccessStatus.Restricted -> stringResource(R.string.mount_apps_count, accessStatus.count)
+        MountAccessStatus.Invalid -> stringResource(R.string.mount_apps_invalid)
+        null -> null
     }
     if (showAccess && accessKey != null && isVirtualMountSupported && !isEjecting) {
         MountAccessDialog(accessKey, displayName, vMount != null) { showAccess = false }
@@ -233,6 +244,7 @@ fun UnlockedVolumeCard(
                             if (isVirtualMountSupported && vMount == null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.virtual_mount_to_storage)) },
+                                    enabled = !invalidAccess,
                                     onClick = {
                                         showMenu = false
                                         mountVolume(context, volume)
@@ -327,6 +339,12 @@ fun UnlockedVolumeCard(
             }
         }
 
+        if (vMount == null && accessLabel != null && accessStatus != MountAccessStatus.Global) {
+            TextButton(onClick = { showAccess = true }, enabled = !isEjecting) {
+                Text(stringResource(R.string.mount_apps_pending, accessLabel),
+                    color = if (invalidAccess) MaterialTheme.colorScheme.error else LocalContentColor.current)
+            }
+        }
         if (!condensed) {
             val canMount = isVirtualMountSupported && vMount == null
             val canShare = shareState?.isRunning != true
@@ -339,7 +357,7 @@ fun UnlockedVolumeCard(
                     if (canMount) {
                         FilledTonalButton(
                             onClick = { mountVolume(context, volume) },
-                            enabled = !isEjecting,
+                            enabled = !isEjecting && !invalidAccess,
                             modifier = Modifier.weight(1f)
                         ) { Text(stringResource(R.string.virtual_mount_to_storage)) }
                     }
@@ -380,6 +398,9 @@ fun UnlockedVolumeCard(
                 copyMessage = R.string.mount_path_copied,
                 stopLabel = stringResource(R.string.unmount_virtual_mount),
                 enabled = !isEjecting && !unmounting,
+                manageLabel = accessLabel,
+                manageWarning = invalidAccess,
+                onManage = if (accessLabel != null) ({ showAccess = true }) else null,
                 onStop = {
                     unmounting = true
                     Thread {
@@ -491,6 +512,8 @@ private fun ActiveService(
     stopLabel: String,
     enabled: Boolean,
     onStop: () -> Unit,
+    manageLabel: String? = null,
+    manageWarning: Boolean = false,
     onManage: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -515,7 +538,8 @@ private fun ActiveService(
         FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (onManage != null) {
                 TextButton(onClick = onManage, enabled = enabled) {
-                    Text(stringResource(R.string.lan_share_manage_action))
+                    Text(manageLabel ?: stringResource(R.string.lan_share_manage_action),
+                        color = if (manageWarning) MaterialTheme.colorScheme.error else LocalContentColor.current)
                 }
             }
             TextButton(onClick = onStop, enabled = enabled, colors = ButtonDefaults.textButtonColors(
