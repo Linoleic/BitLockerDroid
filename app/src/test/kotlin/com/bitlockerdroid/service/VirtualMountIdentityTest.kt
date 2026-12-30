@@ -49,6 +49,25 @@ class VirtualMountIdentityTest {
         }
     }
 
+    @Test fun cardDistinguishesSavedAndEffectiveAccess() {
+        fun lookup(name: String) = if (name == "org.reader") MountApp(10001, reader) else MountApp(10002, editor)
+        val option = selection.resolve(::lookup)
+        assertEquals(MountAccessStatus.Global, MountAccessStatus.check(true, null, { null }, ::lookup))
+        assertEquals(MountAccessStatus.Restricted(2), MountAccessStatus.check(false, null, { selection }, ::lookup))
+        assertEquals(MountAccessStatus.Restricted(2), MountAccessStatus.check(true, option, { selection }, ::lookup))
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(true, null, { selection }, ::lookup))
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(true, option, { null }, ::lookup))
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(true, "--access=10001:rw", { selection }, ::lookup))
+    }
+
+    @Test fun cardDoesNotAdvertiseGlobalWhenGrantsCannotBeVerified() {
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(false, null, { error("corrupt") }) { error(it) })
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(false, null, { selection }) { error("missing") })
+        assertEquals(MountAccessStatus.Invalid, MountAccessStatus.check(false, null, { selection }) {
+            MountApp(10001, reader.copy(firstInstall = 946L))
+        })
+    }
+
     @Test fun corruptPolicyCannotBecomeGlobalOrSilentlyDropAnEntry() {
         val valid = selection.encode()
         for (bad in listOf("", "org.editor", "$valid\n$valid", valid.replace("READ_ONLY", "any"),

@@ -57,6 +57,32 @@ internal data class MountSelection(
     }
 }
 
+/** Never infer global sharing from a failed lookup or an inconsistent active mount. */
+internal sealed interface MountAccessStatus {
+    data object Global : MountAccessStatus
+    data class Restricted(val count: Int) : MountAccessStatus
+    data object Invalid : MountAccessStatus
+
+    companion object {
+        fun check(
+            mounted: Boolean,
+            activeOption: String?,
+            load: () -> MountSelection?,
+            lookup: (String) -> MountApp
+        ): MountAccessStatus = try {
+            val selection = load()
+            val option = selection?.resolve(lookup)
+            when {
+                mounted && activeOption != option -> Invalid
+                selection == null -> Global
+                else -> Restricted(selection.permissions.size)
+            }
+        } catch (_: Exception) {
+            Invalid
+        }
+    }
+}
+
 internal object VirtualMountIdentity {
     private fun directory(context: Context) = File(context.noBackupFilesDir, "mount-access-v1")
 
