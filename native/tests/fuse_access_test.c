@@ -1,6 +1,50 @@
+#define _POSIX_C_SOURCE 200809L
 #include "../daemon/fuse_access.h"
 #include <assert.h>
 #include <stdio.h>
+#include <sys/wait.h>
+
+static void test_lease(void) {
+    FILE *file = tmpfile();
+    assert(file);
+    int fd = fileno(file);
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
+    assert(fuse_lease_owner(-1) < 0);
+    assert(fcntl(fd, F_SETLK, &lock) == 0);
+    int release[2], ready[2];
+    assert(pipe(release) == 0 && pipe(ready) == 0);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        close(release[1]);
+        close(ready[0]);
+        fuse_policy_t policy = {0};
+        assert(!parse_fuse_policy(&policy, "10001:rw"));
+        policy.lease_fd = fd;
+        policy.owner = getppid();
+        struct fuse_in_header in = {.uid = 10001, .opcode = FUSE_LOOKUP};
+        char c;
+        assert(fuse_lease_owner(fd) == getppid());
+        assert(!fuse_path_access(&policy, &in, NULL));
+        assert(write(ready[1], "x", 1) == 1);
+        assert(read(release[0], &c, 1) == 1);
+        assert(fuse_lease_owner(fd) == -1);
+        assert(fuse_path_access(&policy, &in, NULL) == -EACCES);
+        in.opcode = FUSE_FSYNC;
+        assert(!fuse_path_access(&policy, &in, NULL));
+        _exit(0);
+    }
+    close(ready[1]);
+    close(release[0]);
+    char c;
+    assert(read(ready[0], &c, 1) == 1);
+    close(ready[0]);
+    fclose(file);
+    assert(write(release[1], "x", 1) == 1);
+    close(release[1]);
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
 
 static void test_parser(void) {
     const char *invalid[] = {
@@ -22,6 +66,7 @@ static void test_parser(void) {
 }
 
 int main(void) {
+    test_lease();
     test_parser();
     fuse_policy_t p = {0};
     struct fuse_in_header in = {.uid = 10003, .opcode = FUSE_CREATE};

@@ -1434,6 +1434,15 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (policy.count) {
+        policy.lease_fd = g_status_fd;
+        policy.owner = fuse_lease_owner(g_status_fd);
+        if (policy.owner <= 0) {
+            LOGE("Restricted mount requires a live authorization owner");
+            return finish_daemon(1);
+        }
+    }
+
     const char *dev_path = argv[1];
     off_t offset = (off_t)atoll(argv[2]);
     int key_type = atoi(argv[3]);

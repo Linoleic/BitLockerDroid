@@ -48,6 +48,19 @@ object VirtualStorageMountManager {
     )
 
     private val activeMounts = ConcurrentHashMap<String, VirtualMountInfo>()
+    private val accessLeases = mutableMapOf<File, MountAccessLease>()
+
+    @Synchronized
+    private fun revokeMount(status: File) {
+        val mount = activeMounts.values.firstOrNull { it.statusFile == status } ?: return
+        // New opens are already blocked. Never forcibly detach a busy writer.
+        runCatching { unmountChecked(mount.devicePath, mount) }
+            .onFailure { Log.w(TAG, "Restricted mount awaiting normal unmount", it) }
+    }
+
+    private fun closeLease(status: File?) {
+        if (status != null) accessLeases.remove(status)?.close()
+    }
     private val _activeMountsFlow = MutableStateFlow<Map<String, VirtualMountInfo>>(emptyMap())
     val activeMountsFlow: StateFlow<Map<String, VirtualMountInfo>> = _activeMountsFlow.asStateFlow()
     private val _mountState = MutableStateFlow(0L)
@@ -187,6 +200,12 @@ object VirtualStorageMountManager {
                 }
             }
 
+            // A new process cannot inherit the previous authorization lock.
+            activeMounts.values.distinct().filter { it.accessOption != null && it.statusFile !in accessLeases }
+                .forEach { mount ->
+                    runCatching { unmountChecked(mount.devicePath, mount) }
+                        .onFailure { Log.w(TAG, "Could not retire orphaned restricted mount", it) }
+                }
             // Keep tracked shutdown results until checked unmount consumes them.
             val iter = activeMounts.entries.iterator()
             while (iter.hasNext()) {
@@ -358,7 +377,8 @@ object VirtualStorageMountManager {
                 RootAccess.execTimeout("${daemonMatches(existing)} && echo alive", 500)?.contains("alive") == true
             } catch (_: Exception) { true }
             if (alive) {
-                if (existing.accessOption != accessOption) {
+                if (existing.accessOption != accessOption ||
+                    (accessOption != null && accessLeases[existing.statusFile]?.stillValid() != true)) {
                     return Result.failure(IOException("Unmount before changing virtual mount access"))
                 }
                 Log.i(TAG, "Already mounted for $effectivePath at ${existing.mountPoint}")
@@ -414,7 +434,13 @@ object VirtualStorageMountManager {
         } catch (e: IOException) {
             return Result.failure(e)
         }
+        var registered = false
         try {
+            if (selection != null) {
+                accessLeases[status] = MountAccessLease(
+                    context.applicationContext, status, selection, checkNotNull(accessOption)
+                ) { revokeMount(status) }
+            }
             val isRo = requestedReadOnly ?: PreferenceHelper.isVolumeReadOnly(context, volumeGuid, originalPath ?: effectivePath)
             val roFlag = if (isRo) "ro" else "rw"
             val accessArg = accessOption?.let { " '$it'" }.orEmpty()
@@ -476,6 +502,7 @@ object VirtualStorageMountManager {
                     statusFile = status
                 )
                 activeMounts[effectivePath] = info
+                registered = true
                 if (!originalPath.isNullOrBlank()) {
                     activeMounts[originalPath] = info
                 }
@@ -496,6 +523,8 @@ object VirtualStorageMountManager {
             Log.e(TAG, "Virtual mount failed", e)
             LogFile.write("app", "VirtualStorageMount: exception mounting $effectivePath: ${e.message}")
             return Result.failure(e)
+        } finally {
+            if (!registered) closeLease(status)
         }
     }
 
@@ -525,6 +554,7 @@ object VirtualStorageMountManager {
             }
             Thread.sleep(100)
         }
+        closeLease(info.statusFile)
         val affectedPaths = mutableSetOf(devicePath, info.devicePath)
         activeMounts.entries.removeIf { entry ->
             val matches = entry.value === info
@@ -606,6 +636,7 @@ object VirtualStorageMountManager {
         } catch (e: Throwable) {
             Log.w(TAG, "unmount error", e)
         } finally {
+            closeLease(info?.statusFile)
             info?.statusFile?.delete()
             // Once FUSE stops, SAF must drop data cached before its last writes.
             val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }

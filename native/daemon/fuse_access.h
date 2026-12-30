@@ -14,8 +14,19 @@
 enum fuse_grant { GRANT_NONE, GRANT_READ, GRANT_WRITE };
 typedef struct {
     unsigned count;
+    int lease_fd;
+    pid_t owner;
     struct { uint32_t uid; enum fuse_grant grant; } entries[FUSE_MAX_GRANTS];
 } fuse_policy_t;
+
+/* The app owns a POSIX write lock on byte zero of this mount's private
+ * status file. Closing it or losing the process ends admission automatically.
+ * This does not write the status marker or interrupt outstanding file I/O. */
+static pid_t fuse_lease_owner(int fd) {
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = 1};
+    if (fd < 0 || fcntl(fd, F_GETLK, &lock) < 0 || lock.l_type != F_WRLCK) return -1;
+    return lock.l_pid;
+}
 
 /* Strictly increasing decimal UID:ro or UID:rw pairs. */
 static int parse_fuse_policy(fuse_policy_t *policy, const char *p) {
@@ -94,7 +105,10 @@ static int fuse_path_access(const fuse_policy_t *policy, const struct fuse_in_he
         return 0;
     }
     enum fuse_grant grant = fuse_grant_for(policy, in->uid);
-    return grant >= (write ? GRANT_WRITE : GRANT_READ) ? 0 : -EACCES;
+    if (grant < (write ? GRANT_WRITE : GRANT_READ)) return -EACCES;
+    if (in->uid && policy->owner && fuse_lease_owner(policy->lease_fd) != policy->owner)
+        return -EACCES;
+    return 0;
 }
 
 #endif
