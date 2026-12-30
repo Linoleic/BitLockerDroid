@@ -36,7 +36,7 @@ fun UnencryptedVolumeCard(
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
             .border(1.dp, outlineColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(modifier = Modifier.padding(if (isCompact) 12.dp else 18.dp)) {
             // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -44,7 +44,7 @@ fun UnencryptedVolumeCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(if (isCompact) 32.dp else 44.dp)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -78,7 +78,7 @@ fun UnencryptedVolumeCard(
                         text = "$partPrefix${volume.mountPath}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (isCompact) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -161,6 +161,7 @@ fun UnencryptedVolumeCard(
             ) {
                 AppButton(
                     onClick = onOpen,
+                    modifier = if (isCompact) Modifier.fillMaxWidth() else Modifier,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
                 ) {

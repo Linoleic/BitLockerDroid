@@ -74,7 +74,8 @@ fun DeviceGroupCard(
     var showCloseVolumesConfirm by remember(group.deviceKey) { mutableStateOf(false) }
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     val context = androidx.compose.ui.platform.LocalContext.current
-    val compactCards = remember(context) { PreferenceHelper.compactVolumeCards(context) }
+    val widthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val compactCards = remember(context, widthDp) { PreferenceHelper.compactVolumeCards(context, widthDp) }
     val diskOperation = remember(operationStates, group.physicalDiskPath) {
         operationStates.values
             .filter { it.diskPath == group.physicalDiskPath && it.outcome == VolumeOperationOutcome.RUNNING }
@@ -289,7 +290,7 @@ fun DeviceGroupCard(
                         }
                     }
                 } else {
-                    // Compact Portrait Layout (Small screens)
+                    // Keep capacity and partition count visible even on narrow phones.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -322,7 +323,7 @@ fun DeviceGroupCard(
                             Spacer(modifier = Modifier.height(2.dp))
                             val infoParts = buildList {
                                 if (group.physicalDiskPath.isNotBlank() && !group.physicalDiskPath.startsWith("storage:")) {
-                                    add(group.physicalDiskPath)
+                                    add(group.physicalDiskPath.removePrefix("/dev/block/"))
                                 }
                                 if (formattedCapacity != null) {
                                     add(formattedCapacity)
@@ -336,7 +337,7 @@ fun DeviceGroupCard(
                                     fontSize = 11.sp
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             UsbLinkStatus(group.physicalDiskPath)

@@ -203,7 +203,10 @@ fun SettingsTabContent(
             // Group 3: Personalization (Theme & Language)
             SettingsGroup(title = stringResource(R.string.settings_header_appearance)) {
                 val context = LocalContext.current
-                var compactCards by remember { mutableStateOf(PreferenceHelper.compactVolumeCards(context)) }
+                val widthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+                var compactCards by remember(context, widthDp) {
+                    mutableStateOf(PreferenceHelper.compactVolumeCards(context, widthDp))
+                }
                 SettingsSwitchItem(
                     title = stringResource(R.string.compact_volume_cards),
                     description = stringResource(R.string.compact_volume_cards_desc),

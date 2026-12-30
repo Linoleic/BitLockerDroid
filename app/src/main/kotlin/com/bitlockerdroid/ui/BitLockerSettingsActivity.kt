@@ -869,7 +869,9 @@ fun MainAppScreen(
     var credentialForPasswordDialog by remember { mutableStateOf<PreferenceHelper.SavedCredential?>(null) }
     var showConnectionAuthorizationDialog by rememberSaveable { mutableStateOf(false) }
     val authorization = rememberAuthorizationStatus(useRootAccess)
-    val compactHomeHeader = selectedTab == 0 && LocalConfiguration.current.screenWidthDp < 360
+    val configuration = LocalConfiguration.current
+    val compactHomeHeader = selectedTab == 0 &&
+        configuration.screenWidthDp < 420 * configuration.fontScale.coerceAtLeast(1f)
     val openConnectionAuthorization = {
         authorization.recheck()
         if (useRootAccess) onRefreshRootEnvironment()
@@ -906,7 +908,7 @@ fun MainAppScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (selectedTab == 0) {
+                            if (selectedTab == 0 && !compactHomeHeader) {
                                 Text(
                                     text = stringResource(R.string.app_subtitle),
                                     style = MaterialTheme.typography.labelSmall,
