@@ -120,6 +120,13 @@ fun UnlockedVolumeCard(
     ).joinToString(" · ")
     val access = stringResource(if (volume.supportsWrite && !readOnly) R.string.writable else R.string.read_only)
 
+    var showAccess by remember(volume.devicePath, volume.guid) { mutableStateOf(false) }
+    val accessKey = volume.guid?.let { guid ->
+        remember(guid) { runCatching { com.bitlockerdroid.service.VirtualMountIdentity.volumeKey(guid) }.getOrNull() }
+    }
+    if (showAccess && accessKey != null && isVirtualMountSupported && !isEjecting) {
+        MountAccessDialog(accessKey, displayName, vMount != null) { showAccess = false }
+    }
     val phone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
     val actions: @Composable () -> Unit = {
         if (!phone) HorizontalDivider(color = outlineColor.copy(alpha = 0.6f))
@@ -216,6 +223,12 @@ fun UnlockedVolumeCard(
                 }
                 if (showMenu && !isEjecting) {
                     DropdownMenu(expanded = true, onDismissRequest = { showMenu = false }) {
+                        if (isVirtualMountSupported && accessKey != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.mount_apps_title)) },
+                                onClick = { showMenu = false; showAccess = true }
+                            )
+                        }
                         if (condensed) {
                             if (isVirtualMountSupported && vMount == null) {
                                 DropdownMenuItem(

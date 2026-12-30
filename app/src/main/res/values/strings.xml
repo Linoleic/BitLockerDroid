@@ -670,4 +670,18 @@
     <string name="adb_unlock_request_message">An ADB client asks to unlock %1$s. Confirm to continue; the app will handle any saved credential locally.</string>
     <string name="adb_unlock_request_confirm">Confirm unlock</string>
     <string name="adb_unlock_request_dismiss">Dismiss</string>
+    <string name="mount_apps_title">Virtual mount access</string>
+    <string name="mount_apps_global">Share with all apps</string>
+    <string name="mount_apps_selected">Selected apps (%1$d/64)</string>
+    <string name="mount_apps_hint">Only controls direct file paths on this volume. SAF, network shares and existing open files are separate. Volume read-only mode takes priority.</string>
+    <string name="mount_apps_mounted">Unmount this volume before editing.</string>
+    <string name="mount_apps_search">Search apps or package names</string>
+    <string name="mount_apps_save">Save</string>
+    <string name="mount_apps_off">No access</string>
+    <string name="mount_apps_stale">App removed or changed. Remove this entry before selecting it again.</string>
+    <string name="mount_apps_remove">Remove</string>
+    <string name="mount_apps_error">Could not save. Check the mount and reopen the list to verify apps.</string>
+    <string name="mount_apps_bad">Saved permissions unreadable. Confirm reset to restore global sharing.</string>
+    <string name="mount_apps_reset">Restore global sharing? Other apps with storage access may read or change files on this volume.</string>
+    <string name="mount_apps_empty">No matching eligible launcher apps</string>
 </resources>

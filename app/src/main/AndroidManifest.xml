@@ -15,6 +15,10 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.google.android.documentsui" />
         <package android:name="com.android.documentsui" />
