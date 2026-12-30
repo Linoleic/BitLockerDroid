@@ -38,6 +38,17 @@ class VirtualMountIdentityTest {
         assertThrows(IllegalStateException::class.java) { saved.resolve { error("package missing") } }
     }
 
+    @Test fun editorRequiresReselectionForMissingOrReinstalledApps() {
+        val updated = selection.copy(permissions = selection.permissions.mapValues { READ_ONLY })
+        assertTrue(updated.staleApps(selection.identities).isEmpty())
+        assertEquals(setOf("org.reader"), updated.staleApps(mapOf("org.editor" to editor)))
+        val replaced = reader.copy(firstInstall = 946L)
+        assertEquals(setOf("org.reader"), updated.staleApps(selection.identities + ("org.reader" to replaced)))
+        assertThrows(IllegalArgumentException::class.java) {
+            updated.resolve { if (it == "org.editor") MountApp(10001, editor) else MountApp(10002, replaced) }
+        }
+    }
+
     @Test fun corruptPolicyCannotBecomeGlobalOrSilentlyDropAnEntry() {
         val valid = selection.encode()
         for (bad in listOf("", "org.editor", "$valid\n$valid", valid.replace("READ_ONLY", "any"),

@@ -25,6 +25,10 @@ internal data class MountSelection(
         require(permissions.keys.all { it.matches(Regex("[a-zA-Z0-9_.]+")) })
     }
 
+    /** Editing another row must never renew a stale grant. */
+    fun staleApps(current: Map<String, MountAppIdentity>): Set<String> =
+        identities.keys.filterTo(mutableSetOf()) { identities[it] != current[it] }
+
     fun resolve(lookup: (String) -> MountApp): String =
         checkNotNull(VirtualMountAccess.option(permissions) { name ->
             val current = lookup(name)

@@ -231,12 +231,13 @@ object VirtualStorageMountManager {
 
     /** Require a separate, explicit reset to return a protected volume to global sharing. */
     @Synchronized
-    fun setAppAccess(context: Context, volumeGuid: String, grants: Map<String, VirtualMountPermission>?) {
+    internal fun setAppAccess(context: Context, volumeGuid: String, selection: MountSelection?) {
         val guid = VirtualMountIdentity.volumeKey(volumeGuid)
         check(activeMounts.values.none { it.volumeGuid.equals(guid, ignoreCase = true) }) {
             "Unmount before changing virtual mount access"
         }
-        VirtualMountIdentity.save(context, guid, grants?.let { VirtualMountIdentity.capture(context, it) })
+        selection?.resolve { VirtualMountIdentity.lookup(context, it) }
+        VirtualMountIdentity.save(context, guid, selection)
     }
 
     // Tracked results can outlive their daemon. Check its per-mount argument again
