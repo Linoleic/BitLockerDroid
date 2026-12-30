@@ -120,6 +120,63 @@ fun UnlockedVolumeCard(
     ).joinToString(" · ")
     val access = stringResource(if (volume.supportsWrite && !readOnly) R.string.writable else R.string.read_only)
 
+    val phone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+    val actions: @Composable () -> Unit = {
+        if (!phone) HorizontalDivider(color = outlineColor.copy(alpha = 0.6f))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (!phone && isCompact && !condensed) 2 else 4,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            TextButton(
+                onClick = { detailsExpanded = !detailsExpanded },
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) {
+                Text(stringResource(R.string.hardware_details_title))
+                Icon(
+                    if (detailsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = stringResource(if (detailsExpanded) R.string.collapse else R.string.expand),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            if (!condensed && !phone) {
+                TextButton(onClick = onBenchmarkClick, enabled = !isEjecting) {
+                    Text(stringResource(R.string.benchmark_btn))
+                }
+            }
+            AppButton(
+                onClick = onClose,
+                enabled = !isEjecting,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.primary,
+                borderColor = outlineColor
+            ) {
+                if (isEjecting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(if (operation?.kind == VolumeOperationKind.EJECT) R.string.safe_ejecting else R.string.volume_closing))
+                } else {
+                    Text(stringResource(R.string.volume_close_single_button))
+                }
+            }
+            AppButton(
+                onClick = onOpen,
+                enabled = !isEjecting,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(stringResource(R.string.open))
+            }
+        }
+        if (detailsExpanded) {
+            if (condensed) VolumeIdentifiers(volume)
+            VolumeDetails(volume)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -191,6 +248,8 @@ fun UnlockedVolumeCard(
                                     setReadOnly(!readOnly)
                                 }
                             )
+                        }
+                        if (condensed || phone) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.benchmark_btn)) },
                                 onClick = {
@@ -218,6 +277,7 @@ fun UnlockedVolumeCard(
                 }
             }
         }
+        if (phone) actions()
         if (condensed) {
             val summary = listOf(partition, volume.fsType, volume.cipher, access)
                 .filter { it.isNotBlank() }.joinToString(" · ")
@@ -336,59 +396,7 @@ fun UnlockedVolumeCard(
             )
         }
 
-        HorizontalDivider(color = outlineColor.copy(alpha = 0.6f))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            maxItemsInEachRow = if (isCompact && !condensed) 2 else 4,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            TextButton(
-                onClick = { detailsExpanded = !detailsExpanded },
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Text(stringResource(R.string.hardware_details_title))
-                Icon(
-                    if (detailsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = stringResource(if (detailsExpanded) R.string.collapse else R.string.expand),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            if (!condensed) {
-                TextButton(onClick = onBenchmarkClick, enabled = !isEjecting) {
-                    Text(stringResource(R.string.benchmark_btn))
-                }
-            }
-            AppButton(
-                onClick = onClose,
-                enabled = !isEjecting,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.primary,
-                borderColor = outlineColor
-            ) {
-                if (isEjecting) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(if (operation?.kind == VolumeOperationKind.EJECT) R.string.safe_ejecting else R.string.volume_closing))
-                } else {
-                    Text(stringResource(R.string.volume_close_single_button))
-                }
-            }
-            AppButton(
-                onClick = onOpen,
-                enabled = !isEjecting,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(stringResource(R.string.open))
-            }
-        }
-        if (detailsExpanded) {
-            if (condensed) VolumeIdentifiers(volume)
-            VolumeDetails(volume)
-        }
+        if (!phone) actions()
     }
 }
 

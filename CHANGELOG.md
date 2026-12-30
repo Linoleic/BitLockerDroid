@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
+- 手机默认使用紧凑卷卡片，打开文件和关闭卷移至卡片顶部。已有布局偏好保留。
 - 免 Root 模式下通过系统文件选择器向 NTFS 写入大文件时，写入批次最高增至 4 MiB。内存紧张或并发写入时使用较小批次。
 - FAT32 和 exFAT 更新至 FatFs R0.16 补丁 2，NTFS 更新至 libntfs-3g 2026.12.17。
 - 系统挂载卷显示文件系统和挂载状态，支持直接在系统文件管理器中打开对应卷。
@@ -45,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- Phones default to compact volume cards and show Open and Close near the top. Existing layout preferences are preserved.
 - Non-root NTFS writes through Android's Storage Access Framework now use batches up to 4 MiB for large files, with smaller batches under memory pressure or during concurrent writes.
 - Updated FatFs to R0.16 patch 2 for FAT32 and exFAT, and libntfs-3g to 2026.12.17 for NTFS.
 - System-mounted volumes show their file system and mount status and open directly in the system file manager.
