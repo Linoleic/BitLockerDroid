@@ -210,6 +210,16 @@ object VirtualStorageMountManager {
 
     fun getAllMounts(): List<VirtualMountInfo> = activeMounts.values.toList()
 
+    /** Require a separate, explicit reset to return a protected volume to global sharing. */
+    @Synchronized
+    fun setAppAccess(context: Context, volumeGuid: String, grants: Map<String, VirtualMountPermission>?) {
+        val guid = VirtualMountIdentity.volumeKey(volumeGuid)
+        check(activeMounts.values.none { it.volumeGuid.equals(guid, ignoreCase = true) }) {
+            "Unmount before changing virtual mount access"
+        }
+        VirtualMountIdentity.save(context, guid, grants?.let { VirtualMountIdentity.capture(context, it) })
+    }
+
     // Tracked results can outlive their daemon. Check its per-mount argument again
     // in the same shell before signalling a potentially recycled process ID.
     private fun daemonMatches(info: VirtualMountInfo): String {
@@ -329,13 +339,14 @@ object VirtualStorageMountManager {
         // DislockerCore.open, so validate here, at the choke point.
         DevicePathSecurity.requireValid(effectivePath)
 
+        val selection: MountSelection?
         val accessOption = try {
-            VirtualMountAccess.option(appAccess) { name ->
-                val pkg = context.packageManager.getPackageInfo(name, 0)
-                @Suppress("DEPRECATION")
-                require(pkg.sharedUserId == null) { "Shared application UIDs are unsupported" }
-                requireNotNull(pkg.applicationInfo).uid
+            val saved = VirtualMountIdentity.load(context, volumeGuid)
+            require(saved == null || appAccess == null || appAccess == saved.permissions) {
+                "Cannot override saved application access during mount"
             }
+            selection = saved ?: appAccess?.let { VirtualMountIdentity.capture(context, it) }
+            selection?.resolve { VirtualMountIdentity.lookup(context, it) }
         } catch (e: Exception) {
             return Result.failure(e)
         }
