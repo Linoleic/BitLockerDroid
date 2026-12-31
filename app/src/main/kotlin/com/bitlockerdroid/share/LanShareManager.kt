@@ -6,6 +6,9 @@ import android.os.Build
 import android.util.Log
 import com.bitlockerdroid.R
 import com.bitlockerdroid.service.DislockerCore
+import com.bitlockerdroid.service.ProcessSessionTransition
+import com.bitlockerdroid.service.SessionTransitionGate
+import com.bitlockerdroid.service.UnlockManager
 import com.bitlockerdroid.service.VirtualStorageMountManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,8 +82,20 @@ object LanShareManager {
         _shareStates.value = updated
     }
 
-    @Synchronized
     fun startSharing(context: Context, config: LanShareConfig, core: DislockerCore): LanShareState {
+        fun unavailable() = buildFailureState(config, context.getString(R.string.benchmark_session_lost))
+        return when (val admission = ProcessSessionTransition.gate.admit {
+            // The start request may have been queued before a disconnect and path reuse.
+            if (UnlockManager.get(config.devicePath) !== core || core.isClosed) unavailable()
+            else startAdmitted(context, config, core)
+        }) {
+            is SessionTransitionGate.Admission.Accepted -> admission.value
+            SessionTransitionGate.Admission.Rejected -> unavailable()
+        }
+    }
+
+    @Synchronized
+    private fun startAdmitted(context: Context, config: LanShareConfig, core: DislockerCore): LanShareState {
         val guid = config.volumeGuid
 
         // Security guard: an authenticated share must never run with an empty password
@@ -166,7 +181,7 @@ object LanShareManager {
         if (activeServers.isEmpty()) {
             if (context !is LanShareService) {
                 val serviceIntent = Intent(context, LanShareService::class.java).apply {
-                    action = LanShareService.ACTION_STOP_ALL
+                    action = LanShareService.ACTION_STOP_IF_IDLE
                 }
                 context.startService(serviceIntent)
             }
@@ -257,7 +272,7 @@ object LanShareManager {
         if (app != null && wasActive && context !is LanShareService) {
             try {
                 val serviceIntent = Intent(app, LanShareService::class.java).apply {
-                    action = LanShareService.ACTION_STOP_ALL
+                    action = LanShareService.ACTION_STOP_IF_IDLE
                 }
                 app.startService(serviceIntent)
             } catch (e: Exception) {

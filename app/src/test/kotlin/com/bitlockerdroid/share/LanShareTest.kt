@@ -5,6 +5,25 @@ import org.junit.Test
 
 class LanShareTest {
 
+    @Test fun delayedCleanupCannotStopANewShare() {
+        var active = true
+        var dismissed = false
+        fun receive(action: String) = handleShareStop(action, { active }, { active = false }, { dismissed = true })
+        receive(LanShareService.ACTION_STOP_IF_IDLE)
+        assertTrue(active)
+        assertFalse(dismissed)
+        receive(LanShareService.ACTION_STOP_ALL)
+        assertFalse(active)
+        assertTrue(dismissed)
+    }
+
+    @Test fun idleCleanupOnlyDismissesTheService() {
+        var dismissed = false
+        handleShareStop(LanShareService.ACTION_STOP_IF_IDLE, { false }, { fail() }, { dismissed = true })
+        assertTrue(dismissed)
+    }
+
+
     @Test
     fun testWebDavXmlEscaping() {
         val raw = "Files & \"Photos\" <2026> 'Summer'"

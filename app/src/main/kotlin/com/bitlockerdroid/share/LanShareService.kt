@@ -24,6 +24,7 @@ class LanShareService : Service() {
 
         const val ACTION_START_SHARING = "com.bitlockerdroid.action.START_SHARING"
         const val ACTION_STOP_SHARING = "com.bitlockerdroid.action.STOP_SHARING"
+        const val ACTION_STOP_IF_IDLE = "com.bitlockerdroid.action.STOP_SHARE_SERVICE_IF_IDLE"
         const val ACTION_STOP_ALL = "com.bitlockerdroid.action.STOP_ALL_SHARING"
         const val ACTION_UPDATE_NOTIFICATION = "com.bitlockerdroid.action.UPDATE_SHARE_NOTIFICATION"
 
@@ -107,9 +108,9 @@ class LanShareService : Service() {
                     dismissNotificationAndStop()
                 }
             }
-            ACTION_STOP_ALL -> {
-                LanShareManager.stopAllServersDirectly()
-                dismissNotificationAndStop()
+            ACTION_STOP_ALL, ACTION_STOP_IF_IDLE -> synchronized(LanShareManager) {
+                handleShareStop(action, LanShareManager::hasActiveServers,
+                    LanShareManager::stopAllServersDirectly, ::dismissNotificationAndStop)
             }
         }
 
@@ -217,4 +218,13 @@ class LanShareService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
+}
+
+/** Manager cleanup has already stopped the old servers. Only the notification's
+ * explicit stop action may also close shares started before delivery. */
+internal fun handleShareStop(
+    action: String, active: () -> Boolean, stopAll: () -> Unit, dismiss: () -> Unit
+) {
+    if (action == LanShareService.ACTION_STOP_ALL) stopAll()
+    if (!active()) dismiss()
 }
