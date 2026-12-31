@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
+- 局域网 Web 页面在手机上分行显示文件名、大小和下载按钮，长路径自动换行。桌面端保留表格。
 - 手机默认使用紧凑卷卡片，保留已有布局偏好。常用操作移至顶部，卷标识符收进详情。多分区磁盘可按分区切换查看。
 - 免 Root 模式下通过系统文件选择器向 NTFS 写入大文件时，写入批次最高增至 4 MiB。内存紧张或并发写入时使用较小批次。
 - FAT32 和 exFAT 更新至 FatFs R0.16 补丁 2，NTFS 更新至 libntfs-3g 2026.12.17。
@@ -49,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- On phones, the LAN web portal shows file sizes and download buttons below filenames and wraps long paths. Desktop browsers keep the table layout.
 - Phones default to compact cards and keep existing layout preferences. Common actions appear at the top, with identifiers under Details. A partition picker lets you focus on one partition at a time.
 - Non-root NTFS writes through Android's Storage Access Framework now use batches up to 4 MiB for large files, with smaller batches under memory pressure or during concurrent writes.
 - Updated FatFs to R0.16 patch 2 for FAT32 and exFAT, and libntfs-3g to 2026.12.17 for NTFS.
