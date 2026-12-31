@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 短屏下为 S.M.A.R.T.、连接授权和诊断弹窗留出更多阅读空间。修复确认页可滚动查看全部错误。
 - 修复 Root 虚拟挂载下重命名文件夹后，已打开的子文件可能无法继续读写的问题。
 - 修复 NTFS 目录索引写入失败后仍可能提示成功、文件大小显示过时的问题。设备恢复后可再次同步。
 - NTFS 文件扩展后及时同步文件长度和空间映射，降低写入返回后应用意外退出导致文件无法完整读取的风险。
@@ -56,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Short screens show more of the S.M.A.R.T., connection and diagnostics dialogs. You can scroll through all errors before confirming a repair.
 - Fixed reads and writes to open files after renaming their parent directory on a Root virtual mount.
 - Fixed NTFS directory index errors being reported as success and leaving file sizes out of date. Sync can retry after the device recovers.
 - Sync NTFS file size and allocation metadata after extending a file to reduce the risk of unreadable data if the app exits after a write returns.
