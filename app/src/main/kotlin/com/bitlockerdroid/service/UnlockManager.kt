@@ -630,6 +630,10 @@ object UnlockManager {
      */
     fun safeEject(devicePath: String): Result<EjectResult> = try {
         ProcessSessionTransition.gate.withAdmissionsPaused {
+            if (devicePath.startsWith("/dev/block/")) {
+                check(PreferenceHelper.useRootAccess) { "Root access required" }
+                VirtualStorageMountManager.refreshForHandoff(DeviceIdentity.resolveParentDiskNode(devicePath))
+            }
             closeVolume(devicePath, stopPhysicalDisk = true, postEjectNotification = true)
                 .map { it ?: throw IllegalStateException("Safe eject did not produce a result") }
         }
@@ -743,6 +747,10 @@ object UnlockManager {
                         otherPath != devicePath && com.bitlockerdroid.util.DeviceIdentity.resolveParentDiskNode(otherPath) == parentDisk
                     }
 
+                    if (!hasOtherBitLockerSessions && parentDisk.startsWith("/dev/block/")) {
+                        progress.stage(VolumeOperationStage.UNMOUNTING)
+                        VirtualStorageMountManager.finishHandoff(parentDisk)
+                    }
                     if (!hasOtherBitLockerSessions && systemEject != null) {
                         progress.stage(VolumeOperationStage.RELEASING_SYSTEM_VOLUMES)
                         systemEject.release { id, uuid ->
@@ -889,7 +897,16 @@ object UnlockManager {
 
     /** Safely ejects all active unlocked BitLocker volumes. */
     fun safeEjectAll(): List<Result<EjectResult>> {
-        val paths = synchronized(lock) { sessions.keys.toList() }
+        val paths = try {
+            ProcessSessionTransition.gate.withAdmissionsPaused {
+                val mounted = if (PreferenceHelper.useRootAccess) {
+                    VirtualStorageMountManager.refreshForHandoff(null).map { it.devicePath }
+                } else emptyList()
+                synchronized(lock) { sessions.keys.toList() } + mounted
+            }
+        } catch (e: Exception) {
+            return listOf(Result.failure(e))
+        }
         return DeviceEjection.ejectAll(paths, DeviceIdentity::resolveParentDiskNode, ::safeEjectDevice)
     }
 
@@ -1001,6 +1018,7 @@ object UnlockManager {
                 }
                 val systemEject = if (parent.startsWith("usb://")) null else {
                     check(PreferenceHelper.useRootAccess && RootAccess.hasSu()) { "Root access required" }
+                    VirtualStorageMountManager.refreshForHandoff(parent)
                     SystemVolumeManager(RootSystemVolumeBackend(parent))
                 }
                 DeviceEjection.eject(
@@ -1032,6 +1050,13 @@ object UnlockManager {
             check(UsbTakeover.state.value.phase == UsbTakeover.Phase.IDLE) { "Return the USB disk first" }
             // Validate ADB scope after blocking new sessions, before closing any volume.
             beforeClose()
+            val root = PreferenceHelper.useRootAccess
+            val independent = if (root) {
+                VirtualStorageMountManager.refreshForHandoff(null).map { it.devicePath }
+            } else {
+                check(VirtualStorageMountManager.getAllMounts().isEmpty()) { "Virtual mounts remain active" }
+                emptyList()
+            }
             // A mode change hands disks to another backend; STOP UNIT
             // and disk offlining belong only to an explicit user eject.
             val paths = synchronized(lock) { sessions.keys.toList() }
@@ -1039,11 +1064,12 @@ object UnlockManager {
                 closeVolume(it, stopPhysicalDisk = false, postEjectNotification = false).getOrThrow()
             }
             check(synchronized(lock) { sessions.isEmpty() }) { "Volume sessions remain open" }
-            if (PreferenceHelper.useRootAccess && !targetRoot) {
+            val remaining = if (root) VirtualStorageMountManager.finishHandoff(null) else emptyList()
+            if (root && !targetRoot) {
                 // closeVolume returns closed volumes to detected. Include those on retry
                 // even if an earlier switch closed every session before a sync failed.
                 val blockPaths = synchronized(lock) { detected.keys.filter { it.startsWith("/dev/block/") }.toSet() }
-                val disks = blockPaths.map(DeviceIdentity::resolveParentDiskNode).distinct()
+                val disks = (blockPaths + independent + remaining).map(DeviceIdentity::resolveParentDiskNode).distinct()
                 val context = com.bitlockerdroid.util.ContextProvider.app
                 val snapshot = UsbMountSnapshot.read(context)
                 SystemDiskInventory.rememberBeforeSwitch(context, snapshot, blockPaths, unencryptedVolumes)
@@ -1070,7 +1096,6 @@ object UnlockManager {
             com.bitlockerdroid.util.ContextProvider.app?.let { app ->
                 com.bitlockerdroid.share.LanShareManager.stopAll(app)
             }
-            VirtualStorageMountManager.unmountAll()
             Unit
         }
         Result.success(Unit)

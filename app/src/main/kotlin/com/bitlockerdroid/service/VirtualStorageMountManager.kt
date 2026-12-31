@@ -185,7 +185,7 @@ object VirtualStorageMountManager {
         recoverDisconnectedMounts()
         try {
             val output = RootAccess.execTimeout(
-                "su -c 'for pid in \$(pidof bitlocker_fuse 2>/dev/null); do tr \"\\0\" \" \" < /proc/\$pid/cmdline 2>/dev/null; echo \" PID=\$pid\"; done'",
+                "su -c 'for pid in \$(pidof bitlocker_fuse libbitlocker_fuse.so 2>/dev/null); do tr \"\\0\" \" \" < /proc/\$pid/cmdline 2>/dev/null; echo \" PID=\$pid\"; done'",
                 2000
             ) ?: return
 
@@ -199,7 +199,7 @@ object VirtualStorageMountManager {
                 val pid = pidStr.toIntOrNull() ?: continue
                 runningPids.add(pid)
                 val cmdPart = trimmed.substringBefore("PID=").trim()
-                val tokens = cmdPart.split(" ")
+                val tokens = FuseHandoff.daemonArgs(cmdPart)
                 // Usage: <daemon> <dev_path> <offset> <key_type> - <mountpoint>
                 if (tokens.size >= 6) {
                     val devPath = tokens[1]
@@ -571,6 +571,32 @@ object VirtualStorageMountManager {
         }
     }
 
+    /** Called under the session admission gate, before closing backing sessions. */
+    @Synchronized
+    internal fun refreshForHandoff(disk: String?): List<VirtualMountInfo> {
+        val mounts = FuseHandoff.inventory(
+            RootAccess.exec(FuseHandoff.command), ContextProvider.app.noBackupFilesDir,
+            activeMounts.values, disk, DeviceIdentity::resolveParentDiskNode
+        )
+        val additions = mounts.filter { it !in activeMounts.values }
+        if (additions.any { activeMounts.containsKey(it.devicePath) }) {
+            throw IOException("Virtual mount alias changed")
+        }
+        for (mount in additions) {
+            val guid = UnlockManager.getGuidForPath(mount.devicePath)
+            activeMounts[mount.devicePath] = if (guid == null) mount else mount.copy(volumeGuid = guid)
+        }
+        if (additions.isNotEmpty()) notifyStateChanged()
+        return mounts.map { activeMounts[it.devicePath] ?: throw IOException("Virtual mount changed") }
+    }
+
+    /** Includes daemons which outlived the app process and have no unlocked session. */
+    @Synchronized
+    internal fun finishHandoff(disk: String?): List<String> = FuseHandoff.closeRemaining(
+        inventory = { refreshForHandoff(disk) },
+        close = { unmountChecked(it.devicePath, it) }
+    )
+
     /** Safe-eject variant: keep tracking a daemon that has not confirmed its exit. */
     @Synchronized
     fun unmountChecked(devicePath: String, expected: VirtualMountInfo? = null) {
@@ -582,8 +608,11 @@ object VirtualStorageMountManager {
         // Normal umount rejects busy files and lets the kernel close /dev/fuse.
         // Do not interrupt in-flight requests or the daemon's final metadata sync.
         val detached = RootAccess.exec(
-            "su -M -c 'grep -Fq \" ${info.mountPoint} \" /proc/mounts; " +
-                "case \$? in 0) umount \"${info.mountPoint}\";; 1) exit 0;; *) exit 1;; esac'"
+            "su -M -c 'rows=\$(grep -F \" ${info.mountPoint} \" /proc/mounts); " +
+                "case \$? in 1) exit 0;; 0) ;; *) exit 1;; esac; " +
+                "test \"\$(echo \"\$rows\" | wc -l)\" -eq 1 || exit 1; " +
+                "case \"\$rows\" in \"bitlocker ${info.mountPoint} fuse \"*) ;; *) exit 1;; esac; " +
+                "${daemonMatches(info)} && umount \"${info.mountPoint}\"'"
         )
         if (detached?.first != 0) throw IOException("Could not detach the virtual mount")
         val deadline = android.os.SystemClock.elapsedRealtime() + 8000
