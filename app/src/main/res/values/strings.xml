@@ -3,10 +3,10 @@
     <string name="unlock_title">Unlock BitLocker Drive</string>
     <string name="settings_title">BitUnlocker</string>
     <string name="password_hint">BitLocker password</string>
-    <string name="recovery_key_hint">48-digit recovery key (XXXXXX-XXXXXX-…-XXXXXX)</string>
+    <string name="recovery_key_hint">48-digit recovery key</string>
     <string name="remember_password">Remember password on this device</string>
     <string name="auto_unlock">Auto-unlock</string>
-    <string name="use_recovery_key">Use recovery key instead</string>
+    <string name="use_recovery_key">Recovery key</string>
     <string name="unlock_prompt">This drive is BitLocker-encrypted.\n\nDevice: %1$s</string>
     <string name="unlock_action">Unlock</string>
     <string name="password_required">Please enter a password or recovery key</string>
@@ -33,7 +33,7 @@
     <string name="open_failed">Cannot open this volume</string>
     <string name="locked">Volume locked</string>
     <string name="scan">Scan</string>
-    <string name="use_password">Use password</string>
+    <string name="use_password">Password</string>
     <string name="unlocked_volumes_header">Unlocked volumes</string>
     <string name="scanning">Scanning devices…</string>
     <string name="scan_completed">Scan completed, %1$d BitLocker volumes found</string>

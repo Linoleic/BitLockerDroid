@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -187,7 +188,7 @@ private data class UnlockDialogTarget(
     val generation: Long
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun UnlockDialogScreen(
     devicePath: String,
@@ -336,9 +337,12 @@ fun UnlockDialogScreen(
         }
     }
 
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp < 420 || config.fontScale >= 1.3f || config.screenHeightDp < 400
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .background(Color.Black.copy(alpha = 0.5f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -349,8 +353,8 @@ fun UnlockDialogScreen(
     ) {
         Card(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
                 .widthIn(max = 460.dp)
+                .fillMaxWidth(if (compact) 0.96f else 0.92f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -364,32 +368,33 @@ fun UnlockDialogScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .padding(24.dp)
+                    .padding(if (compact) 16.dp else 24.dp)
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Header Icon
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(56.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(28.dp)
-                        )
+                if (!compact) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
 
                 // Title
                 Text(
                     text = stringResource(R.string.unlock_title),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -399,9 +404,9 @@ fun UnlockDialogScreen(
                 // Friendly Device Badge (Never raw kernel node)
                 val devInfo = preflight?.devInfo
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -574,7 +579,7 @@ fun UnlockDialogScreen(
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isUnlocking) { triggerSavedCredentialUnlock() }
+                            .clickable(enabled = !isUnlocking, role = androidx.compose.ui.semantics.Role.Button) { triggerSavedCredentialUnlock() }
                     ) {
                         Row(
                             modifier = Modifier
@@ -627,21 +632,23 @@ fun UnlockDialogScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            FilledTonalButton(
-                                onClick = { triggerSavedCredentialUnlock() },
-                                enabled = !isUnlocking,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (vaultProtected) R.string.biometric_quick_unlock_action
-                                        else R.string.saved_credential_quick_unlock_action
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
+                            if (!compact) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                FilledTonalButton(
+                                    onClick = { triggerSavedCredentialUnlock() },
+                                    enabled = !isUnlocking,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (vaultProtected) R.string.biometric_quick_unlock_action
+                                            else R.string.saved_credential_quick_unlock_action
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
                         }
                     }
@@ -794,10 +801,10 @@ fun UnlockDialogScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // Action Buttons
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TextButton(
                         onClick = onDismiss,
