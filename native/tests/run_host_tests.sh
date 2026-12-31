@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Run these regression tests on a Linux host without a disk or image.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+sh tests/fuse_recovery_test.sh
 compiler=${CC:-cc}
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/bitlockerdroid-native.XXXXXX")
 binaries=()
