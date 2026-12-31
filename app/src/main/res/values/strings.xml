@@ -687,4 +687,8 @@
     <string name="mount_apps_count">Only %1$d apps</string>
     <string name="mount_apps_invalid">Access invalid · Review apps</string>
     <string name="mount_apps_pending">Virtual mount · %1$s</string>
+    <string name="phone_all_partitions">All partitions (%1$d)</string>
+    <string name="phone_choose_partition">Choose partition</string>
+    <string name="phone_previous_partition">Previous partition</string>
+    <string name="phone_next_partition">Next partition</string>
 </resources>

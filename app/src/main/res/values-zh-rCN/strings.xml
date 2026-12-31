@@ -687,4 +687,8 @@
     <string name="mount_apps_count">仅限 %1$d 个应用</string>
     <string name="mount_apps_invalid">授权失效，点击检查</string>
     <string name="mount_apps_pending">虚拟挂载 · %1$s</string>
+    <string name="phone_all_partitions">全部分区（%1$d）</string>
+    <string name="phone_choose_partition">选择分区</string>
+    <string name="phone_previous_partition">上一个分区</string>
+    <string name="phone_next_partition">下一个分区</string>
 </resources>

@@ -542,7 +542,7 @@ fun DeviceGroupCard(
                             val shareState = shareStates[effectiveShareGuid]
 
                             UnlockedVolumeCard(
-                                condensed = selection == null && compactCards,
+                                condensed = compactCards && (selection == null || widthDp < 600),
                                 volume = volume,
                                 vMount = vMount,
                                 shareState = shareState,

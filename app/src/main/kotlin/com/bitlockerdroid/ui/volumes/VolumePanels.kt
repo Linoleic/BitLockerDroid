@@ -8,10 +8,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +59,19 @@ internal fun VolumePanels(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val compactWidth = 600.dp * fontScale
+        if (LocalConfiguration.current.screenWidthDp < 600 && group.totalVolumeCount > 1) {
+            val rows = partitionRows(group, activeMounts, shareStates)
+            var focus by rememberSaveable(group.deviceKey) { mutableStateOf<String?>(null) }
+            val position = rows.indexOfFirst { it.id == focus }
+            LaunchedEffect(position, focus) {
+                if (position < 0) focus = null
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PhonePartitionPicker(rows, position) { focus = it }
+                content(rows.getOrNull(position)?.id, true)
+            }
+            return@BoxWithConstraints
+        }
         if (maxWidth < 808.dp || group.totalVolumeCount < 2) {
             val compact = maxWidth < compactWidth
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -90,6 +106,59 @@ internal fun VolumePanels(
                 content(selected.id, compactDetail)
             }
         }
+    }
+}
+
+@Composable
+private fun PhonePartitionPicker(rows: List<PartitionRow>, position: Int, select: (String?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val current = rows.getOrNull(position)
+    val all = stringResource(R.string.phone_all_partitions, rows.size)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (current != null) {
+            IconButton(enabled = position > 0, onClick = { select(rows[position - 1].id) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.phone_previous_partition))
+            }
+        }
+        FilledTonalButton(
+            onClick = { choosing = true },
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp)
+        ) {
+            Text(current?.title ?: all, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (current != null) Text("${position + 1}/${rows.size}", style = MaterialTheme.typography.labelMedium)
+            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.phone_choose_partition))
+        }
+        if (current != null) {
+            IconButton(enabled = position < rows.lastIndex, onClick = { select(rows[position + 1].id) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.phone_next_partition))
+            }
+        }
+    }
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text(stringResource(R.string.phone_choose_partition)) },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    rows.forEach { row ->
+                        key(row.id) {
+                            PartitionChoice(row, row.id == current?.id) {
+                                choosing = false
+                                select(row.id)
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosing = false; select(null) }) { Text(all) }
+            }
+        )
     }
 }
 
