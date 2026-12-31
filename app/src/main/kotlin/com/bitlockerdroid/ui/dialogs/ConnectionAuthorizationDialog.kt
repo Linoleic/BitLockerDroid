@@ -1,8 +1,6 @@
 package com.bitlockerdroid.ui.dialogs
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -18,6 +16,7 @@ import com.bitlockerdroid.ui.authorizationLabel
 import com.bitlockerdroid.util.RootAccess
 import com.bitlockerdroid.service.UsbTakeover
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectionAuthorizationDialog(
     useRootAccess: Boolean,
@@ -33,12 +32,12 @@ internal fun ConnectionAuthorizationDialog(
 ) {
     val takeover by UsbTakeover.state.collectAsState()
     val takeoverBusy = takeover.phase != UsbTakeover.Phase.IDLE
-    AlertDialog(
+    AdaptiveAlertDialog(
         onDismissRequest = onDismiss,
+        bodyLimit = 480.dp,
         title = { Text(stringResource(R.string.connection_authorization_title)) },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val needsAccess = status.state == AuthorizationState.REQUIRED || status.state == AuthorizationState.ERROR
@@ -74,7 +73,7 @@ internal fun ConnectionAuthorizationDialog(
                     }
                 }
                 Text(stringResource(R.string.connection_mode_label), style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilterChip(
                         selected = !useRootAccess,
                         enabled = !takeoverBusy,

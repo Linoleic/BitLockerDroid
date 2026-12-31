@@ -1,9 +1,7 @@
 package com.bitlockerdroid.ui.dialogs
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
@@ -34,7 +32,7 @@ fun SystemDiagnosticsDialog(
 ) {
     val selinuxStatus = RootAccess.getSelinuxStatus()
 
-    AlertDialog(
+    AdaptiveAlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
@@ -56,75 +54,52 @@ fun SystemDiagnosticsDialog(
                 }
             }
         },
-        title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = stringResource(R.string.settings_header_diag),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.settings_view_log_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
+        title = { Text(stringResource(R.string.settings_header_diag)) },
+        bodyLimit = 560.dp,
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 560.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                SettingsGroup(
-                    title = stringResource(R.string.settings_header_diag)
-                ) {
-                    SettingsStatusItem(
-                        title = stringResource(R.string.settings_selinux_status),
-                        description = "SELinux: $selinuxStatus",
-                        badgeText = selinuxStatus,
-                        badgeColor = if (selinuxStatus == "Enforcing") SuccessGreen else MaterialTheme.colorScheme.tertiary
-                    )
+            SettingsGroup {
+                SettingsStatusItem(
+                    title = stringResource(R.string.settings_selinux_status),
+                    description = "SELinux: $selinuxStatus",
+                    badgeText = selinuxStatus,
+                    badgeColor = if (selinuxStatus == "Enforcing") SuccessGreen else MaterialTheme.colorScheme.tertiary
+                )
 
-                    val isHwCryptoSupported = androidx.compose.runtime.remember {
-                        try {
-                            com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesSupported()
-                        } catch (_: Throwable) { false }
-                    }
-                    val cpuArch = androidx.compose.runtime.remember {
-                        android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    )
-
-                    SettingsStatusItem(
-                        title = stringResource(R.string.settings_hw_crypto_status),
-                        description = "ABI: $cpuArch · " + if (isHwCryptoSupported) "ARMv8 CE (HWCAP_AES + SHA2)" else "软件模式 (无硬件加速)",
-                        badgeText = if (isHwCryptoSupported) stringResource(R.string.settings_hw_crypto_active) else stringResource(R.string.settings_hw_crypto_unsupported),
-                        badgeColor = if (isHwCryptoSupported) SuccessGreen else MaterialTheme.colorScheme.outline
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    )
-
-                    SettingsClickableItem(
-                        title = stringResource(R.string.log_title),
-                        description = stringResource(R.string.settings_view_log_desc),
-                        badgeText = stringResource(R.string.settings_view_log_badge),
-                        onClick = {
-                            onDismiss()
-                            onOpenLog()
-                        }
-                    )
+                val isHwCryptoSupported = androidx.compose.runtime.remember {
+                    try {
+                        com.bitlockerdroid.util.NativeBridge.nativeIsHardwareAesSupported()
+                    } catch (_: Throwable) { false }
                 }
+                val cpuArch = androidx.compose.runtime.remember {
+                    android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
+
+                SettingsStatusItem(
+                    title = stringResource(R.string.settings_hw_crypto_status),
+                    description = "ABI: $cpuArch · " + if (isHwCryptoSupported) "ARMv8 CE (HWCAP_AES + SHA2)" else "软件模式 (无硬件加速)",
+                    badgeText = if (isHwCryptoSupported) stringResource(R.string.settings_hw_crypto_active) else stringResource(R.string.settings_hw_crypto_unsupported),
+                    badgeColor = if (isHwCryptoSupported) SuccessGreen else MaterialTheme.colorScheme.outline
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
+
+                SettingsClickableItem(
+                    title = stringResource(R.string.log_title),
+                    description = stringResource(R.string.settings_view_log_desc),
+                    badgeText = stringResource(R.string.settings_view_log_badge),
+                    onClick = {
+                        onDismiss()
+                        onOpenLog()
+                    }
+                )
             }
         },
         confirmButton = {
