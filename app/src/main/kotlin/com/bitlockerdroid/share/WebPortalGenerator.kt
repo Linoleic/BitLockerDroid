@@ -100,6 +100,7 @@ object WebPortalGenerator {
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--text); padding: 16px; font-size: 15px; }
             .container { max-width: 1080px; margin: 0 auto; }
             header { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.04); }
+            .vol-title, .breadcrumbs { overflow-wrap: anywhere; }
             .vol-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
             .vol-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             .vol-title { font-size: 1.35rem; font-weight: 700; color: var(--text); }
@@ -131,7 +132,7 @@ object WebPortalGenerator {
             .file-table tr:hover { background: var(--hover-bg); }
             .item-link { color: var(--text); text-decoration: none; font-weight: 500; display: inline-flex; align-items: center; gap: 8px; word-break: break-all; }
             .item-link:hover { color: var(--primary); }
-            .tag { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 2px 6px; border-radius: 4px; color: #fff; text-transform: uppercase; width: 44px; text-align: center; }
+            .tag { display: inline-block; flex: none; font-size: 0.72rem; font-weight: 600; padding: 2px 6px; border-radius: 4px; color: #fff; text-transform: uppercase; width: 44px; text-align: center; }
             .tag-dir { background: var(--badge-dir); }
             .tag-video { background: var(--badge-video); }
             .tag-audio { background: var(--badge-audio); }
@@ -148,7 +149,8 @@ object WebPortalGenerator {
             .modal-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 1000; align-items: center; justify-content: center; padding: 20px; }
             .modal-content { max-width: 90vw; max-height: 85vh; background: var(--card-bg); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
             .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--border); font-weight: 600; }
-            .modal-close { background: none; border: none; font-size: 1.5rem; color: var(--text); cursor: pointer; }
+            #modalTitle { min-width: 0; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; }
+            .modal-close { flex-shrink: 0; background: none; border: none; font-size: 1.5rem; color: var(--text); cursor: pointer; }
             .modal-body { display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; }
             .modal-body video, .modal-body audio, .modal-body img { max-width: 100%; max-height: 70vh; }
             .sec-warn { background: #fff3cd; color: #664d03; border: 1px solid #ffe69c; border-radius: 8px; padding: 9px 13px; font-size: 0.84rem; margin-bottom: 14px; line-height: 1.45; }
@@ -156,9 +158,27 @@ object WebPortalGenerator {
                 .sec-warn { background: #33270a; color: #ffe08a; border-color: #55430f; }
             }
             @media (max-width: 640px) {
-                .date-col { display: none; }
-                .size-col { width: 80px; }
-                .act-col { width: 80px; }
+                body { padding: 12px; }
+                header { padding: 12px; }
+                .search-box { min-width: 0; max-width: none; min-height: 44px; font-size: 1rem; }
+                .file-table, .file-table tbody { display: block; }
+                .file-table thead, .date-col, .directory .size-col, .directory .act-col { display: none; }
+                .file-table tr {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) auto;
+                    align-items: center;
+                    padding: 6px 12px;
+                    border-bottom: 1px solid var(--border);
+                }
+                .file-table tr:last-child { border-bottom: none; }
+                .file-table td { min-width: 0; width: auto; padding: 0; border: 0; }
+                .file-table td:first-child { grid-column: 1 / -1; }
+                .item-link { display: flex; min-height: 44px; line-height: 1.4; word-break: normal; overflow-wrap: anywhere; }
+                .file-table .size-col { padding-inline-start: 52px; white-space: normal; overflow-wrap: anywhere; }
+                .act-col .btn { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); }
+                .modal-bg { padding: 8px; }
+                .modal-header { padding: 6px 8px 6px 14px; gap: 8px; }
+                .modal-close { width: 44px; height: 44px; }
             }
         """.trimIndent())
         sb.append("</style>\n</head>\n<body>\n")
@@ -264,7 +284,8 @@ object WebPortalGenerator {
             }
             val tagLabel = if (node.isDirectory) "DIR" else escapeHtml(node.extension.uppercase().take(4).ifEmpty { "FILE" })
 
-            sb.append("    <tr class=\"file-row\" data-name=\"").append(escapeHtml(node.name.lowercase())).append("\">\n")
+            val rowClass = if (node.isDirectory) "file-row directory" else "file-row"
+            sb.append("    <tr class=\"").append(rowClass).append("\" data-name=\"").append(escapeHtml(node.name.lowercase())).append("\">\n")
             sb.append("      <td>\n")
             if (node.isDirectory) {
                 sb.append("        <a class=\"item-link\" href=\"").append(itemUrl).append("\"><span class=\"tag ").append(tagClass).append("\">").append(tagLabel).append("</span> ").append(escapeHtml(node.name)).append("</a>\n")
