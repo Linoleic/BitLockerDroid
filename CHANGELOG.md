@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - 通过 SAF 写入时，阻止移动、重命名或删除文件及其上级目录，并向调用应用正确报告失败。
 - Root 模式下，安全弹出和切换模式前会检查应用重启后仍在运行的虚拟挂载。无法确认正常卸载时中止操作。
-- 合并重复的 USB 断连清理，避免快速重连后新会话、虚拟挂载或局域网共享被误关。
+- USB 设备列表不完整时保留在线卷，断连清理失败时可单独重试。快速重连后不再重复关闭新会话。
 - 修复外接设备断开后残留的失效挂载点可能阻止再次虚拟挂载的问题。
 - 修复无障碍服务无法读取「关于」中的版本信息和 GitHub 链接的问题。
 - 短屏下为 S.M.A.R.T.、连接授权和诊断弹窗留出更多阅读空间。修复确认页可滚动查看全部错误。
@@ -68,7 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Block moves, renames and deletions of files and their parent folders during SAF writes, and report the failure to the calling app.
 - Check for virtual mounts that survive an app restart before ejecting a disk or leaving Root mode. Abort if a clean unmount cannot be confirmed.
-- Coalesced duplicate USB disconnect events to prevent cleanup from closing new sessions, virtual mounts or LAN shares after a quick reconnect.
+- Keep active volumes when USB enumeration is incomplete. Retry failed cleanup steps without closing new sessions after a quick reconnect.
 - Fixed stale virtual mounts blocking remounts after a USB disconnect.
 - Made the version and GitHub link in About available to accessibility services.
 - Short screens show more of the S.M.A.R.T., connection and diagnostics dialogs. You can scroll through all errors before confirming a repair.

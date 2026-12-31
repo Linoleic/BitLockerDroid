@@ -41,6 +41,9 @@
 - **System Integration**: Exposes volumes through Android's Storage Access Framework (SAF `DocumentsProvider`) for direct management in the system "Files" app.
 - **Global POSIX Mount (Root)**: Mounts decrypted volumes to `/storage/XXXX-XXXX` via a FUSE daemon so third-party apps can access files through standard Linux paths.
 - **Dual Operation Modes**: Operates in either Non-Root mode (Android USB Host API) or Root mode (Linux kernel block device nodes).
+- **Scoped Root Mounts**: Root virtual mounts can be shared read-only or read/write with selected apps. Global sharing remains the default. Reinstalling an app requires a new grant.
+- **SAF Random Access**: Files opened in `rw` or `rwt` mode through Android's Storage Access Framework support random reads and writes. Direct camera recording to an encrypted volume is not supported on some devices.
+- **Shizuku Handoff (Non-Root)**: With Shizuku Shell permission, non-root mode can remount Android-managed volumes or temporarily take over one mixed-partition USB disk, then return it to Android.
 
 ---
 
@@ -56,6 +59,8 @@ The application provides two underlying driver paths that can be switched in Set
 | **Mount Form** | SAF `DocumentsProvider` (system Files app) | SAF `DocumentsProvider` + Global FUSE mount (`/storage/XXXX-XXXX`) |
 | **Dirty Bit & Diagnostics** | Read-only metadata health check & safe eject | Dirty Bit reset & metadata health inspection |
 | **System Format Prompts** | Notification listener filters system format alerts | Privileged suppression of false format notifications |
+
+In non-root mode, Android keeps control of mounted volumes by default. An explicit takeover temporarily unmounts the system volumes on the selected disk. If the app cannot confirm which disk owns a mount, it stops the takeover.
 
 ---
 

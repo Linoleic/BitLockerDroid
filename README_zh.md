@@ -41,6 +41,9 @@
 - **系统集成**：接入 Android 存储访问框架（SAF `DocumentsProvider`），可在系统“文件”管理器中直接访问。
 - **全局虚拟挂载（Root）**：通过 FUSE 守护进程将解密卷挂载至 `/storage/XXXX-XXXX`，供第三方应用通过标准 POSIX 路径直接访问。
 - **双运行模式**：支持免 Root（Android USB Host API）与 Root（Linux 内核块设备节点）两种底层模式。
+- **Root 挂载访问控制**：Root 虚拟挂载可按卷向指定应用开放只读或读写访问，默认仍为全局共享。应用重装后需要重新授权。
+- **SAF 随机读写**：通过 Android 存储访问框架以 `rw` 或 `rwt` 模式打开的文件支持随机读写。部分设备仍不支持相机直接录像到加密卷。
+- **Shizuku 交接（免 Root）**：获得 Shizuku Shell 权限后，免 Root 模式可重新挂载 Android 管理的卷，或临时接管一块混合分区 USB 磁盘，随后交还给 Android。
 
 ---
 
@@ -56,6 +59,8 @@
 | **挂载形式** | SAF `DocumentsProvider`（系统文件管理器） | SAF `DocumentsProvider` + 全局 FUSE 挂载 (`/storage/XXXX-XXXX`) |
 | **脏卷处理与诊断** | 支持只读元数据健康检查与安全弹出 | 支持清除脏卷标志位 (Dirty Bit) 与底层元数据检查 |
 | **系统格式化提示** | 通知监听服务自动过滤系统格式化提示 | 特权抑制系统格式化误报通知 |
+
+免 Root 模式默认保留 Android 的系统挂载。主动接管时，应用会临时卸载所选磁盘上的系统卷。无法确认挂载归属时，应用会中止接管。
 
 ---
 
