@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.6.0] - 2027-01-01
+
 ### 中文
 
 #### 新增
@@ -660,7 +662,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unlock with passwords or 48-digit recovery keys in root or non-root USB mode.
 - Provide SAF access, virtual mounting, benchmarks, read-only settings, and light/dark themes.
 
-[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Linoleic/BitLockerDroid/compare/v1.6.0...HEAD
+[v1.6.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.5.0...v1.6.0
 [v1.5.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.4.0...v1.5.0
 [v1.4.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/Linoleic/BitLockerDroid/compare/v1.2.4...v1.3.0
