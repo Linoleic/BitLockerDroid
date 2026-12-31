@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * VirtualStorageMountManager orchestrates userspace FUSE direct mounting of decrypted
- * BitLocker partitions to /storage/BitLocker_<Label>.
+ * BitLocker partitions to /storage/<ID>.
  *
  * Runs the bitlocker_fuse daemon in the PID 1 mount namespace via Root (`su -M`),
  * sharing POSIX paths globally by default. An explicit selection restricts
@@ -144,6 +144,37 @@ object VirtualStorageMountManager {
         return null
     }
 
+    private val recoveryScript by lazy {
+        ContextProvider.app.assets.open("recover_fuse.sh").bufferedReader().use { it.readText() }
+    }
+
+    /** Only reap disconnected kernel mounts. Never acknowledge a daemon's final sync here. */
+    @Synchronized
+    internal fun recoverDisconnectedMounts() {
+        if (!isSupported()) return
+        try {
+            val tracked = activeMounts.values.map { it.mountPoint }.distinct()
+            if (!tracked.all(MOUNT_POINT_PATTERN::matches)) return
+            val script = "set -- " + tracked.joinToString(" ") + "\n" + recoveryScript
+            val quoted = script.replace("'", "'\\''")
+            val result = RootAccess.exec("su -M -c '$quoted'", 5000)
+            if (result == null || result.first != 0) {
+                Log.w(TAG, "Could not complete disconnected mount check")
+                return
+            }
+            for (line in result.second.lines()) {
+                val point = line.substringAfter(' ', "")
+                if (!MOUNT_POINT_PATTERN.matches(point)) continue
+                when (line.substringBefore(' ')) {
+                    "detached" -> LogFile.write("app", "VirtualStorageMount: removed disconnected mount $point; previous shutdown unconfirmed")
+                    "busy" -> LogFile.write("app", "VirtualStorageMount: could not remove disconnected mount $point")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Disconnected mount check failed", e)
+        }
+    }
+
     /**
      * Inspects /proc/mounts and running bitlocker_fuse daemons to discover mounts
      * that were created by previous sessions or survived an app restart.
@@ -151,6 +182,7 @@ object VirtualStorageMountManager {
     @Synchronized
     fun syncStateWithSystem() {
         if (!isSupported()) return
+        recoverDisconnectedMounts()
         try {
             val output = RootAccess.execTimeout(
                 "su -c 'for pid in \$(pidof bitlocker_fuse 2>/dev/null); do tr \"\\0\" \" \" < /proc/\$pid/cmdline 2>/dev/null; echo \" PID=\$pid\"; done'",
@@ -419,6 +451,7 @@ object VirtualStorageMountManager {
             mountPoint = "/storage/${storageId}_$suffix"
         }
 
+        recoverDisconnectedMounts()
         // A daemon left by another process may still be flushing. Never kill it to remount.
         val available = RootAccess.exec(
             "su -M -c 'for pid in \$(pidof bitlocker_fuse); do " +
@@ -659,10 +692,6 @@ object VirtualStorageMountManager {
         }
         activeMounts.clear()
         notifyStateChanged()
-        try {
-            RootAccess.exec("su -M -c 'for m in \$(grep bitlocker_fuse /proc/mounts 2>/dev/null | awk \"{print \\\$2}\"); do umount -l \"\$m\" 2>/dev/null; rmdir \"\$m\" 2>/dev/null; done'")
-            RootAccess.exec("su -M -c 'for m in /storage/BitLocker_*; do if [ -d \"\$m\" ]; then umount -l \"\$m\" 2>/dev/null; rmdir \"\$m\" 2>/dev/null; fi; done'")
-            RootAccess.exec("su -c 'pkill -TERM bitlocker_fuse 2>/dev/null; sleep 0.2; pkill -9 bitlocker_fuse 2>/dev/null'")
-        } catch (_: Throwable) {}
+        recoverDisconnectedMounts()
     }
 }

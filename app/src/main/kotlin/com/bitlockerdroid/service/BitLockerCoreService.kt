@@ -89,6 +89,7 @@ class BitLockerCoreService : Service() {
                         val wakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "bitlockerdroid:otg_scan")
                         try {
                             wakeLock?.acquire(5000L)
+                            VirtualStorageMountManager.recoverDisconnectedMounts()
                             BitLockerDetector.scanAndDetect(ctx)
                         } catch (e: Throwable) {
                             LogFile.write("app", "Unhandled exception in BitLocker-UsbScan: ${e.message}")
