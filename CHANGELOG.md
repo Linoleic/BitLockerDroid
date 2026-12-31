@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 变更
 
+- 小屏下优化解锁和凭据管理布局。USB 达到本机上限时可展开查看详情，降速提示始终显示。
 - 局域网 Web 页面在手机上分行显示文件名、大小和下载按钮，长路径自动换行。桌面端保留表格。
 - 手机默认使用紧凑卷卡片，保留已有布局偏好。常用操作移至顶部，卷标识符收进详情。多分区磁盘可按分区切换查看。
 - 免 Root 模式下通过系统文件选择器向 NTFS 写入大文件时，写入批次最高增至 4 MiB。内存紧张或并发写入时使用较小批次。
@@ -28,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复无障碍服务无法读取「关于」中的版本信息和 GitHub 链接的问题。
 - 短屏下为 S.M.A.R.T.、连接授权和诊断弹窗留出更多阅读空间。修复确认页可滚动查看全部错误。
 - 修复 Root 虚拟挂载下重命名文件夹后，已打开的子文件可能无法继续读写的问题。
 - 修复 NTFS 目录索引写入失败后仍可能提示成功、文件大小显示过时的问题。设备恢复后可再次同步。
@@ -50,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- Improved unlock and credential layouts on small screens. USB host limit details expand on tap, while slow connection warnings stay visible.
 - On phones, the LAN web portal shows file sizes and download buttons below filenames and wraps long paths. Desktop browsers keep the table layout.
 - Phones default to compact cards and keep existing layout preferences. Common actions appear at the top, with identifiers under Details. A partition picker lets you focus on one partition at a time.
 - Non-root NTFS writes through Android's Storage Access Framework now use batches up to 4 MiB for large files, with smaller batches under memory pressure or during concurrent writes.
@@ -59,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Made the version and GitHub link in About available to accessibility services.
 - Short screens show more of the S.M.A.R.T., connection and diagnostics dialogs. You can scroll through all errors before confirming a repair.
 - Fixed reads and writes to open files after renaming their parent directory on a Root virtual mount.
 - Fixed NTFS directory index errors being reported as success and leaving file sizes out of date. Sync can retry after the device recovers.
