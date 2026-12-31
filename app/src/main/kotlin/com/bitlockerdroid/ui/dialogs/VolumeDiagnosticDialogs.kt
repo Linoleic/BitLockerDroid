@@ -3,9 +3,7 @@ package com.bitlockerdroid.ui.dialogs
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
@@ -49,7 +47,7 @@ fun RepairConfirmDialog(
     val diag = diagnosticResult
     val hasErrors = diag?.hasStructuralErrors == true
 
-    AlertDialog(
+    AdaptiveAlertDialog(
         onDismissRequest = { if (!isRepairing) onDismiss() },
         title = {
             Text(
@@ -182,14 +180,12 @@ fun StandaloneDiagnosticDialog(
     }
 
     val diag = diagnosticResult
-    AlertDialog(
+    AdaptiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = stringResource(R.string.diagnostic_title)) },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (isDiagnosing) {
