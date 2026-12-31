@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 合并重复的 USB 断连清理，避免快速重连后新会话、虚拟挂载或局域网共享被误关。
 - 修复外接设备断开后残留的失效挂载点可能阻止再次虚拟挂载的问题。
 - 修复无障碍服务无法读取「关于」中的版本信息和 GitHub 链接的问题。
 - 短屏下为 S.M.A.R.T.、连接授权和诊断弹窗留出更多阅读空间。修复确认页可滚动查看全部错误。
@@ -63,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Coalesced duplicate USB disconnect events to prevent cleanup from closing new sessions, virtual mounts or LAN shares after a quick reconnect.
 - Fixed stale virtual mounts blocking remounts after a USB disconnect.
 - Made the version and GitHub link in About available to accessibility services.
 - Short screens show more of the S.M.A.R.T., connection and diagnostics dialogs. You can scroll through all errors before confirming a repair.
