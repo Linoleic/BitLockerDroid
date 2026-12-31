@@ -33,8 +33,19 @@ import com.bitlockerdroid.util.PreferenceHelper
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
+
+// A raw IOException cannot cross the ContentProvider.call Binder boundary.
+// A missing reply can look like a successful rename or deletion to DocumentsContract.
+internal inline fun <T> safCall(block: () -> T): T = try {
+    block()
+} catch (e: FileNotFoundException) {
+    throw e
+} catch (e: IOException) {
+    throw IllegalStateException(e.message ?: "Document operation failed", e)
+}
 
 /**
  * DocumentsProvider exposing unlocked BitLocker volumes to the system file
@@ -313,7 +324,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (method.startsWith("android:")) return super.call(method, arg, extras)
+        if (method.startsWith("android:")) return safCall { super.call(method, arg, extras) }
         val callerUid = android.os.Binder.getCallingUid()
         if (callerUid == android.os.Process.myUid()) {
             return callAuthorized(method, arg, extras, null)
