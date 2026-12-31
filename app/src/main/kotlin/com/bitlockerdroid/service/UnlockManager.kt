@@ -1111,7 +1111,12 @@ object UnlockManager {
      * volume listed and blocks detection of a newly-inserted drive that reuses
      * the same vold node path.
      */
-    fun forgetDetectedMissing(presentNodes: List<String>) {
+    internal fun forgetDetectedMissing(
+        online: Map<Int, String>, root: UsbPresence?, usbNodes: List<String>
+    ) {
+        val tracked = synchronized(lock) { sessions.keys + detected.keys }
+        val presentNodes = root?.confirmedNodes(online.values.toSet(), tracked)
+            ?: UsbPresence.hostNodes(usbNodes, online.keys, tracked)
         var removedAny = false
         val toClose = mutableListOf<Pair<String, DislockerCore>>()
         com.bitlockerdroid.util.DeviceIdentity.retainOnly(presentNodes)
@@ -1119,7 +1124,7 @@ object UnlockManager {
         val missingSessionsList = mutableListOf<String>()
         synchronized(lock) {
             val present = presentNodes.toHashSet()
-            val missingDetected = detected.keys.filter { !present.contains(it) }
+            val missingDetected = detected.keys.filter { it in tracked && !present.contains(it) }
             if (missingDetected.isNotEmpty()) {
                 missingDetected.forEach { path ->
                     detected[path]?.guid?.let { manuallyLockedGuids.remove(it) }
@@ -1129,7 +1134,7 @@ object UnlockManager {
                 }
                 removedAny = true
             }
-            val missingSessions = sessions.keys.filter { !present.contains(it) }
+            val missingSessions = sessions.keys.filter { it in tracked && !present.contains(it) }
             if (missingSessions.isNotEmpty()) {
                 missingSessions.forEach { path ->
                     sessionCredentials.remove(path)
@@ -1206,19 +1211,14 @@ object UnlockManager {
                 com.bitlockerdroid.provider.BitLockerDocumentsProvider.notifyRootsChanged(ctx)
             }
         } else {
-            try {
-                val nodes = mutableListOf<String>()
-                if (com.bitlockerdroid.util.PreferenceHelper.useRootAccess &&
-                    com.bitlockerdroid.util.RootAccess.hasSu()
-                ) {
-                    nodes.addAll(BitLockerDetector.enumerateVoldNodes())
-                } else {
-                    nodes.addAll(com.bitlockerdroid.usb.UsbStorageManager.getConnectedPartitionPaths())
-                }
-                forgetDetectedMissing(nodes)
-            } catch (e: Exception) {
-                Log.w(TAG, "forgetDetectedMissing error during cleanupDetached", e)
-            }
+            val online = checkNotNull(UsbDetach.devices(app)) { "USB inventory unavailable" }
+            check(online.isNotEmpty()) { "USB topology changed" }
+            val root = if (PreferenceHelper.useRootAccess) {
+                check(RootAccess.hasSu()) { "Root inventory unavailable" }
+                BitLockerDetector.rootInventory()
+            } else null
+            check(online == UsbDetach.devices(app)) { "USB topology changed" }
+            forgetDetectedMissing(online, root, emptyList())
             app?.let { ctx ->
                 val hasActiveSessions = synchronized(lock) { sessions.isNotEmpty() }
                 if (!hasActiveSessions) {

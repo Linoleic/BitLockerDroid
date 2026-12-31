@@ -126,14 +126,6 @@ object UsbStorageManager {
     private val activeSessions = ConcurrentHashMap<String, UsbSession>()
     private val activeSessionLock = Any()
 
-    fun getConnectedPartitionPaths(): List<String> {
-        val connectedIds = activeDevices.keys
-        return discoveredPartitions.keys.filter { path ->
-            val devId = path.removePrefix("usb://").substringBefore('/').toIntOrNull()
-            devId != null && connectedIds.contains(devId)
-        }
-    }
-
     fun getPartitionInfo(devicePath: String): UsbPartitionInfo? = discoveredPartitions[devicePath]
 
     /** Devices probed or system-mounted and confirmed to contain NO BitLocker partitions. Keyed by UsbDevice.deviceId */

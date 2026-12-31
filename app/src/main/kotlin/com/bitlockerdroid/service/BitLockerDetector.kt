@@ -70,7 +70,7 @@ object BitLockerDetector {
                      retry: RootScanRecovery.Ticket?): ScanResult {
         return when (val admission = ProcessSessionTransition.gate.admit {
             val epoch = recovery.generation()
-            val useRoot = com.bitlockerdroid.util.PreferenceHelper.useRootAccess && RootAccess.hasSu()
+            val useRoot = com.bitlockerdroid.util.PreferenceHelper.useRootAccess
             val devices = if (useRoot && foreground) {
                 // A failed USB inventory must disable delayed retries, not normal Root detection.
                 runCatching { storageDeviceIds(context) }.getOrDefault(emptySet())
@@ -88,15 +88,22 @@ object BitLockerDetector {
     private fun scanAndDetectAdmitted(context: Context, allowAutomaticUnlock: Boolean, useRoot: Boolean,
                                      epoch: Long, uiDevices: Set<String>?): ScanResult {
         var found = 0
-        val presentBlockNodes = mutableListOf<String>()
+        val online = UsbDetach.devices(context)
+        var inventory: UsbPresence? = null
         var ticket: RootScanRecovery.Ticket? = null
         val detectedGuids = mutableSetOf<String>()
 
         var fileSystems: Map<String, String> = emptyMap()
         if (useRoot) {
-            VirtualStorageMountManager.ensureUsbStorageBound()
-            val nodes = enumerateVoldNodes()
-            presentBlockNodes.addAll(nodes)
+            try {
+                check(RootAccess.hasSu()) { "Root unavailable" }
+                VirtualStorageMountManager.ensureUsbStorageBound()
+                inventory = rootInventory()
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot verify Root inventory, keeping sessions", e)
+                return ScanResult(0, recovery.finish(epoch, true, uiDevices))
+            }
+            val nodes = inventory.nodes
             LogFile.write("app", "scanAndDetect (Root): ${nodes.size} block nodes")
 
             val scan = rootScan()
@@ -125,7 +132,7 @@ object BitLockerDetector {
                 }
             }
             if (!recovery.current(epoch)) return ScanResult(found)
-            ticket = recovery.finish(epoch, scan.incomplete, uiDevices)
+            ticket = recovery.finish(epoch, scan.incomplete || online?.values?.toSet() != inventory.devices, uiDevices)
         } else {
             recovery.finish(epoch, false, null)
             LogFile.write("app", "scanAndDetect: running in non-root USB Host mode (useRoot=$useRoot)")
@@ -150,12 +157,18 @@ object BitLockerDetector {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error in scanUsbDevices", e)
+                return ScanResult(found)
             }
         }
 
-        // Drop detected-but-unlocked or active volumes that are no longer present on ANY bus
-        val allPresentNodes = presentBlockNodes + presentUsbNodes
-        UnlockManager.forgetDetectedMissing(allPresentNodes)
+        if (!recovery.current(epoch)) return ScanResult(found)
+        if (online != null && online == UsbDetach.devices(context)) {
+            try {
+                UnlockManager.forgetDetectedMissing(online, inventory, presentUsbNodes)
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "Skipping stale volume cleanup", e)
+            }
+        }
 
         // Scan for unencrypted volumes mounted natively by Android OS
         val mounted = scanUnencryptedVolumes(context, fileSystems)
@@ -166,64 +179,9 @@ object BitLockerDetector {
         return ScanResult(found, ticket)
     }
 
-    /** Lists partition nodes under /dev/block/vold and USB SCSI nodes as root. */
-    fun enumerateVoldNodes(): List<String> {
-        val out = LinkedHashSet<String>()
-        val usbNodes = mutableListOf<Pair<String, String?>>()
+    fun enumerateVoldNodes(): List<String> = rootInventory().nodes
 
-        // 1. Retain public partition nodes for devices without a USB kernel path.
-        val public = RootAccess.exec("ls -d /dev/block/vold/public:* 2>/dev/null")
-        public?.second?.lines()?.forEach { line ->
-            val l = line.trim()
-            if (l.isNotEmpty()) {
-                out.add(l)
-            }
-        }
-
-        // 2. Check kernel SCSI block devices that belong to USB (sysfs link contains /usb)
-        // Resolves device major:minor and checks for subpartitions entirely inside root shell
-        // to bypass untrusted_app SELinux restrictions on /sys/class/block.
-        try {
-            val script = "for d in /sys/block/sd*; do " +
-                    "[ -e \"\$d\" ] || continue; " +
-                    "if readlink \"\$d\" 2>/dev/null | grep -q '/usb'; then " +
-                    "base=\$(basename \"\$d\"); " +
-                    "has_parts=0; " +
-                    "for p in /sys/block/\$base/\$base*; do " +
-                    "if [ -e \"\$p\" ] && [ \"\$p\" != \"/sys/block/\$base/\$base\" ]; then " +
-                    "has_parts=1; pname=\$(basename \"\$p\"); majmin=\$(cat \"\$p/dev\" 2>/dev/null); " +
-                    "echo \"/dev/block/\$pname \$majmin\"; fi; done; " +
-                    "if [ \"\$has_parts\" = \"0\" ]; then " +
-                    "majmin=\$(cat \"\$d/dev\" 2>/dev/null); echo \"/dev/block/\$base \$majmin\"; fi; fi; done"
-            val usbDisks = RootAccess.exec(script)
-            usbDisks?.second?.lines()?.forEach { line ->
-                val parts = line.trim().split(Regex("\\s+"))
-                if (parts.isNotEmpty() && parts[0].isNotEmpty()) {
-                    val nodePath = parts[0]
-                    val majMin = parts.getOrNull(1)
-                    usbNodes.add(nodePath to majMin)
-                }
-            }
-        } catch (_: Throwable) {}
-
-        // vold aliases can appear after auto-unlock starts. Always keep the kernel
-        // path for USB partitions so a later scan does not close healthy sessions.
-        val stableNodes = RootBlockNodes.merge(out.toList(), usbNodes)
-        out.clear()
-        out.addAll(stableNodes)
-
-        // Only fall back to disk:* nodes if NO partition nodes exist
-        // (rare whole-disk encryption without partition table).
-        if (out.isEmpty()) {
-            val disk = RootAccess.exec("ls -d /dev/block/vold/disk:* 2>/dev/null")
-            disk?.second?.lines()?.forEach { line ->
-                val l = line.trim()
-                if (l.isNotEmpty()) out.add(l)
-            }
-        }
-
-        return out.toList()
-    }
+    internal fun rootInventory(): UsbPresence = UsbPresence.parse(RootAccess.exec(UsbPresence.command))
 
     const val STATIC_BDE_GUID_FIXED = "4967d63b-2e29-4ad8-8399-f6a339e3d000"
     const val STATIC_BDE_GUID_TOGO = "4967d63b-2e29-4ad8-8399-f6a339e3d001"

@@ -24,21 +24,21 @@ internal object UsbDetach {
                 device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE
             }
 
-    private fun inventory(context: Context): Set<Int>? = try {
+    internal fun devices(context: Context): Map<Int, String>? = try {
         context.getSystemService(UsbManager::class.java)?.deviceList?.values
-            ?.filter(::isStorage)?.mapTo(mutableSetOf()) { it.deviceId }
+            ?.filter(::isStorage)?.associate { it.deviceId to it.deviceName }
     } catch (e: RuntimeException) {
         Log.w("UsbDetach", "USB inventory unavailable", e)
         null
     }
 
     fun attached(context: Context) {
-        inventory(context)?.let(queue::connected)
+        devices(context)?.keys?.let(queue::connected)
     }
 
     /** Never infer physical removal from an unavailable inventory or stale intent. */
     fun report(context: Context, device: UsbDevice?): Boolean {
-        val remaining = inventory(context)
+        val remaining = devices(context)?.keys
         val storage = device?.takeIf(::isStorage)
         queue.report(remaining, storage)
         return remaining?.isEmpty() == true
