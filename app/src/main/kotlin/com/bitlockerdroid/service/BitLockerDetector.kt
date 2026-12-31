@@ -165,8 +165,8 @@ object BitLockerDetector {
         if (online != null && online == UsbDetach.devices(context)) {
             try {
                 UnlockManager.forgetDetectedMissing(online, inventory, presentUsbNodes)
-            } catch (e: java.io.IOException) {
-                Log.w(TAG, "Skipping stale volume cleanup", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "Stale volume cleanup incomplete", e)
             }
         }
 

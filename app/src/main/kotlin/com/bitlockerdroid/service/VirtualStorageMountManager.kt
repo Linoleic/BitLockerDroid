@@ -152,28 +152,35 @@ object VirtualStorageMountManager {
 
     /** Only reap disconnected kernel mounts. Never acknowledge a daemon's final sync here. */
     @Synchronized
-    internal fun recoverDisconnectedMounts() {
-        if (!isSupported()) return
+    internal fun recoverDisconnectedMounts(ignore: VirtualMountInfo? = null): Boolean {
+        if (!PreferenceHelper.useRootAccess) return true
+        if (!RootAccess.hasSu()) return false
         try {
-            val tracked = activeMounts.values.map { it.mountPoint }.distinct()
-            if (!tracked.all(MOUNT_POINT_PATTERN::matches)) return
+            val tracked = activeMounts.values.filterNot { it === ignore }.map { it.mountPoint }.distinct()
+            if (!tracked.all(MOUNT_POINT_PATTERN::matches)) return false
             val script = "set -- " + tracked.joinToString(" ") + "\n" + recoveryScript
             val quoted = script.replace("'", "'\\''")
             val result = RootAccess.exec("su -M -c '$quoted'", 5000)
             if (result == null || result.first != 0) {
                 Log.w(TAG, "Could not complete disconnected mount check")
-                return
+                return false
             }
+            var complete = true
             for (line in result.second.lines()) {
                 val point = line.substringAfter(' ', "")
                 if (!MOUNT_POINT_PATTERN.matches(point)) continue
                 when (line.substringBefore(' ')) {
                     "detached" -> LogFile.write("app", "VirtualStorageMount: removed disconnected mount $point; previous shutdown unconfirmed")
-                    "busy" -> LogFile.write("app", "VirtualStorageMount: could not remove disconnected mount $point")
+                    "busy" -> {
+                        complete = false
+                        LogFile.write("app", "VirtualStorageMount: could not remove disconnected mount $point")
+                    }
                 }
             }
+            return complete
         } catch (e: Exception) {
             Log.w(TAG, "Disconnected mount check failed", e)
+            return false
         }
     }
 
@@ -658,80 +665,51 @@ object VirtualStorageMountManager {
         }
     }
 
-    /** Unmounts a virtual storage mount point during best-effort cleanup. */
+    /** Physical disconnect only. Keep failed mounts tracked for a later retry.
+     * Never act on a replacement mount at the same path. */
     @Synchronized
-    fun unmount(devicePath: String) {
-        val info = activeMounts.remove(devicePath)
-            ?: activeMounts.values.firstOrNull { it.devicePath == devicePath }
-        val affectedPaths = mutableSetOf(devicePath)
-        if (info != null) {
-            affectedPaths.add(info.devicePath)
-            activeMounts.entries.removeIf { entry ->
-                val matches = entry.value === info
-                if (matches) affectedPaths.add(entry.key)
-                matches
+    internal fun cleanupDisconnected(info: VirtualMountInfo) {
+        if (activeMounts[info.devicePath] !== info) return
+        val point = info.mountPoint
+        check(info.pid > 1 && MOUNT_POINT_PATTERN.matches(point))
+        closeLease(info.statusFile)
+        val detach = RootAccess.exec(
+            "su -M -c 'rows=\$(grep -F \" $point \" /proc/mounts); " +
+                "case \$? in 1) exit 0;; 0) ;; *) exit 1;; esac; " +
+                "test \"\$(echo \"\$rows\" | wc -l)\" -eq 1 || exit 1; " +
+                "case \"\$rows\" in \"bitlocker $point fuse \"*) ;; *) exit 1;; esac; " +
+                "${daemonMatches(info)} && umount -l \"$point\"'"
+        )
+        if (detach?.first != 0) {
+            // A dead daemon can leave ENOTCONN. The recovery script double-checks
+            // mount identity and absence of any owner before detaching it.
+            check(recoverDisconnectedMounts(ignore = info)) { "Disconnected mount recovery failed" }
+            val absent = RootAccess.exec("su -M -c 'grep -Fq \" $point \" /proc/mounts'")
+            check(absent?.first == 1) { "Disconnected mount still present" }
+        }
+        fun alive(): Boolean {
+            val state = RootAccess.exec("if [ ! -d /proc/${info.pid} ]; then echo gone; " +
+                "elif ${daemonMatches(info)}; then echo alive; else echo changed; fi")
+            check(state?.first == 0 && state.second in setOf("alive", "gone", "changed")) {
+                "Cannot confirm disconnected daemon exit"
+            }
+            return state.second == "alive"
+        }
+        if (alive()) {
+            RootAccess.exec("${daemonMatches(info)} && kill -TERM ${info.pid} 2>/dev/null")
+            for (attempt in 1..10) {
+                Thread.sleep(100)
+                if (!alive()) break
+            }
+            if (alive()) {
+                RootAccess.exec("${daemonMatches(info)} && kill -9 ${info.pid} 2>/dev/null")
+                Thread.sleep(100)
+                check(!alive()) { "Disconnected daemon still running" }
             }
         }
-        val mountPoint = info?.mountPoint
-        LogFile.write("app", "VirtualStorageMount: unmounting $devicePath ($mountPoint)")
-        try {
-            if (!mountPoint.isNullOrBlank()) {
-                // Lazy detach mountpoint in global mount namespace and cleanup dir
-                RootAccess.exec("su -M -c 'umount -l \"$mountPoint\" 2>/dev/null; rmdir \"$mountPoint\" 2>/dev/null'")
-            }
-            if (info != null && info.pid > 1) {
-                RootAccess.exec("${daemonMatches(info)} && kill -TERM ${info.pid} 2>/dev/null")
-                // Wait up to 1000ms for daemon to flush and cleanly terminate
-                var terminated = false
-                for (i in 1..10) {
-                    val alive = try {
-                        RootAccess.execTimeout("su -c 'kill -0 ${info.pid} 2>/dev/null && echo alive'", 200)?.contains("alive") == true
-                    } catch (_: Exception) { false }
-                    if (!alive) {
-                        terminated = true
-                        break
-                    }
-                    Thread.sleep(100)
-                }
-                if (!terminated) {
-                    // Force kill if daemon failed to cleanly terminate within timeout
-                    RootAccess.exec("${daemonMatches(info)} && kill -9 ${info.pid} 2>/dev/null")
-                }
-            }
-            if (info == null) {
-                // No tracked PID on physical disconnect. Only signal matching FUSE daemons.
-                DevicePathSecurity.requireValid(devicePath)
-                RootAccess.exec(
-                    "for pid in \$(pidof bitlocker_fuse 2>/dev/null); do " +
-                        "tr \"\\0\" \"\\n\" < /proc/\$pid/cmdline 2>/dev/null | " +
-                        "grep -Fxq -- \"$devicePath\" && kill -TERM \$pid; done"
-                )
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "unmount error", e)
-        } finally {
-            closeLease(info?.statusFile)
-            info?.statusFile?.delete()
-            // Once FUSE stops, SAF must drop data cached before its last writes.
-            val openCores = affectedPaths.mapNotNull(UnlockManager::get).filterNot { it.isClosed }
-            openCores.forEach { core -> runCatching { core.invalidateAfterVirtualUnmount() } }
-            notifyStateChanged()
-            if (openCores.isNotEmpty()) {
-                runCatching { BitLockerDocumentsProvider.notifyAllDocumentsChanged(ContextProvider.app) }
-            }
-        }
-    }
-
-    /**
-     * Unmounts all active virtual mounts.
-     */
-    @Synchronized
-    fun unmountAll() {
-        for (path in activeMounts.keys) {
-            unmount(path)
-        }
-        activeMounts.clear()
+        activeMounts.entries.removeIf { it.value === info }
+        info.statusFile?.delete()
+        RootAccess.exec("rmdir '$point' 2>/dev/null")
         notifyStateChanged()
-        recoverDisconnectedMounts()
     }
 }

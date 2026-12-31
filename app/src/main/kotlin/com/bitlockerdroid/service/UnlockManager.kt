@@ -1114,7 +1114,8 @@ object UnlockManager {
     internal fun forgetDetectedMissing(
         online: Map<Int, String>, root: UsbPresence?, usbNodes: List<String>
     ) {
-        val tracked = synchronized(lock) { sessions.keys + detected.keys }
+        val mounts = VirtualStorageMountManager.getAllMounts().distinct()
+        val tracked = synchronized(lock) { sessions.keys + detected.keys } + mounts.map { it.devicePath }
         val presentNodes = root?.confirmedNodes(online.values.toSet(), tracked)
             ?: UsbPresence.hostNodes(usbNodes, online.keys, tracked)
         var removedAny = false
@@ -1150,11 +1151,18 @@ object UnlockManager {
             }
         }
         // Close and unmount outside the lock: both are slow IO.
+        val cleanup = DetachCleanup()
         toClose.forEach { (path, core) ->
-            core.close()
-            VirtualStorageMountManager.unmount(path)
-            com.bitlockerdroid.util.ContextProvider.app?.let { app ->
-                com.bitlockerdroid.share.LanShareManager.stopSharingForDevice(app, path, core.volumeGuid)
+            cleanup.step { core.close() }
+            cleanup.step {
+                com.bitlockerdroid.share.LanShareManager.stopSharingForDevice(
+                    com.bitlockerdroid.util.ContextProvider.app, path, core.volumeGuid
+                )
+            }
+        }
+        if (root != null) {
+            mounts.filterNot { it.devicePath in presentNodes }.forEach { mount ->
+                cleanup.step { VirtualStorageMountManager.cleanupDisconnected(mount) }
             }
         }
         val closedAny = toClose.isNotEmpty()
@@ -1169,6 +1177,7 @@ object UnlockManager {
         if (closedAny || removedAny) {
             notifyStateChanged()
         }
+        cleanup.finish()
     }
 
     /** Called on the shared detach worker with session admissions paused. */
@@ -1190,17 +1199,15 @@ object UnlockManager {
             if (hadEntries) {
                 notifyStateChanged()
             }
-            for ((path, core) in toClose) {
-                try {
-                    core.close()
-                } catch (e: Throwable) {
-                    Log.w(TAG, "core.close failed for $path", e)
-                }
+            val cleanup = DetachCleanup()
+            for ((_, core) in toClose) cleanup.step { core.close() }
+            for (mount in VirtualStorageMountManager.getAllMounts().distinct()) {
+                cleanup.step { VirtualStorageMountManager.cleanupDisconnected(mount) }
             }
-            try {
-                VirtualStorageMountManager.unmountAll()
-            } catch (e: Throwable) {
-                Log.w(TAG, "VirtualStorageMountManager.unmountAll failed", e)
+            cleanup.step {
+                check(VirtualStorageMountManager.recoverDisconnectedMounts()) {
+                    "Could not confirm disconnected mount cleanup"
+                }
             }
             com.bitlockerdroid.util.DeviceIdentity.clearCache()
             app?.let { ctx ->
@@ -1210,6 +1217,7 @@ object UnlockManager {
                 BitLockerCoreService.updateForegroundState(ctx)
                 com.bitlockerdroid.provider.BitLockerDocumentsProvider.notifyRootsChanged(ctx)
             }
+            cleanup.finish()
         } else {
             val online = checkNotNull(UsbDetach.devices(app)) { "USB inventory unavailable" }
             check(online.isNotEmpty()) { "USB topology changed" }

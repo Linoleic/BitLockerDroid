@@ -132,7 +132,14 @@ class UsbDetachQueueTest {
     }
 
     @Test fun failedDeviceDoesNotStrandGateOrSuppressRetry() {
-        val q = queue(release = { if (it == 1) error("failed close") else released.add(it) })
+        var first = true
+        val q = queue(release = {
+            if (it == 1 && first) {
+                first = false
+                error("failed close")
+            }
+            released.add(it)
+        })
         q.report(emptySet(), 1)
         q.report(emptySet(), 2)
         jobs.removeFirst().run()
@@ -142,7 +149,34 @@ class UsbDetachQueueTest {
         assertFalse(gate.cleaningUsb)
         q.report(emptySet(), null)
         jobs.removeFirst().run()
-        assertEquals(listOf(true, true), cleanups)
+        assertEquals(listOf(true), cleanups)
+        assertEquals(listOf(2, 1), released)
+    }
+
+    @Test fun failedInventoryRetriesWithoutReleasingDeviceTwice() {
+        var attempts = 0
+        val q = queue(reconcile = {
+            if (++attempts == 1) error("incomplete inventory")
+            cleanups.add(it)
+        })
+        repeat(2) {
+            q.report(setOf(2), 1)
+            jobs.removeFirst().run()
+        }
+        assertEquals(listOf(1), released)
+        assertEquals(listOf(false), cleanups)
+        q.report(setOf(2), 1)
+        assertTrue(jobs.isEmpty())
+    }
+
+    @Test fun reconnectCancelsRetryOfReusedDevice() {
+        val q = queue(release = { error("failed") })
+        q.report(emptySet(), 1)
+        jobs.removeFirst().run()
+        q.connected(setOf(1))
+        q.report(setOf(1), null)
+        assertTrue(jobs.isEmpty())
+        assertEquals(1, errors.size)
     }
 
     @Test fun disconnectAgainDuringCleanupStaysBehindTheSameBarrier() {

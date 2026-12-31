@@ -14,6 +14,8 @@ internal class UsbDetachQueue<T>(
 ) {
     private val removed = mutableSetOf<Int>()
     private val pending = mutableListOf<T>()
+    private val retryDevices = mutableMapOf<Int, T>()
+    private var retryMissing = false
     private var emptyHandled = false
     private enum class Cleanup { MISSING, ALL }
     private var pendingCleanup: Cleanup? = null
@@ -23,6 +25,7 @@ internal class UsbDetachQueue<T>(
         if (ids.isEmpty()) return
         emptyHandled = false
         removed.removeAll(ids)
+        retryDevices.keys.removeAll(ids)
     }
 
     @Synchronized
@@ -31,14 +34,17 @@ internal class UsbDetachQueue<T>(
         val id = device?.let(idOf)
         connected(remaining)
         if (id != null && id in remaining) return
+        pending.addAll(retryDevices.values)
+        retryDevices.clear()
         val fresh = id != null && removed.add(id)
         if (fresh) pending.add(checkNotNull(device))
         if (remaining.isEmpty() && !emptyHandled) {
             emptyHandled = true
             pendingCleanup = Cleanup.ALL
-        } else if (fresh && remaining.isNotEmpty()) {
+        } else if ((fresh || retryMissing) && remaining.isNotEmpty()) {
             if (pendingCleanup == null) pendingCleanup = Cleanup.MISSING
-        } else if (!fresh) return
+        } else if (pending.isEmpty() && pendingCleanup == null) return
+        retryMissing = false
 
         if (gate.cleaningUsb) return
         gate.beginUsbCleanup()
@@ -62,6 +68,8 @@ internal class UsbDetachQueue<T>(
         if (!success) {
             pending.clear()
             pendingCleanup = null
+            retryDevices.clear()
+            retryMissing = false
             removed.clear()
             emptyHandled = false
         }
@@ -69,29 +77,44 @@ internal class UsbDetachQueue<T>(
     }
 
     private fun drain() {
-        var success = true
-        fun attempt(block: () -> Unit) {
-            try {
-                block()
-            } catch (e: Exception) {
-                success = false
-                failed(e)
-            }
-        }
         while (true) {
             val devices: List<T>
             val cleanup: Cleanup?
             synchronized(this) {
-                if (pendingCleanup == null && pending.isEmpty()) return finish(success)
+                if (pendingCleanup == null && pending.isEmpty()) return finish(true)
                 devices = pending.toList()
                 pending.clear()
                 cleanup = pendingCleanup
                 pendingCleanup = null
             }
-            attempt {
+            val outstanding = devices.toMutableList()
+            try {
                 gate.withAdmissionsPaused {
-                    for (device in devices) attempt { releaseDevice(device) }
+                    for (device in devices) {
+                        try {
+                            releaseDevice(device)
+                            outstanding.remove(device)
+                        } catch (e: Exception) {
+                            failed(e)
+                        }
+                    }
                     if (cleanup != null) reconcile(cleanup == Cleanup.ALL)
+                }
+            } catch (e: Exception) {
+                synchronized(this) {
+                    when (cleanup) {
+                        Cleanup.ALL -> emptyHandled = false
+                        Cleanup.MISSING -> retryMissing = true
+                        null -> Unit
+                    }
+                }
+                failed(e)
+            }
+            synchronized(this) {
+                for (device in outstanding) {
+                    val id = idOf(device)
+                    // A fresh attachment can reuse a device ID during this batch.
+                    if (id in removed && pending.none { idOf(it) == id }) retryDevices[id] = device
                 }
             }
         }
