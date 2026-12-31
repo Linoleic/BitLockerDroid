@@ -39,13 +39,18 @@ class VirtualMountIdentityTest {
     }
 
     @Test fun editorRequiresReselectionForMissingOrReinstalledApps() {
-        val updated = selection.copy(permissions = selection.permissions.mapValues { READ_ONLY })
+        val updated = MountSelection.decode(selection.copy(permissions = selection.permissions.mapValues { READ_ONLY }).encode())
         assertTrue(updated.staleApps(selection.identities).isEmpty())
         assertEquals(setOf("org.reader"), updated.staleApps(mapOf("org.editor" to editor)))
         val replaced = reader.copy(firstInstall = 946L)
         assertEquals(setOf("org.reader"), updated.staleApps(selection.identities + ("org.reader" to replaced)))
         assertThrows(IllegalArgumentException::class.java) {
             updated.resolve { if (it == "org.editor") MountApp(10001, editor) else MountApp(10002, replaced) }
+        }
+        val resigned = reader.copy(signers = "cd".repeat(32))
+        assertEquals(setOf("org.reader"), updated.staleApps(selection.identities + ("org.reader" to resigned)))
+        assertThrows(IllegalArgumentException::class.java) {
+            updated.resolve { if (it == "org.editor") MountApp(10001, editor) else MountApp(10002, resigned) }
         }
     }
 

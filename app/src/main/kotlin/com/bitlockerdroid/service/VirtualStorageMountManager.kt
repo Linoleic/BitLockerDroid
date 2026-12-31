@@ -54,8 +54,10 @@ object VirtualStorageMountManager {
     private fun revokeMount(status: File) {
         val mount = activeMounts.values.firstOrNull { it.statusFile == status } ?: return
         // New opens are already blocked. Never forcibly detach a busy writer.
-        runCatching { unmountChecked(mount.devicePath, mount) }
-            .onFailure { Log.w(TAG, "Restricted mount awaiting normal unmount", it) }
+        MountAccessRevocation.attemptNormalUnmount(
+            unmount = { unmountChecked(mount.devicePath, mount) },
+            onDeferred = { Log.w(TAG, "Restricted mount awaiting normal unmount", it) }
+        )
     }
 
     private fun closeLease(status: File?) {

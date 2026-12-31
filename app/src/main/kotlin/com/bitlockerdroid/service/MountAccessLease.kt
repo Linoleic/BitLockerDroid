@@ -9,6 +9,38 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Revocation closes admission, then asks the normal unmount path to detach. */
+internal object MountAccessRevocation {
+    fun attemptNormalUnmount(unmount: () -> Unit, onDeferred: (Throwable) -> Unit): Boolean = try {
+        unmount()
+        true
+    } catch (failure: Throwable) {
+        onDeferred(failure)
+        false
+    }
+}
+
+/** OS-owned per-mount lock. The kernel drops it when this process exits. */
+internal class MountAccessFileLock(status: File) : Closeable {
+    private val file = RandomAccessFile(status, "rw")
+    private val lock: java.nio.channels.FileLock
+
+    init {
+        try {
+            lock = file.channel.tryLock(0, 1, false)
+                ?: throw IllegalStateException("Virtual mount access is already leased")
+        } catch (e: Throwable) {
+            file.close()
+            throw e
+        }
+    }
+
+    override fun close() {
+        runCatching { lock.release() }
+        file.close()
+    }
+}
+
 /** One listener per restricted mount. The file lock is also released by process exit. */
 internal class MountAccessLease(
     private val app: Context,
@@ -18,7 +50,7 @@ internal class MountAccessLease(
     private val onInvalidated: () -> Unit
 ) : Closeable {
     private val closed = AtomicBoolean()
-    private val file = RandomAccessFile(status, "rw")
+    private val fileLock = MountAccessFileLock(status)
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.data?.schemeSpecificPart !in selection.permissions.keys) return
@@ -44,7 +76,6 @@ internal class MountAccessLease(
                 addAction(Intent.ACTION_PACKAGE_REPLACED)
                 addAction(Intent.ACTION_PACKAGE_CHANGED)
             }, Context.RECEIVER_NOT_EXPORTED)
-            checkNotNull(file.channel.tryLock(0, 1, false))
             // Close the race between resolving the UID and starting observation.
             check(stillValid()) { "Application access changed during mount" }
         } catch (e: Throwable) {
@@ -60,7 +91,7 @@ internal class MountAccessLease(
     private fun release(): Boolean {
         if (!closed.compareAndSet(false, true)) return false
         try {
-            file.close()
+            fileLock.close()
         } finally {
             runCatching { app.unregisterReceiver(changes) }
         }
