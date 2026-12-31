@@ -34,6 +34,7 @@ import com.bitlockerdroid.util.findFragmentActivity
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Credentials Management Dialog (Biometric KeyStore Vault) */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CredentialsManagerDialog(
     credentials: List<PreferenceHelper.SavedCredential>,
@@ -92,8 +93,9 @@ fun CredentialsManagerDialog(
         onDismiss()
     }
 
-    val compactHeight = LocalConfiguration.current.screenHeightDp < 400
-    if (compactHeight) {
+    val configuration = LocalConfiguration.current
+    val compactLayout = useShortDialog() || configuration.screenWidthDp < 360
+    if (compactLayout) {
         // A short window needs room for the list, rather than a large icon/title.
         Dialog(
             onDismissRequest = { dismissDialog() },
@@ -108,22 +110,23 @@ fun CredentialsManagerDialog(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.creds_dialog_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                         Text(
                             text = if (credentials.isEmpty()) stringResource(R.string.creds_empty)
                                 else stringResource(R.string.creds_total_count, credentials.size),
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -135,10 +138,10 @@ fun CredentialsManagerDialog(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (credentials.size > 1) {
                             TextButton(
@@ -148,7 +151,6 @@ fun CredentialsManagerDialog(
                                 Text(stringResource(R.string.settings_credentials_clear))
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         Button(onClick = { dismissDialog() }) {
                             Text(stringResource(R.string.done))
                         }
@@ -207,7 +209,9 @@ fun CredentialsManagerDialog(
                 Text(
                     text = stringResource(R.string.creds_dialog_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -231,6 +235,7 @@ fun CredentialsManagerDialog(
 }
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CredentialList(
     credentials: List<PreferenceHelper.SavedCredential>,
@@ -293,7 +298,9 @@ private fun CredentialList(
                                 Text(
                                     text = cred.displayLabel,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 if (cred.subtitle.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -324,28 +331,30 @@ private fun CredentialList(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.creds_auto_unlock_enabled),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (cred.autoUnlock) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Switch(
-                                checked = cred.autoUnlock,
-                                onCheckedChange = { onToggleAutoUnlock(cred.id, it) },
-                                modifier = Modifier.height(28.dp)
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.creds_auto_unlock_enabled),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (cred.autoUnlock) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Switch(
+                                    checked = cred.autoUnlock,
+                                    onCheckedChange = { onToggleAutoUnlock(cred.id, it) }
+                                )
+                            }
                             FilledTonalButton(
                                 onClick = { onShowPassword(cred) },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = stringResource(R.string.creds_view_password),
