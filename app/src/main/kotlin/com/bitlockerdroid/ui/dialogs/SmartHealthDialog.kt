@@ -78,9 +78,13 @@ fun SmartHealthDialog(
         refreshTelemetry()
     }
 
+    val short = useShortDialog()
+    val subtitle = smartInfo?.model ?: smartInfo?.product ?: devicePath
+    val refresh: () -> Unit = { scope.launch { refreshTelemetry() } }
     Dialog(
         onDismissRequest = { if (!isClosingVolumes) onDismiss() },
         properties = DialogProperties(
+            usePlatformDefaultWidth = !short,
             dismissOnBackPress = !isClosingVolumes,
             dismissOnClickOutside = !isClosingVolumes
         )
@@ -89,14 +93,16 @@ fun SmartHealthDialog(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 16.dp)
+            modifier = if (short) {
+                Modifier.widthIn(max = 720.dp).fillMaxWidth(0.96f).fillMaxHeight(0.96f)
+            } else {
+                Modifier.fillMaxWidth().padding(vertical = 16.dp)
+            }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .padding(horizontal = if (short) 16.dp else 20.dp, vertical = if (short) 6.dp else 20.dp)
             ) {
                 // Header
                 Row(
@@ -110,17 +116,24 @@ fun SmartHealthDialog(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        val subtitle = smartInfo?.model
-                            ?: smartInfo?.product
-                            ?: devicePath
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (!short) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-
-                    IconButton(onClick = onDismiss, enabled = !isClosingVolumes, modifier = Modifier.size(32.dp)) {
+                    if (short) {
+                        IconButton(onClick = refresh, enabled = !isLoading && !isClosingVolumes) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.smart_refresh_btn))
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        enabled = !isClosingVolumes,
+                        modifier = if (short) Modifier else Modifier.size(32.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = stringResource(R.string.smart_close_btn),
@@ -129,7 +142,7 @@ fun SmartHealthDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                if (!short) Spacer(modifier = Modifier.height(14.dp))
 
                 if (isLoading) {
                     Box(
@@ -158,6 +171,10 @@ fun SmartHealthDialog(
                             .verticalScroll(scrollState),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (short) {
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         QueryResultSummary(info)
 
                         if (info.failureStage == SmartFailureStage.BUSY) {
@@ -549,20 +566,15 @@ fun SmartHealthDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Actions Footer
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                if (!short) {
+                    Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = { scope.launch { refreshTelemetry() } },
+                            onClick = refresh,
                             enabled = !isLoading && !isClosingVolumes
                         ) {
                             Icon(
@@ -584,14 +596,11 @@ fun SmartHealthDialog(
     }
 
     if (showCloseVolumesConfirm) {
-        AlertDialog(
+        AdaptiveAlertDialog(
             onDismissRequest = { if (!isClosingVolumes) showCloseVolumesConfirm = false },
             title = { Text(stringResource(R.string.volume_close_confirm_title)) },
-            text = {
-                Box(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
-                    Text(stringResource(R.string.smart_close_and_query_confirm))
-                }
-            },
+            bodyLimit = 120.dp,
+            text = { Text(stringResource(R.string.smart_close_and_query_confirm)) },
             confirmButton = {
                 TextButton(
                     enabled = !isClosingVolumes,
