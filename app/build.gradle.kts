@@ -17,8 +17,8 @@ android {
         minSdk = 33
         targetSdk = 34
         // Increment for each release; Git history can be rewritten independently.
-        versionCode = 190
-        versionName = "1.5.0"
+        versionCode = 191
+        versionName = "1.6.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
