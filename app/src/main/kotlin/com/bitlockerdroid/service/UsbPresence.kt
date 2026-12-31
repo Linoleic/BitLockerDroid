@@ -27,10 +27,13 @@ internal data class UsbPresence(
                 case "${'$'}link" in */usb*/*) ;; *) continue;; esac
                 iface=${'$'}{link%%/host*}
                 usb=${'$'}{iface%/*}
-                bus=$(cat "${'$'}usb/busnum")
-                dev=$(cat "${'$'}usb/devnum")
                 base=${'$'}{d##*/}
-                printf "disk /dev/block/%s /dev/bus/usb/%03d/%03d\n" "${'$'}base" "${'$'}bus" "${'$'}dev"
+                if bus=$(cat "${'$'}usb/busnum" 2>/dev/null) && dev=$(cat "${'$'}usb/devnum" 2>/dev/null); then
+                    printf "disk /dev/block/%s /dev/bus/usb/%03d/%03d\n" "${'$'}base" "${'$'}bus" "${'$'}dev"
+                else
+                    # Vendor kernels can expose the block node without standard USB ancestry.
+                    echo "disk /dev/block/${'$'}base unknown"
+                fi
                 parts=0
                 for p in "${'$'}d"/"${'$'}base"[0-9]*; do
                     [ -e "${'$'}p" ] || continue
@@ -47,7 +50,7 @@ internal data class UsbPresence(
         """.trimIndent()
 
         private val alias = Regex("/dev/block/vold/(public|disk):[0-9]+,[0-9]+")
-        private val disk = Regex("disk (/dev/block/sd[a-z]+) (/dev/bus/usb/[0-9]+/[0-9]+)")
+        private val disk = Regex("disk (/dev/block/sd[a-z]+) (/dev/bus/usb/[0-9]+/[0-9]+|unknown)")
         private val node = Regex("node (/dev/block/sd[a-z]+[0-9]*) ([0-9]+:[0-9]+)")
 
         fun hostNodes(nodes: List<String>, online: Set<Int>, tracked: Collection<String>): List<String> =
@@ -87,7 +90,7 @@ internal data class UsbPresence(
     }
 
     fun confirmedNodes(online: Set<String>, tracked: Collection<String>): List<String> {
-        if (online != devices) throw IOException("USB block nodes are still settling")
+        if ("unknown" in devices || online != devices) throw IOException("USB block nodes are still settling")
         // A temporary partition gap is not evidence that its parent disk disappeared.
         return nodes + tracked.filter {
             it.trimEnd(Char::isDigit) in parents || (online.isNotEmpty() && alias.matches(it))

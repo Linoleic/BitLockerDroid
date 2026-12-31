@@ -20,6 +20,12 @@ class UsbPresenceTest {
         }
     }
 
+    @Test fun unavailableBusAddressStillAllowsProbingButNeverPruning() {
+        val inventory = UsbPresence.parse(0 to "disk $parent unknown\nnode /dev/block/sdg5 8:101\nEND")
+        assertEquals(listOf(tracked.first()), inventory.nodes)
+        assertThrows(IOException::class.java) { inventory.confirmedNodes(emptySet(), tracked) }
+    }
+
     @Test fun partialPartitionsKeepSiblingOnOnlineDiskOnly() {
         val inventory = UsbPresence.parse(0 to "$header\nnode /dev/block/sdg6 8:102\nEND")
         val paths = inventory.confirmedNodes(setOf(address), tracked)
