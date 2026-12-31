@@ -1,5 +1,7 @@
 package com.bitlockerdroid.ui.volumes
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -7,6 +9,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import com.bitlockerdroid.R
 import com.bitlockerdroid.util.DeviceIdentity
@@ -43,11 +51,27 @@ private fun UsbLinkText(link: com.bitlockerdroid.usb.UsbLink, showCapability: Bo
         if (showCapability && maximum != null && link.limited != true)
             stringResource(R.string.usb_speed_max, rate(maximum)) else null
     ).joinToString(" · ")
-    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val canExpand = !showCapability && LocalConfiguration.current.screenWidthDp < 600 &&
+        link.hostCapped && link.limited != true
+    var expanded by remember(link) { mutableStateOf(false) }
+    if (canExpand) {
+        val action = stringResource(if (expanded) R.string.collapse else R.string.expand)
+        val limit = stringResource(R.string.usb_host_limit_short)
+        Text(
+            "$description · $limit " + if (expanded) "▴" else "▾",
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = action) {
+                expanded = !expanded
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    } else {
+        Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (link.limited == true && expected != null) {
         Text(stringResource(R.string.usb_speed_limited, rate(expected)),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    } else if (link.hostCapped && link.hostMaximum != null && maximum != null) {
+    } else if (link.hostCapped && link.hostMaximum != null && maximum != null && (!canExpand || expanded)) {
         Text(stringResource(R.string.usb_speed_host_limited, rate(link.hostMaximum), rate(maximum)),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
