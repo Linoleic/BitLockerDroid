@@ -307,6 +307,15 @@ object VirtualStorageMountManager {
      * through the same authorization gate as SAF and device detection.
      */
     fun mountRemembered(context: Context, devicePath: String, expectedGuid: String? = null): Result<VirtualMountInfo> {
+        return when (val admission = ProcessSessionTransition.gate.admit {
+            mountRememberedAdmitted(context, devicePath, expectedGuid)
+        }) {
+            is SessionTransitionGate.Admission.Accepted -> admission.value
+            SessionTransitionGate.Admission.Rejected -> Result.failure(IOException("Volume session is changing"))
+        }
+    }
+
+    private fun mountRememberedAdmitted(context: Context, devicePath: String, expectedGuid: String?): Result<VirtualMountInfo> {
         val guid = expectedGuid?.takeIf { it.isNotBlank() }
             ?: UnlockManager.getGuidForPath(devicePath)
             ?: BitLockerDetector.getVolumeGuid(devicePath)

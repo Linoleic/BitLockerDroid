@@ -1107,6 +1107,7 @@ object UnlockManager {
             val missingSessions = sessions.keys.filter { !present.contains(it) }
             if (missingSessions.isNotEmpty()) {
                 missingSessions.forEach { path ->
+                    sessionCredentials.remove(path)
                     val core = sessions.remove(path)
                     if (core != null) {
                         core.volumeGuid?.let { manuallyLockedGuids.remove(it) }
@@ -1140,9 +1141,9 @@ object UnlockManager {
         }
     }
 
-    /** Reset state when a USB detachment is reported. */
-    fun onUsbDetached(allStorageGone: Boolean = true) {
-        LogFile.write("app", "UnlockManager.onUsbDetached(allStorageGone=$allStorageGone)")
+    /** Called on the shared detach worker with session admissions paused. */
+    internal fun cleanupDetached(allStorageGone: Boolean) {
+        LogFile.write("app", "UnlockManager.cleanupDetached(allStorageGone=$allStorageGone)")
         val app = com.bitlockerdroid.util.ContextProvider.app
         if (allStorageGone) {
             val toClose: List<Pair<String, DislockerCore>>
@@ -1159,51 +1160,47 @@ object UnlockManager {
             if (hadEntries) {
                 notifyStateChanged()
             }
-            Thread({
-                for ((path, core) in toClose) {
-                    try {
-                        core.close()
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "core.close failed for $path", e)
-                    }
-                }
+            for ((path, core) in toClose) {
                 try {
-                    VirtualStorageMountManager.unmountAll()
+                    core.close()
                 } catch (e: Throwable) {
-                    Log.w(TAG, "VirtualStorageMountManager.unmountAll failed", e)
+                    Log.w(TAG, "core.close failed for $path", e)
                 }
-                com.bitlockerdroid.util.DeviceIdentity.clearCache()
-                app?.let { ctx ->
-                    com.bitlockerdroid.share.LanShareManager.stopAll(ctx)
-                    val nm = ctx.getSystemService(NotificationManager::class.java)
-                    nm?.cancelAll()
-                    BitLockerCoreService.updateForegroundState(ctx)
-                    com.bitlockerdroid.provider.BitLockerDocumentsProvider.notifyRootsChanged(ctx)
-                }
-            }, "BitLocker-UsbDetachCleanup").start()
+            }
+            try {
+                VirtualStorageMountManager.unmountAll()
+            } catch (e: Throwable) {
+                Log.w(TAG, "VirtualStorageMountManager.unmountAll failed", e)
+            }
+            com.bitlockerdroid.util.DeviceIdentity.clearCache()
+            app?.let { ctx ->
+                com.bitlockerdroid.share.LanShareManager.stopAll(ctx)
+                val nm = ctx.getSystemService(NotificationManager::class.java)
+                nm?.cancelAll()
+                BitLockerCoreService.updateForegroundState(ctx)
+                com.bitlockerdroid.provider.BitLockerDocumentsProvider.notifyRootsChanged(ctx)
+            }
         } else {
-            Thread({
-                try {
-                    val nodes = mutableListOf<String>()
-                    if (com.bitlockerdroid.util.PreferenceHelper.useRootAccess &&
-                        com.bitlockerdroid.util.RootAccess.hasSu()
-                    ) {
-                        nodes.addAll(BitLockerDetector.enumerateVoldNodes())
-                    } else {
-                        nodes.addAll(com.bitlockerdroid.usb.UsbStorageManager.getConnectedPartitionPaths())
-                    }
-                    forgetDetectedMissing(nodes)
-                } catch (e: Exception) {
-                    Log.w(TAG, "forgetDetectedMissing error during onUsbDetached", e)
+            try {
+                val nodes = mutableListOf<String>()
+                if (com.bitlockerdroid.util.PreferenceHelper.useRootAccess &&
+                    com.bitlockerdroid.util.RootAccess.hasSu()
+                ) {
+                    nodes.addAll(BitLockerDetector.enumerateVoldNodes())
+                } else {
+                    nodes.addAll(com.bitlockerdroid.usb.UsbStorageManager.getConnectedPartitionPaths())
                 }
-                app?.let { ctx ->
-                    val hasActiveSessions = synchronized(lock) { sessions.isNotEmpty() }
-                    if (!hasActiveSessions) {
-                        com.bitlockerdroid.share.LanShareManager.stopAll(ctx)
-                    }
-                    BitLockerCoreService.updateForegroundState(ctx)
+                forgetDetectedMissing(nodes)
+            } catch (e: Exception) {
+                Log.w(TAG, "forgetDetectedMissing error during cleanupDetached", e)
+            }
+            app?.let { ctx ->
+                val hasActiveSessions = synchronized(lock) { sessions.isNotEmpty() }
+                if (!hasActiveSessions) {
+                    com.bitlockerdroid.share.LanShareManager.stopAll(ctx)
                 }
-            }, "BitLocker-UsbDetachCleanup").start()
+                BitLockerCoreService.updateForegroundState(ctx)
+            }
         }
     }
 
@@ -1388,7 +1385,10 @@ object UnlockManager {
         }
 
         if (PreferenceHelper.getRememberedPassword(context, volumeId) != null) {
-            val lockKey = volumeId
+            val gate = ProcessSessionTransition.gate
+            val generation = gate.usbGeneration
+            if (gate.cleaningUsb) return
+            val lockKey = "$generation:$volumeId"
             if (!inProgressUnlocks.add(lockKey)) {
                 LogFile.write("app", "onDeviceDetected: unlock already in progress for $lockKey")
                 return
@@ -1396,14 +1396,16 @@ object UnlockManager {
             unlockingLatch.incrementAndGet()
             autoUnlockExecutor.execute {
                 try {
-                    // Check authorization inside the queued task, not just when it was enqueued.
-                    val core = ensureUnlocked(context, devicePath, offset, volumeId)
-                    if (core == null) {
-                        LogFile.write("app", "auto-unlock denied or failed for $devicePath (guid=$volumeId)")
-                        notifyVolumeLocked(context, devicePath, offset, volumeId, rkId)
-                    } else {
-                        LogFile.write("app", "auto-unlock succeeded for $devicePath (guid=$volumeId)")
-                        notifyVolumeReady(context, devicePath, core, isAutoUnlock = true)
+                    gate.admitUsbTask(generation) {
+                        // Check authorization inside the queued task, not just when it was enqueued.
+                        val core = ensureUnlocked(context, devicePath, offset, volumeId)
+                        if (core == null) {
+                            LogFile.write("app", "auto-unlock denied or failed for $devicePath (guid=$volumeId)")
+                            notifyVolumeLocked(context, devicePath, offset, volumeId, rkId)
+                        } else {
+                            LogFile.write("app", "auto-unlock succeeded for $devicePath (guid=$volumeId)")
+                            notifyVolumeReady(context, devicePath, core, isAutoUnlock = true)
+                        }
                     }
                 } finally {
                     inProgressUnlocks.remove(lockKey)

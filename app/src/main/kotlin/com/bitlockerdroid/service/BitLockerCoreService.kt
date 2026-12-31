@@ -19,18 +19,6 @@ class BitLockerCoreService : Service() {
     private val scanHandler = Handler(Looper.getMainLooper())
     private var scanRunnable: Runnable? = null
 
-    private fun isMassStorageDevice(dev: android.hardware.usb.UsbDevice?): Boolean {
-        if (dev == null) return true // Fallback to scanning if dev extra is omitted
-        if (dev.deviceClass == android.hardware.usb.UsbConstants.USB_CLASS_MASS_STORAGE) return true
-        for (i in 0 until dev.interfaceCount) {
-            val iface = dev.getInterface(i)
-            if (iface.interfaceClass == android.hardware.usb.UsbConstants.USB_CLASS_MASS_STORAGE) {
-                return true
-            }
-        }
-        return false
-    }
-
     private val usbReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             val action = intent?.action ?: return
@@ -50,18 +38,11 @@ class BitLockerCoreService : Service() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
                 }
-                if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED && isMassStorageDevice(dev)) {
+                if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED &&
+                    (dev == null || UsbDetach.isStorage(dev))) {
                     BitLockerDetector.onUsbTopologyChanged()
                 }
-                if (dev != null) {
-                    Thread({
-                        com.bitlockerdroid.usb.UsbStorageManager.onDeviceDetached(dev)
-                    }, "BitLocker-UsbDetach").start()
-                }
-                val usbManager = context?.getSystemService(android.hardware.usb.UsbManager::class.java)
-                val remainingStorage = usbManager?.deviceList?.values?.filter { isMassStorageDevice(it) } ?: emptyList()
-                val allGone = remainingStorage.isEmpty()
-                UnlockManager.onUsbDetached(allStorageGone = allGone)
+                val allGone = UsbDetach.report(context ?: return, dev)
                 if (allGone) {
                     scanRunnable?.let { scanHandler.removeCallbacks(it) }
                     scanRunnable = null
@@ -74,10 +55,11 @@ class BitLockerCoreService : Service() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
                 }
-                if (dev != null && !isMassStorageDevice(dev)) {
+                if (dev != null && !UsbDetach.isStorage(dev)) {
                     LogFile.write("app", "usbReceiver: ignoring non-storage USB device (${dev.deviceName}, class=${dev.deviceClass})")
                     return
                 }
+                UsbDetach.attached(context ?: return)
                 BitLockerDetector.onUsbTopologyChanged()
             }
             val delayMs = if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) 350L else 300L
@@ -88,7 +70,10 @@ class BitLockerCoreService : Service() {
                         val pm = ctx.getSystemService(android.os.PowerManager::class.java)
                         val wakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "bitlockerdroid:otg_scan")
                         try {
+                            UsbDetach.awaitIdle()
                             wakeLock?.acquire(5000L)
+                            // Attach can arrive before UsbManager publishes the new device.
+                            UsbDetach.attached(ctx)
                             VirtualStorageMountManager.recoverDisconnectedMounts()
                             BitLockerDetector.scanAndDetect(ctx)
                         } catch (e: Throwable) {
@@ -131,7 +116,10 @@ class BitLockerCoreService : Service() {
                         val pm = ctx.getSystemService(android.os.PowerManager::class.java)
                         val wakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "bitlockerdroid:otg_scan")
                         try {
+                            UsbDetach.awaitIdle()
                             wakeLock?.acquire(5000L)
+                            // Attach can arrive before UsbManager publishes the new device.
+                            UsbDetach.attached(ctx)
                             BitLockerDetector.scanAndDetect(ctx)
                         } catch (e: Throwable) {
                             LogFile.write("app", "Unhandled exception in BitLocker-UsbScan: ${e.message}")
