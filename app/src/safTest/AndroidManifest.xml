@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.bld.safcheck.ipc">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35" />
+    <application android:label="BLD SAF IPC" android:testOnly="true" android:allowBackup="false">
+        <activity android:name=".CheckActivity" android:exported="true" />
+    </application>
+</manifest>
