@@ -63,6 +63,11 @@ run_test fuse_ntfs_test "${core_headers[@]}" -Itests/host_include -Ithird_party/
     -Werror=incompatible-pointer-types -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/fuse_ntfs_test.c -pthread
 
+run_test fuse_dispatch_test "${core_headers[@]}" -Itests/host_include -Ithird_party/fatfs \
+    -I"$ntfs_headers" -I"$ntfs_headers/ntfs-3g" -DHAVE_CONFIG_H -D_FILE_OFFSET_BITS=64 \
+    -Werror=incompatible-pointer-types -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/fuse_dispatch_test.c -pthread
+
 run_test fuse_statfs_test "${core_headers[@]}" -Itests/host_include -Ithird_party/fatfs \
     -I"$ntfs_headers" -I"$ntfs_headers/ntfs-3g" -DHAVE_CONFIG_H -D_FILE_OFFSET_BITS=64 \
     -Werror=incompatible-pointer-types -ffunction-sections -fdata-sections -Wl,--gc-sections \
