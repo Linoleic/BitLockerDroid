@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
+- 修复外接设备断开后残留的失效挂载点可能阻止再次虚拟挂载的问题。
 - 修复无障碍服务无法读取「关于」中的版本信息和 GitHub 链接的问题。
 - 短屏下为 S.M.A.R.T.、连接授权和诊断弹窗留出更多阅读空间。修复确认页可滚动查看全部错误。
 - 修复 Root 虚拟挂载下重命名文件夹后，已打开的子文件可能无法继续读写的问题。
@@ -62,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- Fixed stale virtual mounts blocking remounts after a USB disconnect.
 - Made the version and GitHub link in About available to accessibility services.
 - Short screens show more of the S.M.A.R.T., connection and diagnostics dialogs. You can scroll through all errors before confirming a repair.
 - Fixed reads and writes to open files after renaming their parent directory on a Root virtual mount.
