@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<pre id="result">NOT RUN</pre>
+<script>
+const failures = [];
+const report = document.getElementById("result");
+function render(encoded, width, empty) {
+    // A child viewport works even when headless Chrome limits the outer window size.
+    const frame = document.createElement("iframe");
+    frame.width = width;
+    frame.height = 800;
+    const html = new TextDecoder().decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+    return () => {
+        const doc = frame.contentDocument;
+        const get = selector => doc.querySelector(selector);
+        const rect = el => el.getBoundingClientRect();
+        const check = (ok, message) => { if (!ok) failures.push(width + ": " + message); };
+        const mobile = width <= 640;
+        check(frame.contentWindow.innerWidth === width, "wrong viewport");
+        const available = doc.documentElement.clientWidth;
+        check(doc.documentElement.scrollWidth <= available, "page overflow " + doc.documentElement.scrollWidth);
+        check(rect(get("table")).right <= available, "table outside viewport");
+        if (empty) {
+            check(!get(".file-row") && get("tbody").innerText.includes("Empty directory"), "empty root");
+            return;
+        }
+        const [folder, video, note] = doc.querySelectorAll(".file-row");
+        const name = video.querySelector(".item-link");
+        const size = video.querySelector(".size-col");
+        const download = video.querySelector("[download]");
+        const parent = get("td[colspan] a");
+        const tag = name.querySelector(".tag");
+        check(rect(tag).width >= 44 && rect(tag).height < 30, "stacked file type");
+        check(!folder.querySelector("[download]") && rect(folder).height > 0, "folder");
+        check(rect(parent).width > 0 && rect(download).right <= available, "navigation or download clipped");
+        check(name.href === download.href && name.textContent.includes(".mp4"), "video target");
+        if (mobile) {
+            check(!rect(get("thead")).height && !rect(video.querySelector(".date-col")).width, "mobile columns");
+            check(rect(size).top >= rect(name).bottom - 1, "size not below name");
+            check(rect(size).right <= rect(download).left + 1, "size overlaps action");
+            check(!rect(folder.querySelector(".size-col")).width, "redundant folder size");
+            check(rect(size).width > 0 && rect(size).height > 0, "missing file size");
+            check(rect(download).height >= 44 && rect(parent).height >= 44, "small touch targets");
+            check(rect(name).height <= 100 && name.scrollWidth <= name.clientWidth, "long name cramped");
+        } else {
+            check(getComputedStyle(video).display === "table-row", "desktop row");
+            check([...get("thead").querySelectorAll("th")].filter(th => rect(th).width > 0).length === 4,
+                "desktop headers");
+            check(rect(video.querySelector(".date-col")).width > 0 && rect(size).left >= rect(name).right - 1,
+                "desktop columns");
+        }
+        const search = get("#filter");
+        const filter = query => { search.value = query; search.dispatchEvent(new Event("input")); };
+        filter("  NOTES ");
+        check(!rect(video).height && !rect(folder).height && rect(note).height && rect(parent).height,
+            "filtered rows");
+        filter("");
+        check(rect(folder).height && rect(video).height && rect(note).height, "clear filter");
+        // Exercise the real delegated handler without reading a file or contacting a server.
+        name.dataset.url = "data:video/mp4;base64,";
+        name.click();
+        const close = get(".modal-close");
+        check(get("#modalBody video") && rect(close).width && rect(close).right <= available, "preview close");
+        check(get("#modalTitle").textContent.endsWith(".mp4"), "preview title");
+        if (mobile) check(rect(close).width >= 44 && rect(close).height >= 44, "small close target");
+        close.click();
+        check(!get("#modalBody video") && !rect(get("#mediaModal")).height, "dismiss preview");
+    };
+}
+const tests = [280, 320, 360, 390, 412, 640, 641, 1024].map(w => render("LISTING_BASE64", w, false));
+tests.push(render("EMPTY_BASE64", 320, true), render("EMPTY_BASE64", 1024, true));
+window.onload = () => {
+    for (const test of tests) {
+        try { test(); } catch (e) { failures.push(String(e)); }
+    }
+    report.textContent = failures.join("\n") || "PASS";
+};
+</script>
