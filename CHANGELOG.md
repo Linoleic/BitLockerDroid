@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### 修复
 
-- 通过 SAF 写入时，防止文件或其上级目录被移动、重命名或删除。
+- 通过 SAF 写入时，阻止移动、重命名或删除文件及其上级目录，并向调用应用正确报告失败。
 - Root 模式下，安全弹出和切换模式前会检查应用重启后仍在运行的虚拟挂载。无法确认正常卸载时中止操作。
 - 合并重复的 USB 断连清理，避免快速重连后新会话、虚拟挂载或局域网共享被误关。
 - 修复外接设备断开后残留的失效挂载点可能阻止再次虚拟挂载的问题。
@@ -66,7 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
-- Prevent moving, renaming or deleting files and their parent folders during SAF writes.
+- Block moves, renames and deletions of files and their parent folders during SAF writes, and report the failure to the calling app.
 - Check for virtual mounts that survive an app restart before ejecting a disk or leaving Root mode. Abort if a clean unmount cannot be confirmed.
 - Coalesced duplicate USB disconnect events to prevent cleanup from closing new sessions, virtual mounts or LAN shares after a quick reconnect.
 - Fixed stale virtual mounts blocking remounts after a USB disconnect.
