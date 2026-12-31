@@ -136,7 +136,13 @@ class DislockerCore private constructor(
         pathToRecord.remove(oldPath)
 
         for ((r, p) in pathCache.entries.toList()) {
-            if (p == oldPath || r == record || r == effRecord || resolveRecord(r) == effRecord) {
+            if (p.startsWith("$oldPath/")) {
+                val moved = newPath + p.substring(oldPath.length)
+                if (pathCache.replace(r, p, moved)) {
+                    pathToRecord.remove(p)
+                    pathToRecord[moved] = resolveRecord(r)
+                }
+            } else if (p == oldPath || r == record || r == effRecord || resolveRecord(r) == effRecord) {
                 pathCache[r] = newPath
                 if (parentRecord != null) {
                     parentCache[r] = parentRecord
@@ -160,7 +166,8 @@ class DislockerCore private constructor(
         if (path != null) {
             pathToRecord.remove(path)
             for ((r, p) in pathCache.entries.toList()) {
-                if (p == path || r == record || r == eff) {
+                if (p == path || p.startsWith("$path/") || r == record || r == eff) {
+                    pathToRecord.remove(p)
                     pathCache.remove(r)
                     parentCache.remove(r)
                 }

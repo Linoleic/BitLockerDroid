@@ -1078,7 +1078,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         LogFile.write("provider", "deleteDocument: docId=$documentId")
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
-        return core.pendingWrites.withMutation {
+        return core.pendingWrites.withPathMutation {
             requireWritable(core)
             deleteDocumentWithWriter(core, documentId)
         }
@@ -1115,6 +1115,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
 
         // Wait for any active write on this path before deleting
         core.pendingWrites.awaitPath(path)
+        core.pendingWrites.checkPathsIdle(path)
 
         if (path == "/" || record == core.reader.rootRef) {
             throw SecurityException("Cannot delete volume root directory")
@@ -1154,7 +1155,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             throw UnsupportedOperationException("Atomic rollback renaming not supported for document")
         }
         val core = coreFor(documentId) ?: throw SecurityException("Volume is locked")
-        return core.pendingWrites.withMutation {
+        return core.pendingWrites.withPathMutation {
             requireWritable(core)
             renameDocumentWithWriter(core, documentId, displayName)
         }
@@ -1184,6 +1185,7 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
             return documentId
         }
 
+        core.pendingWrites.checkPathsIdle(oldPath, newPath)
         val oldTargetRecord = core.getRecordForPath(newPath)
         val ok = writer.rename(oldPath, newPath)
         if (!ok) {
@@ -1304,11 +1306,11 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         requireWritable(sourceCore)
         requireWritable(targetCore)
 
-        if (sourceCore.devicePath != targetCore.devicePath) {
+        if (sourceCore !== targetCore) {
             return super.moveDocument(sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
         }
 
-        return targetCore.pendingWrites.withMutation {
+        return targetCore.pendingWrites.withPathMutation {
             requireWritable(targetCore)
             moveDocumentWithWriter(targetCore, sourceCore, sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
         }
@@ -1334,12 +1336,13 @@ class BitLockerDocumentsProvider : DocumentsProvider() {
         val actualTargetName = buildUniqueDisplayName(existingTargetEntries, displayName, isDir)
         val targetPath = if (targetParentPath == "/") "/$actualTargetName" else "$targetParentPath/$actualTargetName"
 
+        targetCore.pendingWrites.checkPathsIdle(sourcePath, targetPath)
         val ok = writer.rename(sourcePath, targetPath)
         if (!ok) {
             throw IllegalStateException("Failed to move $sourcePath -> $targetPath")
         }
 
-        targetCore.registerPath(sourceRecord, targetPath, targetParentRecord)
+        targetCore.updatePathAfterRename(sourcePath, targetPath, sourceRecord, targetParentRecord)
         sourceCore.invalidateCache()
         notifyChange(sourceDocumentId)
         notifyChange(sourceParentDocumentId)
