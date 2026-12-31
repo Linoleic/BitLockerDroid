@@ -119,6 +119,7 @@ fun DeviceGroupCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
                 .border(1.dp, outlineColor.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
         ) {
+            val narrow = widthDp < 420 || maxWidth < 360.dp
             val useCompactHeader = isCompact || maxWidth < 680.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(
                 modifier = Modifier
@@ -295,22 +296,23 @@ fun DeviceGroupCard(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_storage_device),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        if (!narrow) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_storage_device),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
                         }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = group.deviceName,
@@ -377,15 +379,18 @@ fun DeviceGroupCard(
                                     shape = RoundedCornerShape(10.dp),
                                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.heightIn(min = if (narrow) 48.dp else 0.dp),
+                                    contentPadding = PaddingValues(horizontal = if (narrow) 8.dp else 10.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_smart_health),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    if (!narrow) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_smart_health),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
                                     Text(
                                         text = stringResource(R.string.device_smart_telemetry_btn),
                                         style = MaterialTheme.typography.labelMedium,
@@ -405,7 +410,8 @@ fun DeviceGroupCard(
                                     shape = RoundedCornerShape(10.dp),
                                     containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.heightIn(min = if (narrow) 48.dp else 0.dp),
+                                    contentPadding = PaddingValues(horizontal = if (narrow) 8.dp else 10.dp, vertical = 6.dp)
                                 ) {
                                     if (isAnyEjecting && diskOperation?.kind == com.bitlockerdroid.service.VolumeOperationKind.EJECT) {
                                         CircularProgressIndicator(
@@ -420,13 +426,15 @@ fun DeviceGroupCard(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     } else {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.ic_eject),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp),
-                                            tint = MaterialTheme.colorScheme.onErrorContainer
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        if (!narrow) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_eject),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                                tint = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
                                         Text(
                                             text = ejectLabel,
                                             style = MaterialTheme.typography.labelMedium,
@@ -445,7 +453,8 @@ fun DeviceGroupCard(
                                     shape = RoundedCornerShape(10.dp),
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.heightIn(min = if (narrow) 48.dp else 0.dp),
+                                    contentPadding = PaddingValues(horizontal = if (narrow) 8.dp else 10.dp, vertical = 6.dp)
                                 ) {
                                     if (isAnyClosing && diskOperation?.kind == com.bitlockerdroid.service.VolumeOperationKind.CLOSE) {
                                         CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)

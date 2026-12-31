@@ -190,7 +190,7 @@ fun UnlockedVolumeCard(
             }
         }
         if (detailsExpanded) {
-            if (condensed) VolumeIdentifiers(volume)
+            if (condensed || phone) VolumeIdentifiers(volume)
             VolumeDetails(volume)
         }
     }
@@ -315,7 +315,7 @@ fun UnlockedVolumeCard(
                 if (volume.size > 0) MetaChip(DeviceIdentity.formatSize(volume.size))
                 MetaChip(access, MaterialTheme.colorScheme.primary)
             }
-            VolumeIdentifiers(volume)
+            if (!phone) VolumeIdentifiers(volume)
         }
         VolumeUsage(volume, showUnknown = condensed || detailsExpanded || volume.size <= 0L)
         operation?.let { VolumeOperationStatus(it) }
